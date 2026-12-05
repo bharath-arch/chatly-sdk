@@ -1,0 +1,82 @@
+# Crypto and Security Guide for AI Agents (`docs/agents/crypto-security-guide.md`)
+
+How AI coding agents should change anything in **chatly-sdk** that touches keys, ciphertext, message content, storage, or transport. Read this together with the threat model in [`SECURITY.md`](../../SECURITY.md).
+
+---
+
+## 1. Where things live
+
+| Area | Files | Notes |
+| :--- | :--- | :--- |
+| 1:1 key agreement + AES-GCM | [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts) | ECDH P-256, currently PBKDF2 on the shared secret (#6) and a legacy raw-secret path (#7). |
+| Group keys | [`src/crypto/group.ts`](../../src/crypto/group.ts), [`src/crypto/groupKeys.ts`](../../src/crypto/groupKeys.ts) | Currently derived from the group ID (#4); `groupKeys.ts` is currently empty. |
+| Identity keys | [`src/crypto/keys.ts`](../../src/crypto/keys.ts) | |
+| Sessions | [`src/chat/ChatSession.ts`](../../src/chat/ChatSession.ts), [`src/chat/GroupSession.ts`](../../src/chat/GroupSession.ts) | Encrypt/decrypt text and media. |
+| User model | [`src/models/user.ts`](../../src/models/user.ts) | `User` currently includes `privateKey` (#5). |
+| Store interfaces | [`src/stores/adapters.ts`](../../src/stores/adapters.ts) | Implemented by integrators (e.g. Postgres example). |
+| Media storage | [`src/storage/`](../../src/storage/) | S3 / local; receives ciphertext. |
+| Transport | [`src/transport/`](../../src/transport/) | WebSocket client sends only `?userId=` (#14); server not implemented (#13). |
+
+The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
+
+---
+
+## 2. Rules
+
+### A. Keys
+- **Private keys never leave the device.** Do not send them over the transport, pass them to a store adapter, put them in an example schema, or log them. Existing paths that do this are bugs (#5); do not add more.
+- **Keys come from a CSPRNG or a key agreement.** Never derive a key from an ID, username, timestamp, or any value the server or other users can know.
+- **Separate keys per purpose.** Encrypt each media file with a fresh CSPRNG 256-bit key and 96-bit IV (transmitted inside the encrypted message payload), and use HKDF with distinct `info` strings whenever deriving multiple keys from a shared secret or master key.
+- **Group keys rotate proactively.** Megolm does not provide post-compromise security within a single session, so rotate group sessions on member join/leave **and** after configured message-count/age limits (or suspected compromise).
+
+### B. Key derivation
+- Use **HKDF (RFC 5869)** to derive symmetric keys from an ECDH shared secret. PBKDF2/scrypt/Argon2 are only for passwords.
+- Never use a raw ECDH output directly as an AES key.
+- Include a protocol/version label in the HKDF `info` so keys from different versions cannot be confused.
+
+### C. Encryption
+- AES-256-GCM with a **fresh random 96-bit IV for every encryption**. Never reuse an IV with the same key, and never derive the IV from message content or a counter that can reset.
+- Bind context as **associated data (AAD)**: sender ID, recipient or group ID, message ID, and protocol version, so a ciphertext cannot be replayed into another conversation (#8).
+- Encrypt media and its sensitive metadata (filename, caption). Storage paths must not contain plaintext filenames (#10).
+
+### D. Failure handling
+- **Fail closed.** If decryption, tag verification, or key lookup fails, throw a typed error from [`src/utils/errors.ts`](../../src/utils/errors.ts). Never return the ciphertext, an empty string, or plaintext as a fallback.
+- **No downgrade paths.** Do not add "try the new scheme, then fall back to the old one" logic. Version the message format and reject unknown or deprecated versions explicitly.
+- Error messages must not include key material, plaintext, or full ciphertext.
+
+### E. Logging
+- Log IDs, lengths, booleans, and error types only.
+- Never log: private or shared keys, derived keys, plaintext, decrypted captions, media data, auth tokens.
+- Use [`src/utils/logger.ts`](../../src/utils/logger.ts); no `console.*` in `src/`.
+
+### F. Transport and server
+- Auth tokens go in the first frame or the WebSocket subprotocol header, **never in the URL** (URLs end up in logs).
+- The server must check that a user is a member of a group before relaying its messages.
+- Validate and size-limit every incoming frame before parsing it further.
+
+### G. Dependencies
+- Use [`vodozemac`](../adr/0001-crypto-foundation.md) (Olm/Megolm, Apache-2.0; decided in [#3](https://github.com/bharath-arch/chatly-sdk/issues/3)) for 1:1 and group ratcheting. Check any new dependency's license is compatible with MIT before adding it (AGPL is not).
+- Do not add a dependency for something the platform already provides (`crypto.subtle`, `crypto.randomUUID`).
+
+---
+
+## 3. Tests required for crypto changes
+
+- Round trip: encrypt → decrypt returns the original plaintext (text, empty string, unicode, large input).
+- Tampering: a modified ciphertext, IV, tag, or AAD is rejected.
+- Wrong key: decrypting with a different user's or group's key is rejected.
+- Uniqueness: encrypting the same plaintext twice gives different ciphertexts and IVs.
+- Derivation: two different groups (or user pairs) never get the same key; a key cannot be computed from public values alone.
+- Known-answer vectors where a standard defines them (HKDF: RFC 5869 Appendix A).
+
+---
+
+## 4. Pre-PR security checklist
+
+- [ ] No private key, shared secret, or plaintext is stored, sent, or logged by new code
+- [ ] Every new key comes from a CSPRNG or key agreement + HKDF
+- [ ] Fresh random IV per encryption; AAD binds sender, recipient/group and message ID where the format allows it
+- [ ] Failures throw typed errors; no fallback to plaintext or an older scheme
+- [ ] Breaking changes to message format or stored data are versioned and noted for migration
+- [ ] [`SECURITY.md`](../../SECURITY.md) threat model updated if what is protected changed
+- [ ] Crypto tests from section 3 added and passing (`npm test`)
