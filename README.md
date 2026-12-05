@@ -8,7 +8,7 @@ Encrypted chat SDK (beta) with WhatsApp-style features, event-driven architectur
 > private keys are persisted through the user store ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)),
 > and there is no reference server or connection authentication yet ([#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#14](https://github.com/bharath-arch/chatly-sdk/issues/14)).
 > Until these are fixed and the crypto has had an external review, do not treat messages as end-to-end encrypted.
-> See the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24).
+> See the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24) and the [threat model](./SECURITY.md#threat-model). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
 You can find the sample project repository here: [Chatly SDK Sample Project](https://github.com/bharath-arch/chatly-sdk-demo.git)
 
