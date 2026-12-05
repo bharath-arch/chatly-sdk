@@ -26,8 +26,8 @@ The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/b
 ### A. Keys
 - **Private keys never leave the device.** Do not send them over the transport, pass them to a store adapter, put them in an example schema, or log them. Existing paths that do this are bugs (#5); do not add more.
 - **Keys come from a CSPRNG or a key agreement.** Never derive a key from an ID, username, timestamp, or any value the server or other users can know.
-- **Separate keys per purpose.** Derive distinct keys for messages, media, and any MAC, using HKDF with distinct `info` strings.
-- **Group keys rotate** when a member joins or leaves.
+- **Separate keys per purpose.** Encrypt each media file with a fresh CSPRNG 256-bit key and 96-bit IV (transmitted inside the encrypted message payload), and use HKDF with distinct `info` strings whenever deriving multiple keys from a shared secret or master key.
+- **Group keys rotate proactively.** Megolm does not provide post-compromise security within a single session, so rotate group sessions on member join/leave **and** after configured message-count/age limits (or suspected compromise).
 
 ### B. Key derivation
 - Use **HKDF (RFC 5869)** to derive symmetric keys from an ECDH shared secret. PBKDF2/scrypt/Argon2 are only for passwords.
