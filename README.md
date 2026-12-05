@@ -1,6 +1,14 @@
 # 🔐 Chatly SDK
 
-Production-ready end-to-end encrypted chat SDK with WhatsApp-style features, event-driven architecture, and automatic reconnection.
+Encrypted chat SDK (beta) with WhatsApp-style features, event-driven architecture, and automatic reconnection.
+
+> [!WARNING]
+> **Beta: not yet safe for sensitive data.** Chatly 2.x is under active development and has known security issues that are being fixed for v3.0:
+> group keys are derived from the group ID ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)),
+> private keys are persisted through the user store ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)),
+> and there is no reference server or connection authentication yet ([#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#14](https://github.com/bharath-arch/chatly-sdk/issues/14)).
+> Until these are fixed and the crypto has had an external review, do not treat messages as end-to-end encrypted.
+> See the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24).
 
 You can find the sample project repository here: [Chatly SDK Sample Project](https://github.com/bharath-arch/chatly-sdk-demo.git)
 
@@ -11,14 +19,14 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 ## ✨ Features
 
 ### 🔐 Security
-- **End-to-End Encryption** - ECDH (P-256) + AES-256-GCM
+- **Message Encryption** - ECDH (P-256) + AES-256-GCM (beta, see warning above)
 - **Per-User Identity Keys** - Unique cryptographic identity
-- **Session-Based Encryption** - Secure 1:1 and group messaging
+- **Session-Based Encryption** - Encrypted 1:1 and group messaging
 - **Input Validation** - Protection against injection attacks
 - **Configurable Media Storage** - Offload encrypted files to S3 or Local storage
 
 ### 💬 Messaging
-- **1:1 Chat** - Secure direct messaging
+- **1:1 Chat** - Encrypted direct messaging
 - **Group Chat** - Multi-user encrypted groups (2-256 members)
 - **Message Queue** - Offline support with automatic retry
 - **Delivery Tracking** - Message status (pending, sent, failed)
@@ -38,7 +46,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 
 ---
 
-## 🎯 What Makes This SDK Production-Ready?
+## 🎯 Design Highlights
 
 ### 1. **Message Queue with Automatic Retry**
 - Offline message support with persistent queue
@@ -66,12 +74,11 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 - Easy migration from in-memory to production database
 - Support for caching layers
 
-### 5. **Enterprise-Grade Security**
-- End-to-end encryption using ECDH (P-256) + AES-256-GCM
+### 5. **Encryption (Beta)**
+- Message encryption using ECDH (P-256) + AES-256-GCM, with known issues tracked in the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24)
 - Per-user cryptographic identity keys
 - Session-based encryption for 1:1 and group chats
 - Input validation to prevent injection attacks
-- Secure key derivation and storage patterns
 
 ### 6. **Developer Experience**
 - Full TypeScript support with comprehensive types
@@ -280,7 +287,7 @@ for (const msg of messages) {
 
 ## 📁 Media Sharing
 
-Send encrypted images, audio, video, and documents with full end-to-end encryption.
+Send encrypted images, audio, video, and documents.
 
 ### Supported Media Types
 
@@ -414,7 +421,7 @@ const sdk = new ChatSDK({ storageProvider: storage, ... });
 
 ### Media Encryption
 
-All media files are **fully encrypted end-to-end**:
+All media files are **encrypted before upload**:
 
 1. **Double Encryption**: File data and captions are encrypted separately with unique IVs.
 2. **Offloading**: Encrypted data is sent to the `StorageProvider`, leaving only a small reference in the database.

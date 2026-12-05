@@ -23,7 +23,7 @@ This example demonstrates **group chat**:
 - Create a group with multiple members
 - All messages encrypted with group key
 - All members can send and receive
-- End-to-end encrypted group messaging
+- Encrypted group messaging (beta: the current group key is derived from the group ID, see [#4](https://github.com/bharath-arch/chatly-sdk/issues/4))
 
 ## Output
 
@@ -66,7 +66,7 @@ Decrypting messages...
 ## Key Features
 
 - **Multi-user**: 2-256 members per group
-- **Encrypted**: End-to-end encryption for all messages
+- **Encrypted**: All messages encrypted with the group key
 - **Scalable**: Same encryption performance regardless of group size
 - **Persistent**: Messages stored in database
 

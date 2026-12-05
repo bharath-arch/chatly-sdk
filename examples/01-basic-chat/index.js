@@ -31,7 +31,7 @@ async function main() {
   const messages = [
     'Hello Bob!',
     'How are you today?',
-    'This is end-to-end encrypted!',
+    'This is encrypted!',
   ];
 
   for (const text of messages) {
