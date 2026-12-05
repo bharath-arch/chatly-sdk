@@ -1,7 +1,7 @@
 # ADR 0001: Adopt `vodozemac` (Olm / Megolm) as the v3.0 Crypto Foundation
 
 - **Status:** Accepted (target: v3.0 / Phase 1)
-- **Date:** 2026-12-06
+- **Date:** 2026-12-05
 - **Issue:** [#3](https://github.com/bharath-arch/chatly-sdk/issues/3) (Roadmap: [#24](https://github.com/bharath-arch/chatly-sdk/issues/24))
 - **Affects:** Issues [#4](https://github.com/bharath-arch/chatly-sdk/issues/4), [#5](https://github.com/bharath-arch/chatly-sdk/issues/5), [#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7), [#8](https://github.com/bharath-arch/chatly-sdk/issues/8), [#9](https://github.com/bharath-arch/chatly-sdk/issues/9), [#10](https://github.com/bharath-arch/chatly-sdk/issues/10), [#11](https://github.com/bharath-arch/chatly-sdk/issues/11), [#17](https://github.com/bharath-arch/chatly-sdk/issues/17), [#22](https://github.com/bharath-arch/chatly-sdk/issues/22)
 
@@ -28,16 +28,17 @@ Adopt **[`vodozemac`](https://github.com/matrix-org/vodozemac)** (Matrix's pure-
 ### Scope and packaging strategy
 
 1. **1:1 and Group Messaging (Olm + Megolm):**
-   - **1:1 sessions (`ChatSession`):** Use Olm (Double Ratchet over Curve25519/Ed25519 + prekeys) for asynchronous session setup and per-message forward secrecy.
-   - **Group sessions (`GroupSession`):** Use Megolm outbound/inbound group sessions. Session keys are shared over encrypted 1:1 Olm channels only with current group members, and a new outbound Megolm session is rotated whenever membership changes.
+   - **1:1 sessions (`ChatSession`):** Use Olm (Double Ratchet over Curve25519/Ed25519 + prekeys) for asynchronous session setup, per-message forward secrecy, and post-compromise security across DH ratchet steps.
+   - **Group sessions (`GroupSession`):** Use Megolm outbound/inbound group sessions. Session keys are shared over encrypted 1:1 Olm channels only with current group members. Because Megolm provides forward secrecy within a session (via its hash ratchet) **but not post-compromise security**, a compromised session key exposes future messages until a new session starts. Outbound Megolm sessions must therefore rotate on **both** membership changes (join/leave/device removal) **and** periodic thresholds (maximum message count or session age, plus immediate rotation on suspected compromise).
+   - **Message context binding:** Olm and Megolm authenticate the ratchet ciphertext, not arbitrary unencrypted envelope headers. Every v3.0 encrypted payload must embed sender ID, recipient/group ID, message ID, timestamp, and protocol version inside the encrypted payload, and recipients must reject messages whose decrypted context does not match the outer transport envelope.
    - **Key verification:** Use `vodozemac`'s SAS (Short Authentication String) implementation alongside Ed25519 identity key fingerprints.
 
 2. **Target runtimes (WASM + native Rust bindings):**
-   - **Node.js and Browsers:** Run `vodozemac` compiled to WebAssembly. Note that `matrix-org/vodozemac` is published on crates.io as a Rust crate rather than a standalone official npm package (Matrix's official npm WASM package is `@matrix-org/matrix-sdk-crypto-wasm`, which wraps the broader `OlmMachine`). During Phase 1 implementation, keep `vodozemac` behind an internal Chatly crypto module boundary using either a minimal `wasm-bindgen` wrapper over the `vodozemac` crate (preferred to avoid coupling Chatly to Matrix homeserver concepts) or `@matrix-org/matrix-sdk-crypto-wasm` if its `OlmMachine` lifecycle fits cleanly.
+   - **Node.js and Browsers:** Run `vodozemac` compiled to WebAssembly. Note that `matrix-org/vodozemac` is published on crates.io as a Rust crate rather than a standalone official npm package (Matrix's official npm WASM package is `@matrix-org/matrix-sdk-crypto-wasm`, which wraps the broader `OlmMachine`). During Phase 1 implementation, keep `vodozemac` behind an internal Chatly crypto module boundary using either a minimal `wasm-bindgen` wrapper over the `vodozemac` crate (preferred to avoid coupling Chatly to Matrix homeserver concepts) or `@matrix-org/matrix-sdk-crypto-wasm` if its `OlmMachine` lifecycle fits cleanly. Browser portability also requires decoupling Node-only exports (`src/storage/localStorage.ts` using `node:fs`/`node:path`) from the root package entry point (`src/index.ts`) and updating browser-only/Node-only utility assumptions (such as `src/utils/mediaUtils.ts`).
    - **Mobile (React Native / native iOS & Android):** Because Hermes/JSC does not run browser WASM out of the box, mobile support will bind the same Rust `vodozemac` crate natively (e.g., via UniFFI / React Native TurboModules) or run the WASM binary through a mobile Wasm runtime, preserving identical keys and wire format across Node, Web, and Mobile.
 
 3. **Media attachments ([#10](https://github.com/bharath-arch/chatly-sdk/issues/10)):**
-   - Encrypt attachment bytes with a fresh CSPRNG 256-bit key and 96-bit IV using WebCrypto (`crypto.subtle` AES-256-GCM) so large files do not pass through Olm/Megolm ratchet buffers.
+   - Encrypt attachment bytes with a fresh CSPRNG 256-bit key and 96-bit IV using WebCrypto (`crypto.subtle` AES-256-GCM) so large files do not pass through Olm/Megolm ratchet buffers, binding sender ID, recipient/group ID, attachment/message ID, and protocol version as AES-GCM AAD.
    - Send the attachment decryption key, IV, SHA-256 ciphertext hash, original filename, and MIME type inside the Olm/Megolm-encrypted message payload, and upload only opaque random storage keys.
 
 4. **License compatibility:**
@@ -65,13 +66,13 @@ Adopt **[`vodozemac`](https://github.com/matrix-org/vodozemac)** (Matrix's pure-
 | Issue | Effect of adopting `vodozemac` |
 |---|---|
 | [#5](https://github.com/bharath-arch/chatly-sdk/issues/5) Private keys on device | `vodozemac` account state (identity keys + one-time keys + sessions) is pickled/stored strictly on-device via a client keystore; `UserStoreAdapter` and server schemas must hold public keys only. |
-| [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) Group key derivation | `deriveGroupKey(groupId)` in `src/crypto/group.ts` is removed and replaced with Megolm outbound/inbound group sessions + rotation on member join/leave. |
+| [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) Group key derivation | `deriveGroupKey(groupId)` in `src/crypto/group.ts` is removed and replaced with Megolm outbound/inbound group sessions + rotation on member join/leave and periodic age/message-count thresholds. |
 | [#6](https://github.com/bharath-arch/chatly-sdk/issues/6) HKDF instead of PBKDF2 | `deriveSharedSecret` PBKDF2 key derivation in `src/crypto/e2e.ts` is replaced by Olm (which handles its own HKDF/HMAC-SHA256 ratchet internally). Any non-Olm KDF needs use WebCrypto HKDF. |
 | [#7](https://github.com/bharath-arch/chatly-sdk/issues/7) Remove `deriveLegacySharedSecret` | Removed in v3.0 with no downgrade path. |
-| [#8](https://github.com/bharath-arch/chatly-sdk/issues/8) 1:1 sessions & AAD | `ChatSession` moves to Olm sessions; requires prekey upload/claim endpoints ([#17](https://github.com/bharath-arch/chatly-sdk/issues/17)). |
+| [#8](https://github.com/bharath-arch/chatly-sdk/issues/8) 1:1 sessions & AAD | `ChatSession` moves to Olm sessions with prekey endpoints ([#17](https://github.com/bharath-arch/chatly-sdk/issues/17)); sender, recipient/group, message ID, and version are authenticated inside the encrypted payload and verified against the envelope on decryption. |
 | [#9](https://github.com/bharath-arch/chatly-sdk/issues/9) Key verification | Implemented via `vodozemac` SAS verification and identity key fingerprints. |
-| [#10](https://github.com/bharath-arch/chatly-sdk/issues/10) Client-side media encryption | WebCrypto AES-256-GCM per-file key + encrypted metadata inside Olm/Megolm payloads. |
-| [#11](https://github.com/bharath-arch/chatly-sdk/issues/11) Remove Node `crypto` | Node `crypto` imports in `src/crypto/` are replaced by WASM `vodozemac` + WebCrypto (`crypto.subtle` / `crypto.getRandomValues`). |
+| [#10](https://github.com/bharath-arch/chatly-sdk/issues/10) Client-side media encryption | WebCrypto AES-256-GCM per-file CSPRNG key + AAD + encrypted metadata inside Olm/Megolm payloads. |
+| [#11](https://github.com/bharath-arch/chatly-sdk/issues/11) Remove Node `crypto` | Node `crypto` imports in `src/crypto/` are replaced by WASM `vodozemac` + WebCrypto (`crypto.subtle` / `crypto.getRandomValues`), and Node-only `localStorage.ts` (`node:fs`/`node:path`) is decoupled from the browser entry point. |
 | [#22](https://github.com/bharath-arch/chatly-sdk/issues/22) External security review | Using an independently audited crypto primitive (`vodozemac`) shrinks the custom security surface, though Chatly's key-management, storage, and transport glue must still undergo external review before dropping the beta warning. |
 
 ### Trade-offs & Risks
