@@ -1,0 +1,81 @@
+# Security Policy
+
+## Reporting a vulnerability
+
+Please **do not open a public issue** for a security vulnerability.
+
+Report it privately through GitHub instead:
+
+1. Go to the [Security tab](https://github.com/bharath-arch/chatly-sdk/security) of this repository.
+2. Click **Report a vulnerability**.
+3. Describe the issue, the affected version, and steps to reproduce it. A proof of concept helps.
+
+What to expect:
+
+- An acknowledgement within **7 days**.
+- An assessment and a plan (fix, mitigation, or reasons it is not a vulnerability) within **30 days**.
+- Credit in the release notes once a fix ships, unless you prefer to stay anonymous.
+
+Issues that are already public are tracked on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24) and do not need to be reported again.
+
+## Supported versions
+
+| Version | Status | Security fixes |
+|---|---|---|
+| 3.x | In development | Yes, once released |
+| 2.x | Beta | Best effort; the main fixes need breaking changes and are going into 3.0 |
+| < 2.0 | Unsupported | No |
+
+## Threat model
+
+This section says what Chatly is meant to protect, from whom, and where it currently falls short. It describes the **target** for v3.0 and the **current state** of 2.x side by side, so you can judge whether 2.x is suitable for your use.
+
+### What we protect
+
+| Asset | Goal |
+|---|---|
+| Message content (text and captions) | Only the sender and the intended recipients can read it. |
+| Media files | Only the sender and the intended recipients can read the file contents. |
+| Users' private keys | Never leave the user's device. |
+| Message integrity | Recipients can detect a message that was altered, replayed, or redirected. |
+
+### Who we protect against
+
+| Adversary | Capabilities we assume |
+|---|---|
+| **The network** | Can read, drop, delay, replay, and modify traffic between clients and the server. |
+| **The server operator** (or anyone who compromises the server or its database) | Can read everything stored and relayed by the server, and can run modified server code. |
+| **Media storage** (S3, local disk) | Can read every stored file and its path. |
+| **Other users** | Can join conversations they are invited to, send crafted messages, and try to impersonate others. |
+
+### Out of scope
+
+- A compromised user device (malware, a stolen unlocked phone, a malicious browser extension).
+- Metadata: who talks to whom, when, how often, group membership, and message sizes are visible to the server.
+- Denial of service against the server.
+- Applications built on Chatly that log or store decrypted content themselves.
+
+### Current state of 2.x (beta)
+
+2.x **does not yet meet the goals above.** The known gaps:
+
+| Gap | Effect | Tracked in |
+|---|---|---|
+| Group keys are derived from the group ID. | Anyone who knows a group ID, including the server, can read that group's messages. | [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
+| `createUser()` saves the private key through the user store, and the Postgres example stores it in a `private_key` column. | The server operator can read every 1:1 message. | [#5](https://github.com/bharath-arch/chatly-sdk/issues/5) |
+| WebSocket connections send only `?userId=` with no authentication. | Anyone can connect as any user. | [#14](https://github.com/bharath-arch/chatly-sdk/issues/14) |
+| No reference server is included. | Authentication, authorisation and rate limits are left to each integrator. | [#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#15](https://github.com/bharath-arch/chatly-sdk/issues/15) |
+| The 1:1 key is derived with PBKDF2, and a legacy path uses the raw ECDH secret. | A weaker key schedule and a possible downgrade. | [#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7) |
+| Each 1:1 conversation uses one static key with no ratchet. | No forward secrecy: a leaked key exposes past and future messages. | [#3](https://github.com/bharath-arch/chatly-sdk/issues/3), [#8](https://github.com/bharath-arch/chatly-sdk/issues/8) |
+| Sender, recipient and message ID are not bound to the ciphertext. | A message can be replayed or redirected without detection. | [#8](https://github.com/bharath-arch/chatly-sdk/issues/8) |
+| Media filename and MIME type are not encrypted, and the filename is part of the storage path. | Storage and the server can see what kind of file was sent and its name. | [#10](https://github.com/bharath-arch/chatly-sdk/issues/10) |
+| No way to verify a contact's key. | A server that substitutes keys can read messages without users noticing. | [#9](https://github.com/bharath-arch/chatly-sdk/issues/9) |
+
+Until these are fixed and the crypto has had an [external review](https://github.com/bharath-arch/chatly-sdk/issues/22), **do not use Chatly where message confidentiality matters.**
+
+## Guidance for integrators
+
+- Use `wss://` (TLS) for every connection.
+- Do not persist `privateKey` on your server, even though the 2.x API returns it from `createUser()`.
+- Put authentication and per-user authorisation in front of your WebSocket server; the SDK does not provide them yet.
+- Do not log decrypted message content or key material.
