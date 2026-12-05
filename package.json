@@ -28,7 +28,7 @@
   ],
   "author": "",
   "license": "MIT",
-  "description": "Production-ready end-to-end encrypted chat SDK with WhatsApp-style features",
+  "description": "Encrypted chat SDK with WhatsApp-style features (beta)",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.958.0",
     "buffer": "^6.0.3",

@@ -8,7 +8,7 @@ Complete example of using Chatly SDK with PostgreSQL database.
 - PostgreSQL schema design
 - Database transactions
 - Connection pooling
-- Production-ready setup
+- A realistic database setup
 
 ## Prerequisites
 
@@ -82,7 +82,7 @@ Retrieving messages from database...
 ✅ PostgreSQL integration works!
 ```
 
-## Production Features
+## Database Features
 
 - ✅ Connection pooling
 - ✅ Prepared statements (SQL injection protection)

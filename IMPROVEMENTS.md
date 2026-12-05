@@ -1,10 +1,13 @@
 # Chatly SDK - Key Improvements & Features
 
-This document outlines the major improvements and production-ready features that make Chatly SDK enterprise-grade.
+This document outlines the major improvements and features in Chatly SDK 2.x.
+
+> [!WARNING]
+> 2.x is **beta** and has known security issues. See the [README warning](./README.md) and the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24) before using it with sensitive data.
 
 ---
 
-## 🎯 Production-Ready Features (Beta)
+## 🎯 Features (Beta)
 
 ### 1. Message Queue with Automatic Retry
 
@@ -159,18 +162,20 @@ interface GroupStoreAdapter {
 
 ---
 
-### 5. Enterprise-Grade Security
+### 5. Encryption (Beta)
 
-**Problem Solved**: Messages need end-to-end encryption with strong cryptography.
+**Problem Solved**: Messages need to be encrypted with strong cryptography.
+
+**Status**: Known issues are tracked for v3.0: group keys ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)), private key storage ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)), key derivation ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7)).
 
 **Solution**: ECDH key exchange + AES-256-GCM encryption.
 
 #### Features
-- **End-to-End Encryption**: Messages encrypted on sender, decrypted on receiver
+- **Message Encryption**: Messages encrypted on sender, decrypted on receiver
 - **ECDH Key Exchange**: Elliptic Curve Diffie-Hellman (P-256)
 - **AES-256-GCM**: Authenticated encryption with associated data
 - **Per-User Keys**: Unique cryptographic identity for each user
-- **Session-Based**: Secure 1:1 and group messaging
+- **Session-Based**: Encrypted 1:1 and group messaging
 - **Input Validation**: Protection against injection attacks
 
 #### Encryption Flow
@@ -390,13 +395,13 @@ npm run test:coverage # Coverage report
 
 ## 🎯 Summary
 
-The Chatly SDK has evolved from a basic chat library to a **production-ready, enterprise-grade** solution with:
+The Chatly SDK has evolved from a basic chat library to a fuller **beta** SDK with:
 
 1. ✅ **Reliability** - Message queue with automatic retry
 2. ✅ **Real-time** - Event-driven architecture
 3. ✅ **Resilience** - Automatic reconnection
 4. ✅ **Flexibility** - Pluggable storage adapters
-5. ✅ **Security** - End-to-end encryption
+5. 🚧 **Security** - Message encryption (beta, see [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24))
 6. ✅ **Developer Experience** - TypeScript, logging, error handling
 
-**Ready for production deployment!** 🚀
+Not yet recommended for production. See the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24) for what's needed for v3.0.

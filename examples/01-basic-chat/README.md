@@ -26,7 +26,7 @@ This example demonstrates the core SDK functionality:
 4. **Send encrypted messages** from Alice to Bob
 5. **Decrypt and read messages** as Bob
 
-All messages are end-to-end encrypted using ECDH + AES-256-GCM.
+All messages are encrypted using ECDH + AES-256-GCM.
 
 ## Output
 
@@ -44,12 +44,12 @@ Starting chat session...
 Alice sends messages...
 📤 Alice: Hello Bob!
 📤 Alice: How are you today?
-📤 Alice: This is end-to-end encrypted!
+📤 Alice: This is encrypted!
 
 Bob receives and decrypts messages...
 📨 Bob received: Hello Bob!
 📨 Bob received: How are you today?
-📨 Bob received: This is end-to-end encrypted!
+📨 Bob received: This is encrypted!
 
 ✅ All messages encrypted and decrypted successfully!
 ```
@@ -57,5 +57,5 @@ Bob receives and decrypts messages...
 ## Key Concepts
 
 - **In-Memory Storage**: No database required for testing
-- **E2E Encryption**: Messages encrypted on sender, decrypted on receiver
+- **Encryption**: Messages encrypted on sender, decrypted on receiver
 - **Session Management**: Each conversation has a unique session
