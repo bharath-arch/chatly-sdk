@@ -1,0 +1,150 @@
+# Chatly SDK: Guide for AI Coding Agents (`AGENTS.md`)
+
+Context and rules for AI coding agents (Claude Code, Cursor, GitHub Copilot, Codex, Windsurf, Antigravity) working in **chatly-sdk** (`bharath-arch/chatly-sdk`).
+
+---
+
+## 1. What this repo is
+
+**Chatly** is a TypeScript chat SDK published to npm as [`chatly-sdk`](https://www.npmjs.com/package/chatly-sdk). It provides 1:1 and group messaging with client-side encryption, media attachments, a message queue with retry, WebSocket transport with reconnection, and pluggable storage adapters.
+
+**Status: 2.x is beta.** It has known security gaps (group keys derived from the group ID, private keys persisted through the user store, no reference server or connection auth). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+
+### Tech stack
+- **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
+- **Module format**: ESM only (`"type": "module"`, `module: nodenext`). Relative imports use the `.js` extension.
+- **Runtime**: Node.js. The crypto uses Node's `crypto` module (`createECDH`, `pbkdf2Sync`), and [`src/storage/localStorage.ts`](src/storage/localStorage.ts) uses `node:fs` / `node:path` (re-exported from [`src/index.ts`](src/index.ts)), so it does not run in browsers yet ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
+- **Crypto**: ECDH P-256 + AES-256-GCM ([`src/crypto/`](src/crypto/))
+- **Build**: `tsup` → `dist/` (ESM + `.d.ts`)
+- **Tests**: Jest + `ts-jest` ([`jest.config.cjs`](jest.config.cjs), [`tsconfig.test.json`](tsconfig.test.json)), 70% coverage threshold
+- **Runtime dependencies**: `@aws-sdk/client-s3` (media storage), `buffer`, `events`
+
+---
+
+## 2. Repository structure
+
+```text
+chatly-sdk/
+├── src/
+│   ├── index.ts              # ChatSDK class: the public entry point
+│   ├── constants.ts          # Enums and defaults
+│   ├── chat/                 # ChatSession (1:1), GroupSession
+│   ├── crypto/               # e2e.ts (1:1 keys + AES-GCM), group.ts, keys.ts, utils.ts, uuid.ts
+│   │                         #   groupKeys.ts is currently an empty placeholder
+│   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)
+│   ├── models/               # User, Message, Group, MediaAttachment, ImageMessage, ReadReceipt
+│   ├── storage/              # Media storage providers: S3, local
+│   ├── stores/               # Store adapter interfaces (adapters.ts) + in-memory implementations
+│   ├── transport/            # Transport interface, WebSocket client, in-memory transport
+│   │                         #   websocketServer.ts is currently all commented out (#13)
+│   └── utils/                # errors, logger, validation, messageQueue, mediaUtils
+├── test/                     # Jest tests (*.test.ts)
+├── examples/                 # Runnable examples (01-basic-chat … 08-customer-support)
+├── docs/
+│   ├── adr/                  # Architecture Decision Records
+│   └── agents/               # Guides for AI agents (see section 7)
+├── dist/                     # Build output (generated; do not edit)
+├── AGENTS.md                 # This file
+├── SECURITY.md               # Vulnerability reporting + threat model
+├── CONTRIBUTING.md           # Human contributor guide
+└── IMPROVEMENTS.md           # 2.x feature notes
+```
+
+---
+
+## 3. Commands
+
+Run from the repo root.
+
+| Command | Purpose |
+| :--- | :--- |
+| `npm ci` | Install exact dependencies from `package-lock.json` |
+| `npx tsc --noEmit` | Type-check |
+| `npm test` | Run the Jest suite |
+| `npm run test:coverage` | Run tests with coverage (70% threshold on all metrics) |
+| `npm run build` | Build `dist/` with tsup |
+
+There is no lint or format script and no CI workflow yet ([#20](https://github.com/bharath-arch/chatly-sdk/issues/20)). Do not claim lint passed.
+
+---
+
+## 4. Security and crypto guardrails
+
+This is a security library. Read [`docs/agents/crypto-security-guide.md`](docs/agents/crypto-security-guide.md) before touching `src/crypto/`, `src/chat/`, `src/models/user.ts`, `src/stores/`, `src/storage/`, `src/transport/`, or anything that handles keys, ciphertext, or message content.
+
+The short version:
+
+1. **Never hand-roll new crypto primitives.** Use the WebCrypto primitives or [`vodozemac`](docs/adr/0001-crypto-foundation.md) (Olm/Megolm, decided in [#3](https://github.com/bharath-arch/chatly-sdk/issues/3)).
+2. **Private keys never leave the device.** Do not add new code paths that send, store, or log `privateKey`. The existing ones are bugs being removed ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)).
+3. **Keys come from randomness or a proper key agreement**, never from identifiers, usernames, or other public values ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)).
+4. **Use HKDF for key derivation from shared secrets**, not PBKDF2, and never use a raw shared secret as a key ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7)).
+5. **Fresh random IV for every AES-GCM encryption.** Never reuse an IV with the same key.
+6. **Fail closed.** Decryption or verification failures throw; never fall back to plaintext or a weaker scheme.
+7. **Never log** keys, shared secrets, plaintext, decrypted captions, or media data. Log IDs and booleans only.
+8. **Never commit secrets** (`.env`, AWS credentials, real keys) or real user data.
+9. **Keep docs honest.** If a change affects what is or is not protected, update the threat model in [`SECURITY.md`](SECURITY.md) in the same PR.
+
+---
+
+## 5. Engineering rules
+
+### A. Public API and versioning
+- The public API is everything exported from [`src/index.ts`](src/index.ts) plus the store, transport and storage adapter interfaces that integrators implement.
+- Any change to an exported type, method signature, event name/payload, adapter interface, or stored data shape is a **breaking change**. Breaking changes go into the next major version (v3.0 is in progress), use a `!` in the commit type, and need a migration note.
+- Follow semver: patch = fix, minor = backwards-compatible feature, major = breaking.
+
+### B. Code style
+- Strict TypeScript; no `any` in new code unless it is unavoidable and commented.
+- Relative imports end in `.js` (ESM + `nodenext`).
+- Throw the error classes from [`src/utils/errors.ts`](src/utils/errors.ts); validate input with [`src/utils/validation.ts`](src/utils/validation.ts).
+- Log through [`src/utils/logger.ts`](src/utils/logger.ts), never `console.*` in `src/`.
+- Keep `README.md` and the examples in step with API changes.
+
+### C. Testing policy
+- Every new feature and every bug fix ships with tests in [`test/`](test/).
+- A bug fix includes a regression test that fails before the fix and passes after it.
+- Crypto changes need tests for: round-trip, tampered ciphertext / IV / tag is rejected, wrong key is rejected, and (when relevant) that two encryptions of the same plaintext differ.
+- Tests must prove behaviour, not shape: a test that would still pass if the feature were deleted does not count.
+
+### D. Pre-push checks (mandatory before `git push`)
+Run from the repo root and get zero errors:
+
+```bash
+npx tsc --noEmit
+npm test
+npm run build
+```
+
+If a check cannot run (for example, dependencies not installed), say so; do not report it as passed.
+
+### E. Pre-push self-review (mandatory before `git push`)
+There is no reviewer in CI. The agent that did the work reviews its own branch before every push, after 5.D passes:
+
+1. Diff against the base branch (`git fetch origin && git diff origin/<base>...HEAD`) and read the **full current contents** of every changed file, not just the hunks.
+2. Work through every applicable item in [`docs/agents/review-checklist.md`](docs/agents/review-checklist.md).
+3. Report findings ranked P0–P3 with `file:line` and the failing scenario. **Any P0/P1 blocks the push** until fixed.
+4. Tell the user the verdict (`READY TO PUSH` / `BLOCKED`) with the check results, and confirm with the user before running `git push`.
+
+---
+
+## 6. Git workflow
+
+- **Default branch**: `2.0.0` (the branch PRs target). `main` holds older history.
+- **Issues**: work is tracked in [GitHub issues](https://github.com/bharath-arch/chatly-sdk/issues); the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
+- **Branch naming**: `<type>/<issue-number>-<short-kebab-description>`, e.g. `fix/4-random-group-keys`, `docs/2-security-policy`.
+- **Commits**: [Conventional Commits](https://www.conventionalcommits.org/), `<type>(<scope>): <imperative summary>`, e.g. `fix(crypto): derive 1:1 keys with HKDF`. Scopes: `crypto`, `chat`, `transport`, `stores`, `storage`, `models`, `sdk`, `examples`, `docs`. Use `Closes #<n>` in the body when a commit finishes an issue.
+- **PR size**: keep PRs under about 25 changed files and focused on one issue.
+- **PR body**: follow [`docs/agents/pr-body-guide.md`](docs/agents/pr-body-guide.md).
+- Never push, force-push, publish to npm, or change repo settings without the user's confirmation.
+
+---
+
+## 7. Key documentation
+
+- **Crypto foundation ADR (`vodozemac`)**: [`docs/adr/0001-crypto-foundation.md`](docs/adr/0001-crypto-foundation.md)
+- **Crypto and security guide for agents**: [`docs/agents/crypto-security-guide.md`](docs/agents/crypto-security-guide.md)
+- **Pre-push review checklist**: [`docs/agents/review-checklist.md`](docs/agents/review-checklist.md)
+- **PR body standard**: [`docs/agents/pr-body-guide.md`](docs/agents/pr-body-guide.md)
+- **Security policy and threat model**: [`SECURITY.md`](SECURITY.md)
+- **Contributor guide**: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- **Roadmap**: [issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24)
