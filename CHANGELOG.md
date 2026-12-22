@@ -4,11 +4,18 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 
 ## Unreleased
 
-### chatly-sdk (3.0.0)
+### @chatly/server (0.1.0)
+
+- Runs on several servers that are connected through Redis, with `RedisQueue` and `RedisCluster` from `@chatly/server/redis`. ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16))
+- First version: signs users in, relays 1:1 and group messages, keeps them for users who are offline, exchanges encryption keys, reports presence, and limits rates.
+
+## chatly-sdk 3.0.0-beta.1
+
+The first version of 3.0 to try out. It has not been reviewed by an outside expert, so do not use it where confidentiality matters, and expect changes before 3.0.0. Messages and keys saved with it may not be readable by later versions.
 
 3.0 clients cannot exchange messages with 2.x clients. See the [migration guide](docs/migration-v2-to-v3.md).
 
-#### Security
+### Security
 
 - Group keys are random. 2.x derived them from the group ID, so anyone who knew the ID could read the group. ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4))
 - Private keys stay on the device. 2.x saved them through the user store. ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5))
@@ -20,7 +27,7 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - Logs no longer contain usernames, group names or the text of errors from adapters. ([#21](https://github.com/bharath-arch/chatly-sdk/issues/21))
 - `@aws-sdk/client-s3` no longer brings in a vulnerable XML parser.
 
-#### Added
+### Added
 
 - Runs in Chrome and Firefox, and from CommonJS. `chatly-sdk/browser` is one file for pages without a bundler. ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11), [#12](https://github.com/bharath-arch/chatly-sdk/issues/12))
 - `KeyStore`, with `EncryptedFileKeyStore`, `IndexedDBKeyStore` and `InMemoryKeyStore`
@@ -32,7 +39,7 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - `addGroupMember()`, `removeGroupMember()` and the `group:updated` event
 - `readLegacyMessages`, to show 2.x history
 
-#### Changed
+### Changed
 
 - **Breaking:** `ChatSDK` needs a `keyStore` and a `keyDirectory`, and `WebSocketClient` needs `getToken`.
 - **Breaking:** `User` is split into `UserProfile` and `LocalIdentity`, and `createUser()` no longer returns a private key.
@@ -52,8 +59,3 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 
 - An [API reference](docs/api/README.md) that is generated from the code, and a [migration guide](docs/migration-v2-to-v3.md) that is tested with 2.0.0 data. ([#23](https://github.com/bharath-arch/chatly-sdk/issues/23))
 - **If you copied the PostgreSQL or MongoDB adapters from an earlier README or example 06:** they did not save the `type` and `media` of messages, so files were lost. Add both fields.
-
-### @chatly/server (0.1.0)
-
-- Runs on several servers that are connected through Redis, with `RedisQueue` and `RedisCluster` from `@chatly/server/redis`. ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16))
-- First version: signs users in, relays 1:1 and group messages, keeps them for users who are offline, exchanges encryption keys, reports presence, and limits rates.
