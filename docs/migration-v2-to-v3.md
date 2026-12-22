@@ -87,3 +87,19 @@ What changes for your data and your app:
 6. **Old group messages** need `readLegacyMessages: true`, like 1:1 messages. They are not authenticated at all: anyone who knows the group ID could have written them.
 
 `GroupSession` now takes an options object, `decrypt()` and `decryptMedia()` take the reading user, and `initialize()` is gone. If your group table has a `shared_secret` column from the old Postgres example, drop it.
+
+## The WebSocket client signs in ([#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#14](https://github.com/bharath-arch/chatly-sdk/issues/14))
+
+The 2.x client sent `?userId=` in the URL and nothing else, so anyone could connect as anyone. The 3.0 client speaks a new protocol and does not work with servers written for 2.x, including the sample that used to be in the README.
+
+1. **Run [`@chatly/server`](../packages/server/README.md)**, or implement the frames in its `protocol.ts` in your own server.
+2. **Pass `getToken`:** `new WebSocketClient(url, { getToken })`. It runs for every connection, so return a fresh, short-lived token.
+
+What changes in behaviour:
+
+- `connect()` resolves once the server accepts the token. If it refuses it, `connect()` rejects with an `AuthError`, the state becomes `FAILED`, and there are no more attempts.
+- `send()` resolves once the server has queued the message for every recipient. It used to resolve as soon as the message left.
+- A received message is confirmed only after your `messageStore` saved it, and delivered again otherwise. `message:received` is now emitted after saving, and can be emitted twice for one message.
+- `messageStore.findById()` is called for every received message.
+
+Custom transports keep working. `onMessage()` handlers may now return a promise, which resolves to `false` if the message was not stored.

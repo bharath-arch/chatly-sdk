@@ -565,7 +565,10 @@ sdk.on(EVENTS.ERROR, (error) => {
 import { ChatSDK, WebSocketClient } from 'chatly-sdk';
 
 // Create WebSocket transport
-const transport = new WebSocketClient('wss://your-server.com/ws');
+const transport = new WebSocketClient('wss://your-server.com/ws', {
+  // Runs for every connection. Return a short-lived token from your backend.
+  getToken: async () => (await fetch('/api/chat-token', { method: 'POST' })).text(),
+});
 
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
@@ -593,47 +596,35 @@ sdk.on(EVENTS.MESSAGE_RECEIVED, async (message) => {
 
 ### Server-Side Setup (Node.js)
 
-```javascript
-const WebSocket = require('ws');
-const wss = new WebSocket.Server({ port: 8080 });
+[`@chatly/server`](./packages/server/README.md) is a relay server for this client. It signs users in, delivers messages, and keeps them for users who are offline.
 
-const clients = new Map(); // userId -> WebSocket
+```typescript
+import { ChatServer } from '@chatly/server';
+import { createRemoteJWKSet, jwtVerify } from 'jose'; // Or any other way to check a token
 
-wss.on('connection', (ws, req) => {
-  const userId = new URL(req.url, 'ws://localhost').searchParams.get('userId');
-  
-  if (!userId) {
-    ws.close(4001, 'Missing userId');
-    return;
-  }
-  
-  clients.set(userId, ws);
-  console.log(`User ${userId} connected`);
-  
-  // Handle ping/pong
-  ws.on('message', (data) => {
-    const message = JSON.parse(data.toString());
-    
-    if (message.type === 'ping') {
-      ws.send(JSON.stringify({ type: 'pong' }));
-      return;
-    }
-    
-    // Forward message to recipient
-    const recipientId = message.receiverId || message.groupId;
-    const recipientWs = clients.get(recipientId);
-    
-    if (recipientWs && recipientWs.readyState === WebSocket.OPEN) {
-      recipientWs.send(JSON.stringify(message));
-    }
-  });
-  
-  ws.on('close', () => {
-    clients.delete(userId);
-    console.log(`User ${userId} disconnected`);
-  });
+const jwks = createRemoteJWKSet(new URL('https://auth.example.com/.well-known/jwks.json'));
+
+const server = await ChatServer.start({
+  port: 8080,
+
+  // Required: who does this token belong to?
+  authenticate: async (token) => {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer: 'https://auth.example.com',
+      audience: 'chat',
+    });
+    return { userId: payload.sub!, expiresAt: payload.exp! * 1000 };
+  },
+
+  // Required for groups: who is a member right now?
+  getGroupMembers: async (groupId) => {
+    const group = await groupStore.findById(groupId);
+    return group?.members.map((member) => member.id);
+  },
 });
 ```
+
+It has no rate limits yet ([#15](https://github.com/bharath-arch/chatly-sdk/issues/15)), and keeps waiting messages in memory unless you give it a queue. [Example 04](./examples/04-live-chat) runs it with two users.
 
 ---
 
@@ -1400,7 +1391,7 @@ export function SDKProvider({ children }: { children: React.ReactNode }) {
     keyDirectory: new InMemoryKeyDirectory(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
-    transport: new WebSocketClient('wss://your-server.com/ws'),
+    transport: new WebSocketClient('wss://your-server.com/ws', { getToken }),
   }));
   
   const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
@@ -1699,10 +1690,10 @@ try {
 
 ```typescript
 // ❌ DON'T: Use unencrypted connections
-const transport = new WebSocketClient('ws://server.com');
+const transport = new WebSocketClient('ws://server.com', { getToken });
 
 // ✅ DO: Use secure WebSocket
-const transport = new WebSocketClient('wss://server.com');
+const transport = new WebSocketClient('wss://server.com', { getToken });
 ```
 
 ### 3. Validate All Input

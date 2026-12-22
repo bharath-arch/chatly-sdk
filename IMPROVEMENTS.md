@@ -94,7 +94,7 @@ DISCONNECTED → CONNECTING → CONNECTED
 
 #### Implementation
 ```typescript
-const transport = new WebSocketClient('wss://your-server.com/ws');
+const transport = new WebSocketClient('wss://your-server.com/ws', { getToken });
 
 sdk.on(EVENTS.CONNECTION_STATE_CHANGED, (state) => {
   switch (state) {
@@ -191,7 +191,7 @@ interface GroupStoreAdapter {
 #### Security Best Practices
 ```typescript
 // ✅ DO: Use secure WebSocket
-const transport = new WebSocketClient('wss://server.com');
+const transport = new WebSocketClient('wss://server.com', { getToken });
 
 // ✅ DO: Keep private keys in an encrypted store on the user's device
 const keyStore = new EncryptedFileKeyStore({ directory, passphrase });
