@@ -1,3 +1,4 @@
+import type { Message } from '../models/message.js';
 import { ValidationError } from "./errors.js";
 
 /**
@@ -95,5 +96,23 @@ export function validateUserId(userId: string): void {
 
   if (userId.trim().length === 0) {
     throw new ValidationError('User ID cannot be empty');
+  }
+}
+
+/** Check the form of a message that came from a server or a store, before using it. */
+export function validateReceivedMessage(message: Message): void {
+  const fields = (message ?? {}) as unknown as Record<string, unknown>;
+  const isId = (value: unknown) => typeof value === 'string' && value.length > 0;
+  const isRecipient = (value: unknown) => value == null || value === '' || isId(value);
+  if (
+    !isId(fields.id) ||
+    !isId(fields.senderId) ||
+    !isRecipient(fields.receiverId) ||
+    !isRecipient(fields.groupId) ||
+    typeof fields.ciphertext !== 'string' ||
+    // Databases can return it as text or as a date
+    !(['number', 'string', 'bigint'].includes(typeof fields.timestamp) || fields.timestamp instanceof Date)
+  ) {
+    throw new ValidationError('The message is malformed');
   }
 }

@@ -135,6 +135,16 @@ CI runs the checks, but nobody reviews the code there. The agent that did the wo
 3. Report findings ranked P0–P3 with `file:line` and the failing scenario. **Any P0/P1 blocks the push** until fixed.
 4. Tell the user the verdict (`READY TO PUSH` / `BLOCKED`) with the check results, and confirm with the user before running `git push`.
 
+### F. Security tests
+These protect what the SDK promises. Do not weaken them to make a change pass:
+
+| Test | What it shows |
+| :--- | :--- |
+| [`test/interop.test.ts`](test/interop.test.ts) | Our encryption and libolm, written by others, understand each other |
+| [`test/vectors.test.ts`](test/vectors.test.ts) | Messages and device state recorded earlier stay readable. If the format changes on purpose, add a second recording. |
+| [`test/fuzz.test.ts`](test/fuzz.test.ts) | Broken input fails cleanly. `FUZZ_RUNS=5000 npx jest fuzz` tries more; CI does so weekly. |
+| [`packages/server/test/secrecy.test.ts`](packages/server/test/secrecy.test.ts) | No text, file detail or private key leaves a device |
+
 ---
 
 ## 6. Git workflow
