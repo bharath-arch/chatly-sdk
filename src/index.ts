@@ -94,14 +94,11 @@ export class ChatSDK extends EventEmitter {
     if (!this.config.transport) return;
 
     // Handle incoming messages
-    this.config.transport.onMessage((message: Message) => {
+    this.config.transport.onMessage(async (message: Message) => {
       logger.debug('Message received via transport', { messageId: message.id });
+      const stored = await this.storeReceived(message);
       this.emit(EVENTS.MESSAGE_RECEIVED, message);
-      
-      // Store received message
-      this.config.messageStore.create(message).catch((error) => {
-        logger.error('Failed to store received message', error);
-      });
+      return stored;
     });
 
     // Handle connection state changes
@@ -123,6 +120,21 @@ export class ChatSDK extends EventEmitter {
         logger.error('Transport error', error);
         this.emit(EVENTS.ERROR, error);
       });
+    }
+  }
+
+  /** Returns whether the message is stored. Never throws. */
+  private async storeReceived(message: Message): Promise<boolean> {
+    const { messageStore } = this.config;
+    try {
+      // It can already be there: delivered twice, or saved by the sender in a shared store
+      if (!(await messageStore.findById(message.id))) {
+        await messageStore.create(message);
+      }
+      return true;
+    } catch (error) {
+      logger.error('Failed to store received message', error);
+      return false;
     }
   }
 

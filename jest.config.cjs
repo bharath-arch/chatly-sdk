@@ -1,7 +1,7 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  roots: ['<rootDir>/test'],
+  roots: ['<rootDir>/test', '<rootDir>/packages/server/test'],
   testMatch: ['**/*.test.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   transform: {
@@ -12,6 +12,8 @@ module.exports = {
   },
   collectCoverageFrom: [
     'src/**/*.ts',
+    'packages/*/src/**/*.ts',
+    '!packages/*/src/index.ts',
     '!src/**/*.d.ts',
     '!src/index.ts',
     '!src/crypto/vodozemac/generated/**',
