@@ -27,6 +27,33 @@ export interface RelayMedia {
   url?: string;
 }
 
+/** A public key with its signature. The server stores these and cannot misuse them. */
+export interface SignedKey {
+  key: string;
+  signature: string;
+}
+
+export interface DeviceKeys {
+  userId: string;
+  identityKey: string;
+  signingKey: string;
+  signature: string;
+  fallbackKey: SignedKey;
+}
+
+export interface ClaimedKeys {
+  deviceKeys: DeviceKeys;
+  oneTimeKey?: SignedKey;
+}
+
+/** Requests that get a `response`. The last three are always about the sender's own keys. */
+export type KeyRequest =
+  | { action: "get-keys"; userId: string }
+  | { action: "claim-keys"; userId: string }
+  | { action: "put-keys"; keys: DeviceKeys }
+  | { action: "add-one-time-keys"; identityKey: string; keys: SignedKey[] }
+  | { action: "count-one-time-keys" };
+
 export type ClientFrame =
   | { type: "auth"; token: string }
   | { type: "message"; message: RelayMessage }
@@ -34,6 +61,7 @@ export type ClientFrame =
   | { type: "received"; id: string; senderId: string }
   /** Replaces the users whose presence this connection follows */
   | { type: "watch"; userIds: string[] }
+  | { type: "request"; id: string; request: KeyRequest }
   | { type: "ping" };
 
 export type ErrorCode = "invalid" | "forbidden" | "rate-limited" | "queue-full" | "internal";
@@ -49,6 +77,10 @@ export type ServerFrame =
    * "rate-limited", in milliseconds.
    */
   | { type: "error"; code: ErrorCode; message: string; id?: string; retryAfter?: number }
+  | { type: "response"; id: string; result: unknown }
+  | { type: "response"; id: string; error: { code: ErrorCode; message: string; retryAfter?: number } }
+  /** The user should upload more one-time keys */
+  | { type: "keys-low" }
   | { type: "pong" };
 
 export const CLOSE_INVALID = 4000;
@@ -57,6 +89,7 @@ export const CLOSE_TOO_MANY_CONNECTIONS = 4002;
 
 export const MAX_WATCHED_USERS = 1000;
 const MAX_ID_LENGTH = 255;
+const MAX_KEYS_PER_REQUEST = 100;
 const MAX_TOKEN_LENGTH = 16 * 1024;
 /** Only the 3.0 formats, so that plaintext or 2.x messages never pass through */
 const CIPHERTEXT = /^chatly3g?\./;
@@ -70,6 +103,10 @@ export class InvalidFrame extends Error {
     super(message);
   }
 }
+
+/** 32-byte keys and 64-byte signatures, in base64 without padding */
+const KEY = /^[A-Za-z0-9+/]{43}$/;
+const SIGNATURE = /^[A-Za-z0-9+/]{86}$/;
 
 type Fields = Record<string, unknown>;
 
@@ -112,9 +149,64 @@ export function parseClientFrame(text: string): ClientFrame {
       return { type: "watch", userIds: frame.userIds };
     case "message":
       return { type: "message", message: parseMessage(frame.message) };
+    case "request":
+      if (!isId(frame.id)) throw new InvalidFrame("Invalid request ID");
+      return { type: "request", id: frame.id, request: parseRequest(frame.id, frame.request) };
     default:
       throw new InvalidFrame("Unknown frame type");
   }
+}
+
+function parseRequest(id: string, value: unknown): KeyRequest {
+  const invalid = () => new InvalidFrame("Invalid request", id);
+  if (!isFields(value)) throw invalid();
+  switch (value.action) {
+    case "get-keys":
+    case "claim-keys":
+      if (!isId(value.userId)) throw invalid();
+      return { action: value.action, userId: value.userId };
+    case "put-keys":
+      return { action: "put-keys", keys: parseDeviceKeys(value.keys, invalid) };
+    case "add-one-time-keys": {
+      const { identityKey, keys } = value;
+      if (!isKey(identityKey) || !Array.isArray(keys) || keys.length > MAX_KEYS_PER_REQUEST) {
+        throw invalid();
+      }
+      return {
+        action: "add-one-time-keys",
+        identityKey,
+        keys: keys.map((key) => parseSignedKey(key, invalid)),
+      };
+    }
+    case "count-one-time-keys":
+      return { action: "count-one-time-keys" };
+    default:
+      throw invalid();
+  }
+}
+
+function isKey(value: unknown): value is string {
+  return typeof value === "string" && KEY.test(value);
+}
+
+function isSignature(value: unknown): value is string {
+  return typeof value === "string" && SIGNATURE.test(value);
+}
+
+function parseSignedKey(value: unknown, invalid: () => InvalidFrame): SignedKey {
+  if (!isFields(value) || !isKey(value.key) || !isSignature(value.signature)) throw invalid();
+  return { key: value.key, signature: value.signature };
+}
+
+/** Checks the form only. Whoever uses the keys verifies the signatures. */
+function parseDeviceKeys(value: unknown, invalid: () => InvalidFrame): DeviceKeys {
+  if (!isFields(value)) throw invalid();
+  const { userId, identityKey, signingKey, signature } = value;
+  if (!isId(userId) || !isKey(identityKey) || !isKey(signingKey) || !isSignature(signature)) {
+    throw invalid();
+  }
+  const fallbackKey = parseSignedKey(value.fallbackKey, invalid);
+  return { userId, identityKey, signingKey, signature, fallbackKey };
 }
 
 /** Copies the known fields only, so nothing unexpected is stored or relayed. */

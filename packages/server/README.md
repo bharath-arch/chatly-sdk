@@ -51,6 +51,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `path` | Accept connections on this path only | Any path |
 | `authenticate(token)` | Return `{ userId, expiresAt? }`, or `undefined` to refuse | Required |
 | `getGroupMembers(groupId)` | Current member IDs, or `undefined` | Group messages are refused |
+| `keyDirectory` | Where users' public encryption keys are stored | Key requests are refused |
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
 | `queue` | Where waiting messages are kept | In memory |
@@ -62,6 +63,30 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 
 `server.disconnectUser(userId)` closes a user's connections, for example after they sign out. `server.isOnline(userId)` and `server.close()` do what they say.
 
+## Encryption keys
+
+To start a chat, a device needs the other person's public keys. Give the server a place to store them, and it handles the rest:
+
+```typescript
+const server = await ChatServer.start({
+  // ...
+  keyDirectory: new PostgreSQLKeyDirectory(pool),
+});
+```
+
+[Example 06](../../examples/06-postgresql-integration/adapters/keyDirectory.js) has that PostgreSQL adapter and its schema. Any `KeyDirectoryAdapter` from chatly-sdk works, such as `InMemoryKeyDirectory` for tests. On the client, use the same connection for keys and messages:
+
+```typescript
+const transport = new WebSocketClient('wss://chat.example.com', { getToken });
+const sdk = new ChatSDK({ transport, keyDirectory: new ServerKeyDirectory(transport), /* ... */ });
+```
+
+- Users can publish and count only their own keys.
+- When a user has few one-time keys left, or none yet, the server tells their device, and the SDK uploads more.
+- Someone who keeps claiming one person's keys gets the reusable fallback key instead, so they cannot use up the keys that others need.
+
+The server stores public keys only. It could still hand out false ones: clients check that keys belong together, but not yet who owns them ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)).
+
 ## Rate limits
 
 Pass `limits` to change some of these. `Infinity` turns one off.
@@ -70,7 +95,8 @@ Pass `limits` to change some of these. `Infinity` turns one off.
 |---|---|---|
 | `messagesPerSecond`, `messageBurst` | 10, at once 100, per user | The message is refused with a time to wait. `WebSocketClient` waits and tries again by itself. |
 | `bytesPerSecond`, `byteBurst` | 512 KiB, at once 8 MiB, per user | The same |
-| `requestsPerSecond`, `requestBurst` | 50, at once 200, per connection | The connection is slowed down |
+| `requestsPerSecond`, `requestBurst` | 100, at once 600, per connection | The connection is slowed down |
+| `claimsPerSecond`, `claimBurst` | 1, at once 300, per user | Starting chats with more new contacts is refused for a while |
 | `connectionsPerUser` | 10 | The new connection is closed |
 | `connectsPerSecond`, `connectBurst` | 1, at once 60, per address | The new connection gets HTTP 429 |
 
@@ -107,4 +133,4 @@ interface MessageQueue {
 
 Files should go through a storage provider, because an inline file counts towards `maxFrameSize`.
 
-The server does not provide the user store, group store or key directory. Clients still need those from your backend ([#17](https://github.com/bharath-arch/chatly-sdk/issues/17)).
+The server does not manage user accounts or groups. Those belong to your backend, which also issues the tokens, so your `userStore` and `groupStore` need to talk to it, and it has to check who may change what.

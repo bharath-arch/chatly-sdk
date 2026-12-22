@@ -30,6 +30,13 @@ type ServerFrame =
   | { type: "sent"; id: string }
   | { type: "presence"; userId: string; online: boolean }
   | { type: "error"; code: string; message: string; id?: string; retryAfter?: number }
+  | {
+      type: "response";
+      id: string;
+      result?: unknown;
+      error?: { code: string; message: string; retryAfter?: number };
+    }
+  | { type: "keys-low" }
   | { type: "pong" };
 
 interface PendingSend {
@@ -45,6 +52,10 @@ interface PendingSend {
 
 const CLOSE_UNAUTHORIZED = 4001;
 const MAX_RETRY_DELAY = 60_000;
+
+function isRetryable(code: string): boolean {
+  return ["internal", "queue-full", "rate-limited"].includes(code);
+}
 
 /**
  * Connects to a `@chatly/server`. Signs in with a token in the first frame, never in the
@@ -66,6 +77,9 @@ export class WebSocketClient implements TransportAdapter {
   private held: PendingSend[] = [];
   private nextSequence = 0;
   private heldTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly requests = new Map<string, (error: Error | null, result?: unknown) => void>();
+  private nextRequest = 0;
+  private keysLowHandler: (() => void) | null = null;
   private watched: string[] = [];
 
   private messageHandler: MessageHandler | null = null;
@@ -194,6 +208,34 @@ export class WebSocketClient implements TransportAdapter {
 
   onError(handler: (error: Error) => void): void {
     this.errorHandler = handler;
+  }
+
+  onKeysLow(handler: () => void): void {
+    this.keysLowHandler = handler;
+  }
+
+  /**
+   * Ask the server something and wait for the answer. Used by `ServerKeyDirectory`.
+   */
+  async request(request: { action: string; [field: string]: unknown }): Promise<unknown> {
+    if (!this.isConnected()) {
+      throw new NetworkError("WebSocket not connected");
+    }
+    const id = `request-${this.nextRequest++}`;
+    return new Promise((resolve, reject) => {
+      const finish = (error: Error | null, result?: unknown) => {
+        clearTimeout(timer);
+        this.requests.delete(id);
+        if (error) reject(error);
+        else resolve(result);
+      };
+      const timer = setTimeout(
+        () => finish(new NetworkError("The server did not answer", { action: request.action })),
+        this.timeout
+      );
+      this.requests.set(id, finish);
+      this.write({ type: "request", id, request });
+    });
   }
 
   /**
@@ -343,15 +385,38 @@ export class WebSocketClient implements TransportAdapter {
           this.holdBack(waiting, Math.min(delay, MAX_RETRY_DELAY));
           break;
         }
-        const retryable = ["internal", "queue-full", "rate-limited"].includes(frame.code);
-        const error = new TransportError(`The server refused: ${frame.message}`, retryable, {
+        const error = new TransportError(`The server refused: ${frame.message}`, isRetryable(frame.code), {
           code: frame.code,
           ...(frame.id !== undefined && { messageId: frame.id }),
         });
+        // A request that was malformed comes back as an error frame too
+        const request = frame.id === undefined ? undefined : this.requests.get(frame.id);
+        if (!waiting && request) {
+          request(error);
+          break;
+        }
         if (waiting) waiting.settle(error);
         else this.handleError(error);
         break;
       }
+      case "response": {
+        const finish = this.requests.get(frame.id);
+        if (!frame.error) {
+          finish?.(null, frame.result);
+          break;
+        }
+        const { code, message, retryAfter } = frame.error;
+        finish?.(
+          new TransportError(`The server refused: ${message}`, isRetryable(code), {
+            code,
+            ...(retryAfter !== undefined && { retryAfter }),
+          })
+        );
+        break;
+      }
+      case "keys-low":
+        this.keysLowHandler?.();
+        break;
       case "presence":
         this.presenceHandler?.(frame.userId, frame.online);
         break;
@@ -394,6 +459,9 @@ export class WebSocketClient implements TransportAdapter {
     this.held = []; // First, so that settling one does not send the next
     for (const { settle } of [...this.pending.values()]) {
       settle(new NetworkError("The connection closed before the server confirmed the message"));
+    }
+    for (const finish of [...this.requests.values()]) {
+      finish(new NetworkError("The connection closed before the server answered"));
     }
   }
 
