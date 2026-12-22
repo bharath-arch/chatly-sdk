@@ -40,9 +40,14 @@ CREATE TABLE IF NOT EXISTS messages (
   ciphertext TEXT NOT NULL,
   iv VARCHAR(255) NOT NULL,
   timestamp BIGINT NOT NULL,
-  status VARCHAR(20) DEFAULT 'pending',
+  type VARCHAR(20) NOT NULL DEFAULT 'text',
+  media JSONB, -- Where an encrypted file is stored, or its content. Without it, files are lost.
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- For databases made with an earlier version of this file
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS type VARCHAR(20) NOT NULL DEFAULT 'text';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media JSONB;
 
 -- Groups table
 CREATE TABLE IF NOT EXISTS groups (
@@ -75,5 +80,5 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
-CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
+CREATE OR REPLACE TRIGGER update_users_updated_at BEFORE UPDATE ON users
 FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();

@@ -99,7 +99,11 @@ export function validateUserId(userId: string): void {
   }
 }
 
-/** Check the form of a message that came from a server or a store, before using it. */
+/**
+ * Check the form of a message that came from a server or a store, before using it.
+ *
+ * @internal
+ */
 export function validateReceivedMessage(message: Message): void {
   const fields = (message ?? {}) as unknown as Record<string, unknown>;
   const isId = (value: unknown) => typeof value === 'string' && value.length > 0;

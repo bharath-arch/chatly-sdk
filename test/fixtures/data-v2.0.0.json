@@ -1,0 +1,78 @@
+{
+ "rows": [
+  {
+   "id": "ecb3c194-cfbc-4037-8295-b9ba2239270d",
+   "username": "alice",
+   "identityKey": "BPlPiUiDup7WEyn29MQul9HudhxNU7qWnvbCZPUzumJL1x8sRkSG0+ozQUUdzteP9kxdaYkqPI30woVOe3992Sw=",
+   "publicKey": "BPlPiUiDup7WEyn29MQul9HudhxNU7qWnvbCZPUzumJL1x8sRkSG0+ozQUUdzteP9kxdaYkqPI30woVOe3992Sw=",
+   "privateKey": "Bzuc93diqZ47nN9GqBGJzgZOnOaWbcKEtnyi5M4FujI="
+  },
+  {
+   "id": "422d2613-82d8-4865-8303-19d6cac8a76f",
+   "username": "bob",
+   "identityKey": "BDQUAmCN/Hwl1LlJ6QN1tCs5Js+3l1f8cIVgJpa7s6D+75pShW8vhkFwzl3VtjKm+6YJZLuoAFlYbV6tX/Svf4s=",
+   "publicKey": "BDQUAmCN/Hwl1LlJ6QN1tCs5Js+3l1f8cIVgJpa7s6D+75pShW8vhkFwzl3VtjKm+6YJZLuoAFlYbV6tX/Svf4s=",
+   "privateKey": "khMLU6bC8RHvhoEF1ptSVjvb4JGY0osKn9MuI0Tw9I4="
+  }
+ ],
+ "messages": [
+  {
+   "id": "32a2565c-0545-4007-99d7-b0eb640633c8",
+   "senderId": "ecb3c194-cfbc-4037-8295-b9ba2239270d",
+   "receiverId": "422d2613-82d8-4865-8303-19d6cac8a76f",
+   "ciphertext": "Dl8g/DEbtoYxgHryUFMWcle3HNG3f/tuVQ==",
+   "iv": "j6mcMGaWomRTzWh0",
+   "timestamp": 1797972551610,
+   "type": "text"
+  },
+  {
+   "id": "cc132f52-1d6d-47c0-87c1-c576e354ccc6",
+   "senderId": "ecb3c194-cfbc-4037-8295-b9ba2239270d",
+   "receiverId": "422d2613-82d8-4865-8303-19d6cac8a76f",
+   "ciphertext": "bH+Q67k42mWeOFV5by7NGTGN90hyfs0UZA==",
+   "iv": "l7rxEe5opd985AQP",
+   "timestamp": 1797972551610,
+   "type": "media",
+   "media": {
+    "type": "image",
+    "data": "17d+k578/KdmYW3Pb5Q+TNUTyUgET01I",
+    "metadata": {
+     "filename": "p.png",
+     "mimeType": "image/png",
+     "size": 5
+    },
+    "iv": "ujhdCcRfKfzumxvm"
+   }
+  },
+  {
+   "id": "36e1510b-31ca-40c1-a555-ecec032b6ef0",
+   "senderId": "ecb3c194-cfbc-4037-8295-b9ba2239270d",
+   "groupId": "103f3e24-edef-4404-a3b7-4390636cf8d2",
+   "ciphertext": "7PZTTKYwWfdpKxFALeLxmKFZJ/yyEArV3Jzc3g2h3Q==",
+   "iv": "PSEkSjn08WV80j9k",
+   "timestamp": 1797972551624,
+   "type": "text"
+  }
+ ],
+ "group": {
+  "id": "103f3e24-edef-4404-a3b7-4390636cf8d2",
+  "name": "old team",
+  "members": [
+   {
+    "id": "ecb3c194-cfbc-4037-8295-b9ba2239270d",
+    "username": "alice",
+    "identityKey": "BPlPiUiDup7WEyn29MQul9HudhxNU7qWnvbCZPUzumJL1x8sRkSG0+ozQUUdzteP9kxdaYkqPI30woVOe3992Sw=",
+    "publicKey": "BPlPiUiDup7WEyn29MQul9HudhxNU7qWnvbCZPUzumJL1x8sRkSG0+ozQUUdzteP9kxdaYkqPI30woVOe3992Sw=",
+    "privateKey": "Bzuc93diqZ47nN9GqBGJzgZOnOaWbcKEtnyi5M4FujI="
+   },
+   {
+    "id": "422d2613-82d8-4865-8303-19d6cac8a76f",
+    "username": "bob",
+    "identityKey": "BDQUAmCN/Hwl1LlJ6QN1tCs5Js+3l1f8cIVgJpa7s6D+75pShW8vhkFwzl3VtjKm+6YJZLuoAFlYbV6tX/Svf4s=",
+    "publicKey": "BDQUAmCN/Hwl1LlJ6QN1tCs5Js+3l1f8cIVgJpa7s6D+75pShW8vhkFwzl3VtjKm+6YJZLuoAFlYbV6tX/Svf4s=",
+    "privateKey": "khMLU6bC8RHvhoEF1ptSVjvb4JGY0osKn9MuI0Tw9I4="
+   }
+  ],
+  "createdAt": 1797972551610
+ }
+}

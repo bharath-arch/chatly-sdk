@@ -1,3 +1,8 @@
+/**
+ * The relay server. Start with {@link ChatServer}.
+ *
+ * @module chatly-server
+ */
 export { ChatServer } from "./server.js";
 export type { Authenticated, ChatServerOptions } from "./server.js";
 export type { Cluster } from "./cluster.js";

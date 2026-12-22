@@ -1,6 +1,28 @@
 # Migrating from 2.x to 3.0
 
-3.0 is in development. This guide grows as breaking changes land ([#23](https://github.com/bharath-arch/chatly-sdk/issues/23)).
+3.0 replaces the encryption, so this is more than an update of the package. This page takes you through it. The steps are tested with data that 2.0.0 wrote.
+
+## Before you start
+
+- **Everyone has to update.** 3.0 and 2.x apps cannot exchange messages.
+- **Users keep their history** if their old private key is brought to their device ([below](#moving-existing-keys)). They need it only for old messages.
+- **3.0 is not released yet**, and has not been reviewed by an outside expert ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+
+## The order that works
+
+1. **Prepare the server.** Nothing here disturbs 2.x apps.
+   - Run [`@chatly/server`](../packages/server/README.md), next to what you have.
+   - Add the tables for public encryption keys, and columns for the `type` and `media` of messages if you do not have them. [Example 06](../examples/06-postgresql-integration) has a schema.
+   - Allow long `ciphertext` values, and rows without a `private_key`.
+   - Update your adapters: [users](#code-changes), [groups](#groups-use-megolm-4).
+   - Add an endpoint that gives signed-in users their own old key, once.
+2. **Update the app.**
+   - Change the [imports](#some-imports-move-11-12) and the options of `ChatSDK`.
+   - Import the old key on the first start, then call `publishKeys()` on every start.
+   - Handle [`IdentityChangedError`](#11-messages-use-olm-8), and offer to compare safety numbers.
+   - Remove your own code for sending failed messages again.
+3. **Release it, and require the update.** Users who have not updated have no encryption keys yet, so nobody can write to them, and groups that they are in cannot be written to either.
+4. **Clean up.** Delete the private keys from the server and its backups, and turn `readLegacyMessages` off once nobody needs the old history.
 
 ## Some imports move ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11), [#12](https://github.com/bharath-arch/chatly-sdk/issues/12))
 
@@ -20,7 +42,7 @@ A custom `StorageProvider` now gets `string | Uint8Array` instead of `string | B
 In 2.x a `User` held both public data and the private key, and all of it went to your user store. In 3.0 the private key is kept in a `KeyStore` on the user's device.
 
 > [!WARNING]
-> Private keys that were stored on your server must be treated as exposed. Migrating stops new exposure, but anyone who copied the old keys (including from backups) can still read messages encrypted with them, past and future. 3.0 has no key rotation for an existing user yet; the only way to get a fresh key today is to create a new user, who cannot read the old messages.
+> Treat private keys that were stored on your server as exposed. Whoever copied them, also from a backup, can read every 2.x message, and while `readLegacyMessages` is on, can forge new ones in the old format. **They cannot read 3.0 messages:** those use new keys, which `publishKeys()` creates on the device.
 
 ### Code changes
 
@@ -55,7 +77,7 @@ Do these in order. **Dropping the column before devices have their keys makes ol
    await sdk.importUser({ ...profile, createdAt: legacyUser.createdAt }, identity);
    ```
 
-   `importUser()` also calls `userStore.save()`, so that adapter must accept an existing user.
+   `importUser()` also calls `userStore.save()`, so that adapter must accept an existing user. Then continue as with any user: `setCurrentUser(profile)` and `publishKeys()`.
 
 3. Once a device confirms the import, clear that user's key on the server. When every user has migrated:
 
@@ -64,6 +86,10 @@ Do these in order. **Dropping the column before devices have their keys makes ol
    ```
 
 4. Remove the other copies: caches (for example, a Redis user cache), backups, and group records. 2.x put full `User` objects, private keys included, in `Group.members`, so custom group stores that saved them as JSON hold keys too.
+
+## Cryptography is asynchronous ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11))
+
+The functions for encryption and keys inside the SDK now return promises, and no longer block the app. The package never exported them, so this only concerns you if you copied or patched its files. Everything on `ChatSDK` was asynchronous already, except that `setCurrentUser()` must now be awaited: it connects, and loads unsent messages.
 
 ## Legacy 1:1 messages are rejected ([#7](https://github.com/bharath-arch/chatly-sdk/issues/7))
 
@@ -118,3 +144,12 @@ What changes in behaviour:
 Unsent messages are now kept in the `keyStore`, survive a restart, and are tried until they arrive, so do not send a message again when you get `message:failed` with `willRetry: true`.
 
 Custom transports keep working, but your server must also relay 1:1 messages with the `type` `system`. They carry receipts, and are not stored in the `messageStore`. If it cannot, set `deliveryReceipts: false` and do not call `markAsRead()`. A rejection of `send()` counts as temporary unless it is an `SDKError` with `retryable: false`. `onMessage()` handlers may now return a promise, which resolves to `false` if the message was not stored.
+
+## Smaller changes
+
+- **Errors:** `EncryptionError` for everything that cannot be decrypted, and `ValidationError` for messages that are malformed. One unreadable message in a list must not stop the others, so catch errors for each.
+- **Logging:** the default level is `WARN`, and logs no longer contain names or the text of errors. Use the `error` event for those.
+- **Constants** that are gone: `MESSAGE_RETRY_ATTEMPTS`, `RECONNECT_MAX_ATTEMPTS` and `MessageStatus`.
+- **New, and worth using:** [safety numbers and `confirmNewMembers`](../README.md#verify-contacts-and-group-members-v30), and delivery and read receipts (`message:delivered`, `message:read`, `markAsRead()`).
+
+The [changelog](../CHANGELOG.md) lists everything, and the [API reference](api/README.md) describes the current API.

@@ -1,3 +1,8 @@
+/**
+ * The main package. Runs in Node.js and browsers. Start with {@link ChatSDK}.
+ *
+ * @module chatly-sdk
+ */
 import { EventEmitter } from 'events';
 import { toUserProfile } from "./models/user.js";
 import type { LocalIdentity, StoredUser, UserProfile } from "./models/user.js";
@@ -1049,6 +1054,7 @@ export * from "./transport/serverKeyDirectory.js";
 export * from "./models/user.js";
 export * from "./models/deviceKeys.js";
 export type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
+export type { FindMessage } from "./crypto/groupMessenger.js";
 export * from "./models/message.js";
 export * from "./models/group.js";
 export * from "./models/mediaTypes.js";
