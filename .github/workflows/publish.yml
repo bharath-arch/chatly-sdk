@@ -13,6 +13,13 @@ jobs:
     timeout-minutes: 15
     # Add required reviewers to this environment to approve every release
     environment: npm
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
     permissions:
       contents: read
       id-token: write # Signs in to npm and signs the provenance. There is no npm token.

@@ -1,9 +1,12 @@
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Server as HttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
+import { Reconciler } from "./cluster.js";
+import type { Cluster } from "./cluster.js";
 import { KeyService, RequestRefused } from "./keys.js";
 import type { KeyDirectory } from "./keys.js";
 import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from "./limits.js";
@@ -62,6 +65,12 @@ export interface ChatServerOptions {
   /** Where messages wait for their recipients. Default: in memory, lost on restart. */
   queue?: MessageQueue;
 
+  /**
+   * Connects this server to others that run at the same time, such as `RedisCluster` from
+   * `@chatly/server/redis`. They must share the `queue` and `keyDirectory`.
+   */
+  cluster?: Cluster;
+
   /** Rate limits that differ from the defaults. They count within this process only. */
   limits?: Partial<RateLimits>;
   /**
@@ -96,7 +105,8 @@ interface Connection {
   /** While waiting messages are being sent, new ones join them to keep the order */
   flushing: boolean;
   flushAgain: boolean;
-  watching: Set<string>;
+  /** Whose presence this connection follows, and what it was last told */
+  watching: Map<string, boolean>;
   requests: TokenBucket;
   expiry: NodeJS.Timeout | undefined;
 }
@@ -119,6 +129,14 @@ export class ChatServer {
   /** Messages and bytes per user */
   private readonly sending: Buckets<[TokenBucket, TokenBucket]>;
   private readonly connects: Buckets<[TokenBucket]>;
+  private readonly cluster: Cluster | undefined;
+  private readonly origin = randomUUID();
+  /** Subscriptions for connected users, for watched ones, and being online in the cluster */
+  private readonly userChannels: Reconciler;
+  private readonly presenceChannels: Reconciler;
+  private readonly memberships: Reconciler;
+  private readonly presenceTtl: number;
+  private checkingPresence = false;
   private warnedAboutProxy = false;
 
   private constructor(
@@ -137,13 +155,38 @@ export class ChatServer {
     this.keys =
       options.keyDirectory &&
       new KeyService(options.keyDirectory, limits, (userId) => {
-        for (const connection of this.users.get(userId) ?? []) {
-          this.send(connection, { type: "keys-low" });
-        }
+        this.tellKeysLow(userId);
+        this.tellOthers(userId, "keys-low");
       });
+    const { cluster } = options;
+    this.cluster = cluster;
+    // Three missed renewals mean that the server is gone
+    this.presenceTtl = 3 * (options.heartbeatInterval ?? 30_000);
+    const isConnected = (userId: string) => this.users.has(userId);
+    this.userChannels = new Reconciler(
+      isConnected,
+      async (userId) => cluster?.subscribe(`user:${userId}`, (data) => this.hear(userId, data)),
+      async (userId) => cluster?.unsubscribe(`user:${userId}`)
+    );
+    this.presenceChannels = new Reconciler(
+      (userId) => this.watchers.has(userId),
+      async (userId) =>
+        cluster?.subscribe(`presence:${userId}`, (data) => this.announce(userId, data === "online")),
+      async (userId) => cluster?.unsubscribe(`presence:${userId}`)
+    );
+    this.memberships = new Reconciler(
+      isConnected,
+      async (userId) => cluster?.join(userId, this.presenceTtl),
+      async (userId) => cluster?.leave(userId)
+    );
+    cluster?.onResync(() => {
+      for (const connection of this.connections) this.wake(connection);
+      this.checkPresence();
+    });
     wss.on("connection", (socket) => this.accept(socket));
     this.heartbeat = setInterval(() => {
       this.checkAlive();
+      this.checkPresence();
       this.sending.prune();
       this.connects.prune();
       this.keys?.prune();
@@ -159,6 +202,9 @@ export class ChatServer {
     }
     if ((port === undefined) === (server === undefined)) {
       throw new TypeError("ChatServer needs either a port or a server");
+    }
+    if (options.cluster && !options.queue) {
+      throw new TypeError("Servers in a cluster need a shared queue");
     }
     const limits = resolveLimits(options.limits);
     let chat: ChatServer | undefined;
@@ -190,12 +236,21 @@ export class ChatServer {
     return (this.wss.address() as AddressInfo).port;
   }
 
+  /** Whether a user is connected to this server. In a cluster, ask `cluster.isOnline()`. */
   isOnline(userId: string): boolean {
     return this.users.has(userId);
   }
 
-  /** Close a user's connections, for example after they sign out or are blocked. */
+  /**
+   * Close a user's connections, for example after they sign out or are blocked. In a
+   * cluster, on every server.
+   */
   disconnectUser(userId: string): void {
+    this.closeConnections(userId);
+    this.tellOthers(userId, "disconnect");
+  }
+
+  private closeConnections(userId: string): void {
     for (const connection of this.users.get(userId) ?? []) {
       connection.socket.close(CLOSE_UNAUTHORIZED, "Signed out");
     }
@@ -210,6 +265,7 @@ export class ChatServer {
     }, 2000);
     await closed;
     clearTimeout(force);
+    await Promise.all([this.userChannels, this.presenceChannels, this.memberships].map((r) => r.idle()));
   }
 
   private mayConnect(request: IncomingMessage): boolean {
@@ -248,7 +304,7 @@ export class ChatServer {
       inFlight: new Set(),
       flushing: false,
       flushAgain: false,
-      watching: new Set(),
+      watching: new Map(),
       requests: new TokenBucket(this.limits.requestsPerSecond, this.limits.requestBurst),
       expiry: undefined,
     };
@@ -366,8 +422,21 @@ export class ChatServer {
       connection.expiry.unref();
     }
     this.users.set(userId, connections.add(connection));
+    connection.flushing = true; // What waited goes first, before anything new
     this.send(connection, { type: "ready", userId });
-    if (connections.size === 1) this.announce(userId, true);
+    if (this.cluster) {
+      try {
+        // Before loading what waited, so that nothing falls in between
+        await this.userChannels.update(userId);
+      } catch (error) {
+        this.report(error);
+        socket.close(1011, "Could not join the cluster");
+        return;
+      }
+      this.update(this.memberships, userId);
+    } else if (connections.size === 1) {
+      this.announce(userId, true);
+    }
     await this.flush(connection, userId);
     try {
       await this.keys?.check(userId);
@@ -432,10 +501,12 @@ export class ChatServer {
         recipients = [receiverId!];
       }
       // Everyone's copy is stored before the sender hears that it was sent
-      await Promise.all(recipients.map((recipient) => this.queue.add(recipient, message)));
+      if (this.queue.addToAll) await this.queue.addToAll(recipients, message);
+      else await Promise.all(recipients.map((recipient) => this.queue.add(recipient, message)));
       this.send(connection, { type: "sent", id });
       for (const recipient of recipients) {
         for (const other of this.users.get(recipient) ?? []) this.deliver(other, message);
+        this.tellOthers(recipient, "message");
       }
     } catch (error) {
       if (error instanceof QueueFullError) {
@@ -455,6 +526,54 @@ export class ChatServer {
     if (connection.inFlight.has(key)) return;
     connection.inFlight.add(key);
     this.send(connection, { type: "message", message });
+  }
+
+  /** Tell the other servers that a user is connected to. */
+  private tellOthers(userId: string, event: "message" | "keys-low" | "disconnect"): void {
+    // If this fails, nothing is lost: messages stay queued, and are sent after a resync
+    this.cluster
+      ?.publish(`user:${userId}`, JSON.stringify({ event, from: this.origin }))
+      .catch((error) => this.report(error));
+  }
+
+  /** Another server says that something happened to a user who is connected here. */
+  private hear(userId: string, data: string): void {
+    const { event, from } = JSON.parse(data) as { event: string; from: string };
+    if (from === this.origin) return;
+    if (event === "message") {
+      for (const connection of this.users.get(userId) ?? []) this.wake(connection);
+    } else if (event === "keys-low") {
+      this.tellKeysLow(userId);
+    } else if (event === "disconnect") {
+      this.closeConnections(userId);
+    }
+  }
+
+  private tellKeysLow(userId: string): void {
+    for (const connection of this.users.get(userId) ?? []) this.send(connection, { type: "keys-low" });
+  }
+
+  /** Send what is new in the queue. */
+  private wake(connection: Connection): void {
+    if (connection.flushing) connection.flushAgain = true;
+    else if (connection.userId !== undefined) void this.flush(connection, connection.userId);
+  }
+
+  private update(reconciler: Reconciler, userId: string): void {
+    reconciler.update(userId).catch((error) => this.report(error));
+  }
+
+  /** Renew who is online here, and correct what watchers missed, such as after a crash. */
+  private checkPresence(): void {
+    const { cluster } = this;
+    if (!cluster || this.checkingPresence) return;
+    this.checkingPresence = true;
+    Promise.all([
+      ...[...this.users.keys()].map((userId) => cluster.join(userId, this.presenceTtl)),
+      ...[...this.watchers.keys()].map(async (userId) => this.announce(userId, await cluster.isOnline(userId))),
+    ])
+      .catch((error) => this.report(error))
+      .finally(() => (this.checkingPresence = false));
   }
 
   /** Send everything that waited for a user. */
@@ -490,25 +609,41 @@ export class ChatServer {
       }
       if (connection.socket.readyState !== WebSocket.OPEN) return;
       // Not allowed looks the same as offline
+      let online = allowed && this.isOnline(userId);
       if (allowed) {
-        connection.watching.add(userId);
         this.watchers.set(userId, (this.watchers.get(userId) ?? new Set()).add(connection));
+        connection.watching.set(userId, online);
+        if (this.cluster) {
+          try {
+            await this.presenceChannels.update(userId);
+            online = await this.cluster.isOnline(userId);
+          } catch (error) {
+            this.report(error); // Corrected by the next check
+          }
+          if (connection.socket.readyState !== WebSocket.OPEN) return;
+        }
+        connection.watching.set(userId, online);
       }
-      this.send(connection, { type: "presence", userId, online: allowed && this.isOnline(userId) });
+      this.send(connection, { type: "presence", userId, online });
     }
   }
 
   private unwatch(connection: Connection): void {
-    for (const userId of connection.watching) {
+    for (const userId of connection.watching.keys()) {
       const watchers = this.watchers.get(userId);
       watchers?.delete(connection);
-      if (watchers?.size === 0) this.watchers.delete(userId);
+      if (watchers?.size === 0) {
+        this.watchers.delete(userId);
+        if (this.cluster) this.update(this.presenceChannels, userId);
+      }
     }
     connection.watching.clear();
   }
 
   private announce(userId: string, online: boolean): void {
     for (const watcher of this.watchers.get(userId) ?? []) {
+      if (watcher.watching.get(userId) === online) continue;
+      watcher.watching.set(userId, online);
       this.send(watcher, { type: "presence", userId, online });
     }
   }
@@ -520,7 +655,9 @@ export class ChatServer {
     const connections = userId === undefined ? undefined : this.users.get(userId);
     if (userId === undefined || !connections?.delete(connection) || connections.size > 0) return;
     this.users.delete(userId);
-    this.announce(userId, false);
+    if (!this.cluster) return this.announce(userId, false);
+    this.update(this.userChannels, userId);
+    this.update(this.memberships, userId);
   }
 
   /** Drop connections that did not answer the last check, such as after losing signal. */

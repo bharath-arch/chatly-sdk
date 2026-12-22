@@ -12,6 +12,8 @@ export interface MessageQueue {
    * again must change nothing. Throw `QueueFullError` to refuse it.
    */
   add(userId: string, message: RelayMessage): Promise<void>;
+  /** Add a group message for every member at once. Without this, `add()` runs for each. */
+  addToAll?(userIds: string[], message: RelayMessage): Promise<void>;
   /** A user's waiting messages, oldest first. */
   list(userId: string): Promise<RelayMessage[]>;
   remove(userId: string, senderId: string, messageId: string): Promise<void>;

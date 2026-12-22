@@ -42,6 +42,7 @@ We are committed to providing a welcoming and inclusive environment for all cont
 ### Prerequisites
 
 - **Node.js**: 22 or newer
+- **Redis**: 7 or newer, for the server tests. They start `redis-server`, or use the one at `REDIS_URL`
 - **Git**: Latest version
 - **TypeScript**: 5.x (installed as dev dependency)
 
