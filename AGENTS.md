@@ -8,13 +8,13 @@ Context and rules for AI coding agents (Claude Code, Cursor, GitHub Copilot, Cod
 
 **Chatly** is a TypeScript chat SDK published to npm as [`chatly-sdk`](https://www.npmjs.com/package/chatly-sdk). It provides 1:1 and group messaging with client-side encryption, media attachments, a message queue with retry, WebSocket transport with reconnection, and pluggable storage adapters.
 
-**Status: 2.x is beta.** It has known security gaps (group keys derived from the group ID, private keys persisted through the user store in released 2.x versions, no reference server or connection auth). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+**Status: 2.x is beta.** It has known security gaps (in released 2.x versions, group keys derived from the group ID and private keys persisted through the user store; in all versions, no reference server or connection auth). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
 
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
 - **Module format**: ESM only (`"type": "module"`, `module: nodenext`). Relative imports use the `.js` extension.
 - **Runtime**: Node.js. The crypto uses Node's `crypto` module (`createECDH`, `pbkdf2Sync`), and [`src/storage/localStorage.ts`](src/storage/localStorage.ts) uses `node:fs` / `node:path` (re-exported from [`src/index.ts`](src/index.ts)), so it does not run in browsers yet ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
-- **Crypto**: Olm via vodozemac for 1:1; AES-256-GCM for media and groups; ECDH P-256 only to read 2.x messages ([`src/crypto/`](src/crypto/))
+- **Crypto**: Olm (1:1) and Megolm (groups) via vodozemac; AES-256-GCM for media; ECDH P-256 only to read 2.x messages ([`src/crypto/`](src/crypto/))
 - **Build**: `tsup` → `dist/` (ESM + `.d.ts`)
 - **Tests**: Jest + `ts-jest` ([`jest.config.cjs`](jest.config.cjs), [`tsconfig.test.json`](tsconfig.test.json)), 70% coverage threshold
 - **Runtime dependencies**: `@aws-sdk/client-s3` (media storage), `buffer`, `events`
@@ -29,9 +29,8 @@ chatly-sdk/
 │   ├── index.ts              # ChatSDK class: the public entry point
 │   ├── constants.ts          # Enums and defaults
 │   ├── chat/                 # ChatSession (1:1), GroupSession
-│   ├── crypto/               # e2e.ts (2.x 1:1 keys, group AES-GCM), group.ts, keys.ts, utils.ts, uuid.ts
+│   ├── crypto/               # e2e.ts (2.x keys, read only), group.ts, keys.ts, utils.ts, uuid.ts
 │   │   └── vodozemac/        # Internal boundary around Olm/Megolm (index.ts); generated/ is build output
-│   │                         #   groupKeys.ts is currently an empty placeholder
 │   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)
 │   ├── keystore/             # KeyStore interface + memory, encrypted file, IndexedDB (private keys)
 │   ├── models/               # UserProfile, LocalIdentity, Message, Group, MediaAttachment, ImageMessage, ReadReceipt

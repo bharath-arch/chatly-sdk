@@ -1,45 +1,33 @@
 import type { KeyStore } from "../keystore/adapters.js";
-import type { MediaMetadata, MediaType } from "../models/mediaTypes.js";
-import type { Message } from "../models/message.js";
 import type { KeyDirectoryAdapter } from "../stores/adapters.js";
 import { EncryptionError, IdentityChangedError, SessionError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { DeviceKeyManager, exclusively } from "./deviceKeyManager.js";
-import type { MediaKey } from "./mediaCipher.js";
+import type { PublicIdentity } from "./deviceKeyManager.js";
 import { sha256 } from "./mediaCipher.js";
+import {
+  checkPayload,
+  createPayload,
+  decoder,
+  encodePayload,
+  encoder,
+  loadRecord,
+  parsePayload,
+  RECORD_VERSION,
+  saveRecord,
+  userContent,
+} from "./messagePayload.js";
+import type { DirectEnvelope, GroupKeyContent, MessageContent, Payload } from "./messagePayload.js";
 import { base64ToBuffer, bufferToBase64 } from "./utils.js";
 import { loadVodozemac, OlmSession } from "./vodozemac/index.js";
 import type { OlmMessage } from "./vodozemac/index.js";
 
-const PROTOCOL_VERSION = 3;
-const RECORD_VERSION = 1;
 /** Both sides can start a session at the same time, so a few are kept per contact. */
 const MAX_SESSIONS = 5;
 
 // The format marker is part of the ciphertext field, because custom message stores may
 // not keep new fields. "." is not a base64 character, so 2.x messages never match.
 const WIRE_FORMAT = /^chatly3\.([01])\.([A-Za-z0-9+/]+={0,2})$/;
-
-export type MessageContent =
-  | { type: "text"; text: string }
-  | {
-      type: "media";
-      text: string;
-      media: { type: MediaType; metadata: MediaMetadata; key: MediaKey };
-    };
-
-/** The unencrypted fields of a 1:1 message. */
-export type Envelope = Pick<Message, "id" | "timestamp" | "type"> & {
-  senderId: string;
-  receiverId: string;
-};
-
-/** What is actually encrypted: the content, plus a copy of the envelope to check. */
-interface Payload {
-  version: number;
-  envelope: Envelope;
-  content: MessageContent;
-}
 
 /** A contact's identity as first seen, and the sessions with them, latest first. */
 interface PeerRecord {
@@ -57,12 +45,9 @@ interface ArchivedMessage {
   payload: Payload;
 }
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
-
 const peerSecret = (peerId: string) => JSON.stringify(["olm-peer", peerId]);
 // The sender is included so that nobody can block another person's message by reusing its ID
-const messageSecret = ({ senderId, id }: Envelope) => JSON.stringify(["message", senderId, id]);
+const messageSecret = ({ senderId, id }: DirectEnvelope) => JSON.stringify(["message", senderId, id]);
 
 /** Whether a ciphertext uses the current format, as opposed to the 2.x one. */
 export function isOlmCiphertext(ciphertext: string): boolean {
@@ -77,26 +62,6 @@ function fromWire(ciphertext: string, messageId: string): OlmMessage {
   const match = WIRE_FORMAT.exec(ciphertext);
   if (!match) throw new EncryptionError("Malformed ciphertext", { messageId });
   return { type: match[1] === "0" ? 0 : 1, ciphertext: new Uint8Array(base64ToBuffer(match[2]!)) };
-}
-
-/** Reject a message that was replayed or redirected under a different envelope. */
-function checkPayload(payload: Payload, envelope: Envelope): MessageContent {
-  if (payload.version !== PROTOCOL_VERSION) {
-    throw new EncryptionError("Unsupported message version", { messageId: envelope.id });
-  }
-  const inner = payload.envelope;
-  const matches =
-    inner.id === envelope.id &&
-    inner.senderId === envelope.senderId &&
-    inner.receiverId === envelope.receiverId &&
-    inner.type === envelope.type &&
-    payload.content.type === envelope.type &&
-    // Databases often return 64-bit integers as strings
-    inner.timestamp === Number(envelope.timestamp);
-  if (!matches) {
-    throw new EncryptionError("The message does not match its envelope", { messageId: envelope.id });
-  }
-  return payload.content;
 }
 
 /**
@@ -116,7 +81,48 @@ export class OlmMessenger {
   }
 
   /** Encrypt content, and return the value for the message's `ciphertext` field. */
-  async encrypt(envelope: Envelope, content: MessageContent): Promise<string> {
+  async encrypt(envelope: DirectEnvelope, content: MessageContent): Promise<string> {
+    return this.seal(envelope, content, (ciphertext, payload) =>
+      this.archive(envelope.senderId, envelope, ciphertext, payload)
+    );
+  }
+
+  /** Encrypt a group key for one member. */
+  async encryptGroupKey(envelope: DirectEnvelope, content: GroupKeyContent): Promise<string> {
+    return this.seal(envelope, content, async () => {});
+  }
+
+  /**
+   * Decrypt a group key from another member. This works once, so `keep` must save the
+   * key; it runs before the session moves on.
+   */
+  async receiveGroupKey(
+    envelope: DirectEnvelope,
+    ciphertext: string,
+    keep: (content: GroupKeyContent) => Promise<void>
+  ): Promise<void> {
+    await loadVodozemac();
+    const userId = envelope.receiverId;
+    await exclusively(this.keyStore, userId, () =>
+      this.decryptNew(userId, envelope, ciphertext, async ({ content }) => {
+        if (content.type !== "system") {
+          throw new EncryptionError("This is not a group key", { messageId: envelope.id });
+        }
+        await keep(content);
+      })
+    );
+  }
+
+  /** The identity a contact is known by, or `undefined` before first contact. */
+  async knownIdentity(userId: string, peerId: string): Promise<PublicIdentity | undefined> {
+    return this.loadPeer(userId, peerId);
+  }
+
+  private async seal(
+    envelope: DirectEnvelope,
+    content: Payload["content"],
+    keep: (ciphertext: string, payload: Payload) => Promise<void>
+  ): Promise<string> {
     const { senderId: userId, receiverId: peerId } = envelope;
     await loadVodozemac();
     return exclusively(this.keyStore, userId, async () => {
@@ -126,8 +132,8 @@ export class OlmMessenger {
         ? { session: OlmSession.fromSecretState(encoder.encode(saved)), identity: peer }
         : await this.startSession(userId, peerId, peer);
       try {
-        const payload: Payload = { version: PROTOCOL_VERSION, envelope, content };
-        const ciphertext = toWire(session.encrypt(encoder.encode(JSON.stringify(payload))));
+        const payload = createPayload(envelope, content);
+        const ciphertext = toWire(session.encrypt(encodePayload(payload)));
         // Saved before the message leaves: sending from an old state reuses a key
         await this.savePeer(userId, peerId, {
           version: RECORD_VERSION,
@@ -135,7 +141,7 @@ export class OlmMessenger {
           signingKey: identity.signingKey,
           sessions: [decoder.decode(session.exportSecretState()), ...(peer?.sessions.slice(1) ?? [])],
         });
-        await this.archive(userId, envelope, ciphertext, payload);
+        await keep(ciphertext, payload);
         return ciphertext;
       } finally {
         session.free();
@@ -144,24 +150,33 @@ export class OlmMessenger {
   }
 
   /** Decrypt a message sent or received by `userId`. Safe to repeat. */
-  async decrypt(userId: string, envelope: Envelope, ciphertext: string): Promise<MessageContent> {
+  async decrypt(userId: string, envelope: DirectEnvelope, ciphertext: string): Promise<MessageContent> {
     await loadVodozemac();
     return exclusively(this.keyStore, userId, async () => {
-      const archived = await this.loadJson<ArchivedMessage>(userId, messageSecret(envelope));
+      const archived = await loadRecord<ArchivedMessage>(
+        this.keyStore,
+        userId,
+        messageSecret(envelope)
+      );
       if (archived) {
         if (archived.ciphertextHash !== (await sha256(encoder.encode(ciphertext)))) {
           throw new EncryptionError("The message was altered after it was first read", {
             messageId: envelope.id,
           });
         }
-        return checkPayload(archived.payload, envelope);
+        checkPayload(archived.payload, envelope);
+        return userContent(archived.payload);
       }
       if (envelope.senderId === userId) {
         throw new SessionError("This message was not sent from this installation, so it cannot be read here", {
           messageId: envelope.id,
         });
       }
-      return this.decryptNew(userId, envelope, ciphertext);
+      const payload = await this.decryptNew(userId, envelope, ciphertext, async (payload) => {
+        userContent(payload); // Refuses a group key before it is used up
+        await this.archive(userId, envelope, ciphertext, payload);
+      });
+      return userContent(payload);
     });
   }
 
@@ -209,9 +224,10 @@ export class OlmMessenger {
 
   private async decryptNew(
     userId: string,
-    envelope: Envelope,
-    ciphertext: string
-  ): Promise<MessageContent> {
+    envelope: DirectEnvelope,
+    ciphertext: string,
+    keep: (payload: Payload) => Promise<void>
+  ): Promise<Payload> {
     const peerId = envelope.senderId;
     const message = fromWire(ciphertext, envelope.id);
     const peer = await this.loadPeer(userId, peerId);
@@ -227,19 +243,19 @@ export class OlmMessenger {
         }
         const payload = parsePayload(plaintext, envelope);
         const others = peer!.sessions.filter((_, other) => other !== index);
-        await this.archive(userId, envelope, ciphertext, payload);
+        await keep(payload);
         await this.savePeer(userId, peerId, {
           ...peer!,
           sessions: [decoder.decode(session.exportSecretState()), ...others],
         });
-        return payload.content;
+        return payload;
       } finally {
         session.free();
       }
     }
 
     if (message.type === 0) {
-      return this.acceptSession(userId, envelope, ciphertext, message, peer);
+      return this.acceptSession(userId, envelope, message, peer, keep);
     }
     throw new EncryptionError("Could not decrypt message: it was altered, or belongs to an unknown session", {
       messageId: envelope.id,
@@ -248,11 +264,11 @@ export class OlmMessenger {
 
   private async acceptSession(
     userId: string,
-    envelope: Envelope,
-    ciphertext: string,
+    envelope: DirectEnvelope,
     message: OlmMessage,
-    peer: PeerRecord | undefined
-  ): Promise<MessageContent> {
+    peer: PeerRecord | undefined,
+    keep: (payload: Payload) => Promise<void>
+  ): Promise<Payload> {
     const peerId = envelope.senderId;
     const identity = peer ?? (await this.deviceKeys.identityOf(peerId));
     if (!identity) {
@@ -272,7 +288,7 @@ export class OlmMessenger {
       try {
         const payload = parsePayload(accepted.plaintext, envelope);
         // In this order, a crash in between never loses the message
-        await this.archive(userId, envelope, ciphertext, payload);
+        await keep(payload);
         await this.savePeer(userId, peerId, {
           version: RECORD_VERSION,
           identityKey: identity.identityKey,
@@ -283,7 +299,7 @@ export class OlmMessenger {
           ].slice(0, MAX_SESSIONS),
         });
         await account.save();
-        return payload.content;
+        return payload;
       } finally {
         accepted.session.free();
       }
@@ -294,7 +310,7 @@ export class OlmMessenger {
 
   private async archive(
     userId: string,
-    envelope: Envelope,
+    envelope: DirectEnvelope,
     ciphertext: string,
     payload: Payload
   ): Promise<void> {
@@ -303,55 +319,18 @@ export class OlmMessenger {
       ciphertextHash: await sha256(encoder.encode(ciphertext)),
       payload,
     };
-    await this.saveJson(userId, messageSecret(envelope), record);
+    await saveRecord(this.keyStore, userId, messageSecret(envelope), record);
   }
 
   private loadPeer(userId: string, peerId: string): Promise<PeerRecord | undefined> {
-    return this.loadJson<PeerRecord>(userId, peerSecret(peerId));
+    return loadRecord<PeerRecord>(this.keyStore, userId, peerSecret(peerId));
   }
 
   private savePeer(userId: string, peerId: string, record: PeerRecord): Promise<void> {
-    return this.saveJson(userId, peerSecret(peerId), record);
-  }
-
-  private async saveJson(userId: string, name: string, record: object): Promise<void> {
-    await this.keyStore.saveSecret(userId, name, encoder.encode(JSON.stringify(record)));
-  }
-
-  private async loadJson<T extends { version: number }>(
-    userId: string,
-    name: string
-  ): Promise<T | undefined> {
-    const bytes = await this.keyStore.loadSecret(userId, name);
-    if (!bytes) return undefined;
-    let record: T | undefined;
-    try {
-      record = JSON.parse(decoder.decode(bytes)) as T;
-    } catch {
-      // Reported below, without the parser's message, which can quote the input
-    }
-    if (record?.version !== RECORD_VERSION) {
-      throw new EncryptionError("A stored encryption record cannot be read", { userId });
-    }
-    return record;
+    return saveRecord(this.keyStore, userId, peerSecret(peerId), record);
   }
 }
 
-function sameIdentity(
-  a: { identityKey: string; signingKey: string },
-  b: { identityKey: string; signingKey: string }
-): boolean {
+function sameIdentity(a: PublicIdentity, b: PublicIdentity): boolean {
   return a.identityKey === b.identityKey && a.signingKey === b.signingKey;
-}
-
-function parsePayload(plaintext: Uint8Array, envelope: Envelope): Payload {
-  let payload: Payload;
-  try {
-    payload = JSON.parse(decoder.decode(plaintext)) as Payload;
-    checkPayload(payload, envelope);
-  } catch (error) {
-    if (error instanceof EncryptionError) throw error;
-    throw new EncryptionError("The decrypted message is malformed", { messageId: envelope.id });
-  }
-  return payload;
 }

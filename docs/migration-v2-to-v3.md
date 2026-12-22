@@ -18,6 +18,7 @@ In 2.x a `User` held both public data and the private key, and all of it went to
 | `createUser()` returned `privateKey` | Returns the public profile only |
 | `importUser(user)` | `importUser(profile, identity?)`; rejects objects that contain `privateKey` |
 | `new ChatSession(id, a, b, storageProvider)` | `new ChatSession(id, a, b, { keyStore, keyDirectory, storageProvider })` |
+| `new GroupSession(group, storageProvider)` | `new GroupSession(group, { keyStore, keyDirectory, storageProvider })` |
 | `startSession(a, b)` worked for any two users | One of them must have an identity in this device's `keyStore` |
 
 Custom `UserStoreAdapter`s now receive and return `UserProfile`. Remove `privateKey` from them.
@@ -73,3 +74,16 @@ What changes for your data and your app:
 - `Message.media.metadata` holds placeholders until the message is decrypted. The real filename, MIME type and thumbnail come from `decryptMediaMessage()`.
 - Messages are now bound to their `id`, `senderId`, `receiverId`, `timestamp` and `type`. A store or server that changes one of these makes the message unreadable.
 - `ChatSession.initializeForUser()` is gone.
+
+## Groups use Megolm ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4))
+
+2.x derived a group's key from its ID, so **treat every 2.x group message as readable by anyone who knows the ID**. 3.0 cannot undo that for messages already sent. 3.0 and 2.x clients cannot share a group.
+
+1. **Add `save(group)` to your `GroupStoreAdapter`**, and make `findById()` return the current members as `UserProfile`s, not IDs. New messages are encrypted for exactly those members.
+2. **Implement `MessageStoreAdapter.findById()`** if you left it out. It is used to find the message that holds a group key.
+3. **Allow larger `ciphertext` values.** The first message under a new key carries it for every member, at roughly 1.5 KB each, so almost 400 KB in a group of 256. MySQL's `TEXT` holds 64 KB; use `MEDIUMTEXT`.
+4. **Make sure every member has published keys.** Sending to a group fails if one has not; the error names them.
+5. **Change members with `addGroupMember()` and `removeGroupMember()`**, and check on your server who may do so.
+6. **Old group messages** need `readLegacyMessages: true`, like 1:1 messages. They are not authenticated at all: anyone who knows the group ID could have written them.
+
+`GroupSession` now takes an options object, `decrypt()` and `decryptMedia()` take the reading user, and `initialize()` is gone. If your group table has a `shared_secret` column from the old Postgres example, drop it.

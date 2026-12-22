@@ -21,6 +21,20 @@ export class PostgreSQLMessageStore {
     return message;
   }
 
+  async findById(id) {
+    const result = await this.pool.query(
+      `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 
+              group_id as "groupId", ciphertext, iv, timestamp, status
+       FROM messages WHERE id = $1`,
+      [id]
+    );
+    return result.rows[0];
+  }
+
+  async delete(id) {
+    await this.pool.query('DELETE FROM messages WHERE id = $1', [id]);
+  }
+
   async listByUser(userId) {
     const result = await this.pool.query(
       `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 

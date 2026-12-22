@@ -19,7 +19,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 ## ✨ Features
 
 ### 🔐 Security
-- **Message Encryption** - Olm sessions for 1:1 chats, AES-256-GCM for media and groups (beta, see warning above)
+- **Message Encryption** - Olm for 1:1 chats, Megolm for groups, AES-256-GCM for media (beta, see warning above)
 - **Per-User Identity Keys** - Unique cryptographic identity
 - **Session-Based Encryption** - Encrypted 1:1 and group messaging
 - **Input Validation** - Protection against injection attacks
@@ -75,7 +75,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 - Support for caching layers
 
 ### 5. **Encryption (Beta)**
-- Olm sessions for 1:1 chats and AES-256-GCM for media and groups, with known issues tracked in the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24)
+- Olm for 1:1 chats, Megolm for groups and AES-256-GCM for media, with known issues tracked in the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24)
 - Per-user cryptographic identity keys
 - Session-based encryption for 1:1 and group chats
 - Input validation to prevent injection attacks
@@ -427,7 +427,7 @@ const sdk = new ChatSDK({ storageProvider: storage, ... });
 
 All media files are **encrypted before upload**:
 
-1. **Separate Encryption**: In 1:1 chats each file has its own random key, sent inside the encrypted message with its name, type and thumbnail. Groups use the group key and do not hide those details yet ([#10](https://github.com/bharath-arch/chatly-sdk/issues/10)).
+1. **Separate Encryption**: Each file has its own random key, sent inside the encrypted message with its name, type and thumbnail.
 2. **Offloading**: Encrypted data is sent to the `StorageProvider`, leaving only a small reference in the database.
 3. **Automatic Management**: The SDK automatically downloads and decrypts media when needed.
 4. **Cleanup**: Deleting a message automatically triggers deletion of the remote file.
@@ -441,7 +441,7 @@ All media files are **encrypted before upload**:
     "storage": "s3",
     "storageKey": "session_id/random-id",
     "data": undefined, // Raw data is removed from DB
-    "metadata": { ... } // Placeholders until decrypted (1:1 chats)
+    "metadata": { ... } // Placeholders until decrypted
   }
 }
 ```
@@ -657,6 +657,7 @@ interface UserStoreAdapter {
 // Message storage
 interface MessageStoreAdapter {
   create(message: Message): Promise<Message>;
+  findById(id: string): Promise<Message | undefined>; // Also used to find group keys
   listByUser(userId: string): Promise<Message[]>;
   listByGroup(groupId: string): Promise<Message[]>;
 }
@@ -664,7 +665,8 @@ interface MessageStoreAdapter {
 // Group storage
 interface GroupStoreAdapter {
   create(group: Group): Promise<Group>;
-  findById(id: string): Promise<Group | undefined>;
+  findById(id: string): Promise<Group | undefined>; // Must return the current members
+  save(group: Group): Promise<void>;
   list(): Promise<Group[]>;
 }
 ```
@@ -705,7 +707,6 @@ CREATE TABLE messages (
 CREATE TABLE groups (
   id VARCHAR(255) PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
-  shared_secret TEXT NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -721,7 +722,7 @@ CREATE TABLE group_members (
 #### Adapter Implementation
 
 ```typescript
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
 import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
 
@@ -785,6 +786,20 @@ export class PostgreSQLMessageStore implements MessageStoreAdapter {
     return message;
   }
 
+  async findById(id: string): Promise<Message | undefined> {
+    const result = await this.pool.query(
+      `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 
+              group_id as "groupId", ciphertext, iv, timestamp, status
+       FROM messages WHERE id = $1`,
+      [id]
+    );
+    return result.rows[0];
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.pool.query('DELETE FROM messages WHERE id = $1', [id]);
+  }
+
   async listByUser(userId: string): Promise<Message[]> {
     const result = await this.pool.query(
       `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 
@@ -811,30 +826,54 @@ export class PostgreSQLMessageStore implements MessageStoreAdapter {
 }
 
 // PostgreSQL Group Store
+const SELECT_GROUPS = `
+  SELECT g.id, g.name, g.created_at, json_agg(json_build_object(
+    'id', u.id, 'username', u.username, 'publicKey', u.public_key, 'identityKey', u.public_key
+  )) AS members
+  FROM groups g
+  JOIN group_members m ON m.group_id = g.id
+  JOIN users u ON u.id = m.user_id`;
+
 export class PostgreSQLGroupStore implements GroupStoreAdapter {
   constructor(private pool: Pool) {}
 
   async create(group: Group): Promise<Group> {
+    await this.inTransaction(async (client) => {
+      await client.query('INSERT INTO groups (id, name, created_at) VALUES ($1, $2, $3)', [
+        group.id,
+        group.name,
+        new Date(group.createdAt),
+      ]);
+      await insertMembers(client, group);
+    });
+    return group;
+  }
+
+  async save(group: Group): Promise<void> {
+    await this.inTransaction(async (client) => {
+      await client.query('UPDATE groups SET name = $2 WHERE id = $1', [group.id, group.name]);
+      await client.query('DELETE FROM group_members WHERE group_id = $1', [group.id]);
+      await insertMembers(client, group);
+    });
+  }
+
+  // Always reads the current members: they decide who gets the key for new messages
+  async findById(id: string): Promise<Group | undefined> {
+    const result = await this.pool.query(`${SELECT_GROUPS} WHERE g.id = $1 GROUP BY g.id`, [id]);
+    return result.rows[0] && toGroup(result.rows[0]);
+  }
+
+  async list(): Promise<Group[]> {
+    const result = await this.pool.query(`${SELECT_GROUPS} GROUP BY g.id`);
+    return result.rows.map(toGroup);
+  }
+
+  private async inTransaction(work: (client: PoolClient) => Promise<void>): Promise<void> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      
-      // Insert group
-      await client.query(
-        'INSERT INTO groups (id, name, shared_secret) VALUES ($1, $2, $3)',
-        [group.id, group.name, group.sharedSecret]
-      );
-      
-      // Insert members
-      for (const userId of group.members) {
-        await client.query(
-          'INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)',
-          [group.id, userId]
-        );
-      }
-      
+      await work(client);
       await client.query('COMMIT');
-      return group;
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -842,45 +881,17 @@ export class PostgreSQLGroupStore implements GroupStoreAdapter {
       client.release();
     }
   }
+}
 
-  async findById(id: string): Promise<Group | undefined> {
-    const groupResult = await this.pool.query(
-      'SELECT id, name, shared_secret as "sharedSecret" FROM groups WHERE id = $1',
-      [id]
-    );
-    
-    if (groupResult.rows.length === 0) return undefined;
-    
-    const membersResult = await this.pool.query(
-      'SELECT user_id FROM group_members WHERE group_id = $1',
-      [id]
-    );
-    
-    return {
-      ...groupResult.rows[0],
-      members: membersResult.rows.map(row => row.user_id)
-    };
-  }
+async function insertMembers(client: PoolClient, group: Group): Promise<void> {
+  await client.query(
+    'INSERT INTO group_members (group_id, user_id) SELECT $1, unnest($2::text[])',
+    [group.id, group.members.map((member) => member.id)]
+  );
+}
 
-  async list(): Promise<Group[]> {
-    const groupsResult = await this.pool.query(
-      'SELECT id, name, shared_secret as "sharedSecret" FROM groups'
-    );
-    
-    const groups: Group[] = [];
-    for (const group of groupsResult.rows) {
-      const membersResult = await this.pool.query(
-        'SELECT user_id FROM group_members WHERE group_id = $1',
-        [group.id]
-      );
-      groups.push({
-        ...group,
-        members: membersResult.rows.map(row => row.user_id)
-      });
-    }
-    
-    return groups;
-  }
+function toGroup(row: { id: string; name: string; members: UserProfile[]; created_at: Date }): Group {
+  return { id: row.id, name: row.name, members: row.members, createdAt: row.created_at.getTime() };
 }
 
 // Usage
@@ -982,6 +993,13 @@ export class MongoDBMessageStore implements MessageStoreAdapter {
     return message;
   }
 
+  async findById(id: string): Promise<Message | undefined> {
+    const doc = await this.collection.findOne({ _id: id });
+    if (!doc) return undefined;
+    const { _id, ...message } = doc;
+    return { id: _id, ...message } as Message;
+  }
+
   async listByUser(userId: string): Promise<Message[]> {
     const docs = await this.collection
       .find({ 
@@ -1029,11 +1047,17 @@ export class MongoDBGroupStore implements GroupStoreAdapter {
     await this.collection.insertOne({
       _id: group.id,
       name: group.name,
-      sharedSecret: group.sharedSecret,
       members: group.members,
-      createdAt: new Date(),
+      createdAt: group.createdAt,
     });
     return group;
+  }
+
+  async save(group: Group): Promise<void> {
+    await this.collection.updateOne(
+      { _id: group.id },
+      { $set: { name: group.name, members: group.members } }
+    );
   }
 
   async findById(id: string): Promise<Group | undefined> {
@@ -1043,8 +1067,8 @@ export class MongoDBGroupStore implements GroupStoreAdapter {
     return {
       id: doc._id,
       name: doc.name,
-      sharedSecret: doc.sharedSecret,
       members: doc.members,
+      createdAt: doc.createdAt,
     };
   }
 
@@ -1053,8 +1077,8 @@ export class MongoDBGroupStore implements GroupStoreAdapter {
     return docs.map(doc => ({
       id: doc._id,
       name: doc.name,
-      sharedSecret: doc.sharedSecret,
       members: doc.members,
+      createdAt: doc.createdAt,
     }));
   }
 }
@@ -1119,7 +1143,6 @@ CREATE TABLE messages (
 CREATE TABLE groups (
   id VARCHAR(255) PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
-  shared_secret TEXT NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -1568,7 +1591,7 @@ new ChatSDK(config: ChatSDKConfig)
 - `userStore: UserStoreAdapter` - Public user profile storage adapter
 - `keyStore: KeyStore` - Private key storage on the user's device
 - `keyDirectory: KeyDirectoryAdapter` - Signed public encryption keys
-- `readLegacyMessages?: boolean` - Also decrypt 1:1 messages from 2.x (default: false)
+- `readLegacyMessages?: boolean` - Also decrypt messages from 2.x (default: false)
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
 - `transport?: TransportAdapter` - Optional transport layer
@@ -1587,6 +1610,8 @@ new ChatSDK(config: ChatSDKConfig)
 | `startSession(userA, userB)` | Start 1:1 chat | `Promise<ChatSession>` |
 | `createGroup(name, members)` | Create group | `Promise<GroupSession>` |
 | `loadGroup(id)` | Load existing group | `Promise<GroupSession>` |
+| `addGroupMember(groupId, user)` | Add a member, who can read messages from now on | `Promise<GroupSession>` |
+| `removeGroupMember(groupId, userId)` | Remove a member, who cannot read messages from now on | `Promise<GroupSession>` |
 | `sendMessage(session, text)` | Send message | `Promise<Message>` |
 | `decryptMessage(message, user)` | Decrypt message | `Promise<string>` |
 | `getMessagesForUser(userId)` | Get user messages | `Promise<Message[]>` |
@@ -1610,6 +1635,7 @@ new ChatSDK(config: ChatSDKConfig)
 | `connection:state` | `ConnectionState` | Connection state changed |
 | `session:created` | `ChatSession` | Chat session created |
 | `group:created` | `GroupSession` | Group created |
+| `group:updated` | `GroupSession` | Member added or removed |
 | `user:created` | `UserProfile` | User created |
 | `error` | `Error` | SDK error occurred |
 
@@ -1638,9 +1664,9 @@ const keyStore = new EncryptedFileKeyStore({
 
 For React Native, implement the `KeyStore` interface on top of the iOS Keychain or Android Keystore.
 
-#### 1:1 encryption (v3.0)
+#### Message encryption (v3.0)
 
-1:1 messages use Olm sessions from [vodozemac](./docs/adr/0001-crypto-foundation.md). Every message has its own key and is bound to its ID, sender, recipient and time. **Groups do not have this yet** ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)).
+1:1 messages use Olm sessions from [vodozemac](./docs/adr/0001-crypto-foundation.md), and group messages use Megolm. Every message has its own key and is bound to its ID, sender, recipient or group, and time.
 
 ```typescript
 const sdk = new ChatSDK({ /* ... */ keyStore, keyDirectory });
@@ -1660,8 +1686,11 @@ try {
 ```
 
 - **Your server** implements `KeyDirectoryAdapter`. It must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
-- **Messages are readable only on the device that sent or received them.** Olm can decrypt each one only once, so the SDK keeps an encrypted copy in the `keyStore`. If the key store is lost, so is the history.
+- **Messages are readable only on the device that sent or received them.** Olm can decrypt each one only once, so the SDK keeps an encrypted copy in the `keyStore`; for groups it keeps the keys. If the key store is lost, so is the history.
 - **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation, and contacts get an `IdentityChangedError`.
+- **Groups:** each sender has a random key per group, and gives it to every member over 1:1 encryption. It is replaced when members change (`addGroupMember()`, `removeGroupMember()`), after 100 messages, and after 7 days. New members cannot read earlier messages, and removed ones cannot read later ones.
+- **Your server decides who is in a group.** `GroupStoreAdapter.findById()` must return the current members, and a dishonest server could add someone, who would then get the key for new messages. Check who may change members, and that a sender is a member before relaying a message.
+- **Every group member needs published keys.** Sending fails with an error that names a member who has none, or whose identity changed.
 - **A contact's identity is trusted on first use.** Until key verification exists ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)), a dishonest server can impersonate someone in the first message you exchange.
 - **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's state, which breaks sessions and can reuse message keys.
 - **2.x messages** are refused unless you set `readLegacyMessages: true`. See the [migration guide](./docs/migration-v2-to-v3.md).
