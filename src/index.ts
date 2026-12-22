@@ -109,7 +109,7 @@ export class ChatSDK extends EventEmitter {
 
         // Process queued messages when reconnected
         if (state === ConnectionState.CONNECTED) {
-          this.processMessageQueue();
+          void this.processMessageQueue(); // Reports failures per message
         }
       });
     }

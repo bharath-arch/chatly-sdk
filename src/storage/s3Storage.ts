@@ -1,4 +1,5 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import type { S3ClientConfig } from '@aws-sdk/client-s3';
 import { StorageProvider, StorageUploadResult } from './adapters.js';
 
 export interface S3Config {
@@ -18,10 +19,11 @@ export class S3StorageProvider implements StorageProvider {
   private bucket: string;
 
   constructor(config: S3Config) {
-    const s3Config: any = {
-      region: config.region,
-      forcePathStyle: config.forcePathStyle,
-    };
+    const s3Config: S3ClientConfig = { region: config.region };
+
+    if (config.forcePathStyle !== undefined) {
+      s3Config.forcePathStyle = config.forcePathStyle;
+    }
 
     if (config.credentials) {
       s3Config.credentials = config.credentials;
