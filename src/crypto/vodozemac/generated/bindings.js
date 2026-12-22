@@ -94,6 +94,20 @@ export class WasmAccount {
         return WasmAccount.__wrap(ret[0]);
     }
     /**
+     * Replace the fallback key. The previous one is kept until the next call, so
+     * that messages already on their way can still be read.
+     * @returns {string | undefined}
+     */
+    generateFallbackKey() {
+        const ret = wasm.wasmaccount_generateFallbackKey(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * @param {number} count
      */
     generateOneTimeKeys(count) {

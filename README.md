@@ -1560,6 +1560,7 @@ new ChatSDK(config: ChatSDKConfig)
 **Config Options:**
 - `userStore: UserStoreAdapter` - Public user profile storage adapter
 - `keyStore: KeyStore` - Private key storage on the user's device
+- `keyDirectory?: KeyDirectoryAdapter` - Signed public encryption keys, needed for `publishKeys()`
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
 - `transport?: TransportAdapter` - Optional transport layer
@@ -1571,6 +1572,7 @@ new ChatSDK(config: ChatSDKConfig)
 |--------|-------------|---------|
 | `createUser(username)` | Create a new user | `Promise<UserProfile>` |
 | `importUser(profile, identity?)` | Import existing user, with their private identity if they belong to this device | `Promise<UserProfile>` |
+| `publishKeys(options?)` | Publish the current user's public encryption keys and top up one-time keys | `Promise<number>` |
 | `setCurrentUser(user)` | Set active user | `Promise<void>` |
 | `getCurrentUser()` | Get active user | `UserProfile \| null` |
 | `startSession(userA, userB)` | Start 1:1 chat | `Promise<ChatSession>` |
@@ -1625,7 +1627,22 @@ const keyStore = new EncryptedFileKeyStore({
 });
 ```
 
-For React Native, implement the `KeyStore` interface (`save`, `load`, `delete`) on top of the iOS Keychain or Android Keystore.
+For React Native, implement the `KeyStore` interface on top of the iOS Keychain or Android Keystore.
+
+#### Publishing encryption keys (preparing for v3.0)
+
+v3.0 moves 1:1 chats to Olm sessions ([#8](https://github.com/bharath-arch/chatly-sdk/issues/8)). To start one with someone who is offline, the sender needs public keys that person published earlier. **Chats do not use these keys yet.**
+
+```typescript
+const sdk = new ChatSDK({ /* ... */ keyDirectory });
+
+await sdk.setCurrentUser(user);
+await sdk.publishKeys(); // On every start, and from time to time while running
+```
+
+- **Your server** implements `KeyDirectoryAdapter`. It must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
+- **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation.
+- **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's keys.
 
 ### 2. Use HTTPS/WSS
 

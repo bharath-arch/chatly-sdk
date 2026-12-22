@@ -79,4 +79,5 @@ Until these are fixed and the crypto has had an [external review](https://github
 - Run the SDK, and its `keyStore`, on the user's device. On 2.x, do not persist the `privateKey` that `createUser()` returns on your server.
 - `IndexedDBKeyStore` does not protect against script running on your own origin (XSS), which can use the stored keys.
 - Put authentication and per-user authorisation in front of your WebSocket server; the SDK does not provide them yet.
+- Let users publish only their own keys to a `KeyDirectoryAdapter`, and rate-limit `claimKeys()`. Signatures stop a server from mixing keys of different users, but not from publishing a whole false identity until key verification exists ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)).
 - Do not log decrypted message content or key material.

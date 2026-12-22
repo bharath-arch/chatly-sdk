@@ -11,6 +11,7 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | 1:1 key agreement + AES-GCM | [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts) | ECDH P-256, currently PBKDF2 on the shared secret (#6). |
 | Group keys | [`src/crypto/group.ts`](../../src/crypto/group.ts), [`src/crypto/groupKeys.ts`](../../src/crypto/groupKeys.ts) | Currently derived from the group ID (#4); `groupKeys.ts` is currently empty. |
 | Olm / Megolm | [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts) | The only file that may import `generated/`. Not used by sessions yet (#4, #8). |
+| Published encryption keys | [`src/crypto/deviceKeyManager.ts`](../../src/crypto/deviceKeyManager.ts) | Uploads signed public keys to a `KeyDirectoryAdapter`; checks every key it claims. |
 | Identity keys | [`src/crypto/keys.ts`](../../src/crypto/keys.ts) | |
 | Sessions | [`src/chat/ChatSession.ts`](../../src/chat/ChatSession.ts), [`src/chat/GroupSession.ts`](../../src/chat/GroupSession.ts) | Encrypt/decrypt text and media. |
 | User model | [`src/models/user.ts`](../../src/models/user.ts) | `UserProfile` is public; `LocalIdentity` holds the private key. |

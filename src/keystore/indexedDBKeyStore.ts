@@ -1,11 +1,12 @@
 import type { LocalIdentity } from "../models/user.js";
 import { EncryptionError, StorageError } from "../utils/errors.js";
 import type { KeyStore } from "./adapters.js";
-import { decodeIdentity, encodeIdentity, identityAad } from "./identityCodec.js";
+import { decodeIdentity, encodeIdentity, identityAad, secretAad } from "./identityCodec.js";
 
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const KEYS = "keys";
 const IDENTITIES = "identities";
+const SECRETS = "secrets";
 const WRAPPING_KEY = "wrapping-key";
 const IV_LENGTH = 12;
 
@@ -30,7 +31,7 @@ function committed(tx: IDBTransaction): Promise<void> {
 }
 
 /**
- * Browser key store. Identities are encrypted in IndexedDB with AES-256-GCM under
+ * Browser key store. Identities and secrets are encrypted in IndexedDB with AES-256-GCM under
  * a non-extractable WebCrypto key, so a copy of the stored records alone does not
  * reveal them.
  *
@@ -44,53 +45,90 @@ export class IndexedDBKeyStore implements KeyStore {
   constructor(private readonly databaseName: string = "chatly-keystore") {}
 
   async save(identity: LocalIdentity): Promise<void> {
-    const db = await this.open();
-    const key = await this.wrappingKey(db);
-    const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
-    const ciphertext = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: identityAad(identity.userId) },
-      key,
-      encodeIdentity(identity)
-    );
-    const record: EncryptedRecord = { iv, ciphertext };
-
-    const tx = db.transaction(IDENTITIES, "readwrite");
-    const done = committed(tx);
-    tx.objectStore(IDENTITIES).put(record, identity.userId);
-    await done;
+    const { userId } = identity;
+    await this.write(IDENTITIES, userId, identityAad(userId), encodeIdentity(identity));
   }
 
   async load(userId: string): Promise<LocalIdentity | undefined> {
-    const db = await this.open();
-    const tx = db.transaction([IDENTITIES, KEYS], "readonly");
-    const [record, key] = await Promise.all([
-      request<EncryptedRecord | undefined>(tx.objectStore(IDENTITIES).get(userId)),
-      request<CryptoKey | undefined>(tx.objectStore(KEYS).get(WRAPPING_KEY)),
-    ]);
-    if (!record) return undefined;
-    if (!key) {
-      throw new EncryptionError("The key protecting the stored identity is missing", { userId });
-    }
-
-    try {
-      const plaintext = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: record.iv, additionalData: identityAad(userId) },
-        key,
-        record.ciphertext
-      );
-      return decodeIdentity(new Uint8Array(plaintext), userId);
-    } catch (error) {
-      if (error instanceof EncryptionError) throw error;
-      throw new EncryptionError("Could not decrypt the stored identity", { userId });
-    }
+    const plaintext = await this.read(IDENTITIES, userId, identityAad(userId), userId);
+    return plaintext && decodeIdentity(plaintext, userId);
   }
 
   async delete(userId: string): Promise<void> {
     const db = await this.open();
-    const tx = db.transaction(IDENTITIES, "readwrite");
+    const tx = db.transaction([IDENTITIES, SECRETS], "readwrite");
     const done = committed(tx);
     tx.objectStore(IDENTITIES).delete(userId);
+    // Arrays sort after strings, so this covers every [userId, name]
+    tx.objectStore(SECRETS).delete(IDBKeyRange.bound([userId], [userId, []]));
     await done;
+  }
+
+  async saveSecret(userId: string, name: string, secret: Uint8Array): Promise<void> {
+    await this.write(SECRETS, [userId, name], secretAad(userId, name), new Uint8Array(secret));
+  }
+
+  async loadSecret(userId: string, name: string): Promise<Uint8Array | undefined> {
+    return this.read(SECRETS, [userId, name], secretAad(userId, name), userId);
+  }
+
+  async deleteSecret(userId: string, name: string): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction(SECRETS, "readwrite");
+    const done = committed(tx);
+    tx.objectStore(SECRETS).delete([userId, name]);
+    await done;
+  }
+
+  private async write(
+    store: string,
+    recordKey: IDBValidKey,
+    additionalData: Uint8Array<ArrayBuffer>,
+    plaintext: Uint8Array<ArrayBuffer>
+  ): Promise<void> {
+    const db = await this.open();
+    const key = await this.wrappingKey(db);
+    const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData },
+      key,
+      plaintext
+    );
+    const record: EncryptedRecord = { iv, ciphertext };
+
+    const tx = db.transaction(store, "readwrite", { durability: "strict" });
+    const done = committed(tx);
+    tx.objectStore(store).put(record, recordKey);
+    await done;
+  }
+
+  private async read(
+    store: string,
+    recordKey: IDBValidKey,
+    additionalData: Uint8Array<ArrayBuffer>,
+    userId: string
+  ): Promise<Uint8Array | undefined> {
+    const db = await this.open();
+    const tx = db.transaction([store, KEYS], "readonly");
+    const [record, key] = await Promise.all([
+      request<EncryptedRecord | undefined>(tx.objectStore(store).get(recordKey)),
+      request<CryptoKey | undefined>(tx.objectStore(KEYS).get(WRAPPING_KEY)),
+    ]);
+    if (!record) return undefined;
+    if (!key) {
+      throw new EncryptionError("The key protecting the stored record is missing", { userId });
+    }
+
+    try {
+      const plaintext = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: record.iv, additionalData },
+        key,
+        record.ciphertext
+      );
+      return new Uint8Array(plaintext);
+    } catch {
+      throw new EncryptionError("Could not decrypt the stored record", { userId });
+    }
   }
 
   private async wrappingKey(db: IDBDatabase): Promise<CryptoKey> {
@@ -124,8 +162,10 @@ export class IndexedDBKeyStore implements KeyStore {
         }
         const req = indexedDB.open(this.databaseName, DB_VERSION);
         req.onupgradeneeded = () => {
-          req.result.createObjectStore(KEYS);
-          req.result.createObjectStore(IDENTITIES);
+          // Creates whatever is missing, which also upgrades version 1
+          for (const name of [KEYS, IDENTITIES, SECRETS]) {
+            if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name);
+          }
         };
         req.onsuccess = () => {
           const db = req.result;

@@ -92,6 +92,18 @@ impl WasmAccount {
             .collect()
     }
 
+    /// Replace the fallback key. The previous one is kept until the next call, so
+    /// that messages already on their way can still be read.
+    #[wasm_bindgen(js_name = generateFallbackKey)]
+    pub fn generate_fallback_key(&mut self) -> Option<String> {
+        self.0.generate_fallback_key();
+        self.0
+            .fallback_key()
+            .values()
+            .next()
+            .map(|key| key.to_base64())
+    }
+
     #[wasm_bindgen(js_name = markKeysAsPublished)]
     pub fn mark_keys_as_published(&mut self) {
         self.0.mark_keys_as_published();
