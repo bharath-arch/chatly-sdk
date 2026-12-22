@@ -9,6 +9,28 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Signed public encryption keys, so that others can start a chat while a user is offline
+CREATE TABLE IF NOT EXISTS device_keys (
+  user_id VARCHAR(255) PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  identity_key TEXT NOT NULL,
+  signing_key TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  fallback_key TEXT NOT NULL,
+  fallback_signature TEXT NOT NULL,
+  UNIQUE (user_id, identity_key)
+);
+
+-- One-time keys. Each is deleted when it is handed out, so it is never used twice.
+CREATE TABLE IF NOT EXISTS one_time_keys (
+  id BIGSERIAL PRIMARY KEY,
+  user_id VARCHAR(255) NOT NULL,
+  identity_key TEXT NOT NULL,
+  key TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  UNIQUE (user_id, key),
+  FOREIGN KEY (user_id, identity_key) REFERENCES device_keys(user_id, identity_key) ON DELETE CASCADE
+);
+
 -- Messages table
 CREATE TABLE IF NOT EXISTS messages (
   id VARCHAR(255) PRIMARY KEY,
@@ -42,6 +64,7 @@ CREATE TABLE IF NOT EXISTS group_members (
 CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_messages_group ON messages(group_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_id);
+CREATE INDEX IF NOT EXISTS idx_one_time_keys_user ON one_time_keys(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 
 -- Update timestamp trigger

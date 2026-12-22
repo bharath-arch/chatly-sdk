@@ -4,6 +4,7 @@ import { ChatSDK, InMemoryKeyStore, LogLevel } from 'chatly-sdk';
 import { PostgreSQLUserStore } from './adapters/userStore.js';
 import { PostgreSQLMessageStore } from './adapters/messageStore.js';
 import { PostgreSQLGroupStore } from './adapters/groupStore.js';
+import { PostgreSQLKeyDirectory } from './adapters/keyDirectory.js';
 
 async function main() {
   console.log('🗄️  Chatly SDK - PostgreSQL Integration');
@@ -39,6 +40,7 @@ async function main() {
     // Private keys stay on the user's device, never in the database. This demo
     // plays both users in one process; use a persistent key store in a real app.
     keyStore: new InMemoryKeyStore(),
+    keyDirectory: new PostgreSQLKeyDirectory(pool), // Signed public keys only
     messageStore: new PostgreSQLMessageStore(pool),
     groupStore: new PostgreSQLGroupStore(pool),
     logLevel: LogLevel.NONE,
@@ -50,6 +52,10 @@ async function main() {
   const bob = await sdk.createUser('bob-pg');
   console.log('✅ Alice saved to PostgreSQL');
   console.log('✅ Bob saved to PostgreSQL\n');
+
+  // Publish public encryption keys (chats start using them in v3.0)
+  await sdk.setCurrentUser(bob);
+  console.log(`🔑 Published ${await sdk.publishKeys()} one-time keys for Bob\n`);
 
   // Start session
   const session = await sdk.startSession(alice, bob);

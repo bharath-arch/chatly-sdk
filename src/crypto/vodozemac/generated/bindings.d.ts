@@ -11,6 +11,11 @@ export class WasmAccount {
     createOutboundSession(identity_key: string, one_time_key: string): WasmSession;
     exportSecretState(): Uint8Array;
     static fromSecretState(state: Uint8Array | number[]): WasmAccount;
+    /**
+     * Replace the fallback key. The previous one is kept until the next call, so
+     * that messages already on their way can still be read.
+     */
+    generateFallbackKey(): string | undefined;
     generateOneTimeKeys(count: number): void;
     markKeysAsPublished(): void;
     constructor();
@@ -127,6 +132,7 @@ export interface InitOutput {
     readonly wasmaccount_createOutboundSession: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly wasmaccount_exportSecretState: (a: number) => [number, number, number, number];
     readonly wasmaccount_fromSecretState: (a: number, b: number) => [number, number, number];
+    readonly wasmaccount_generateFallbackKey: (a: number) => [number, number];
     readonly wasmaccount_generateOneTimeKeys: (a: number, b: number) => void;
     readonly wasmaccount_identityKey: (a: number) => [number, number];
     readonly wasmaccount_markKeysAsPublished: (a: number) => void;

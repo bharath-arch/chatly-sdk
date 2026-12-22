@@ -78,6 +78,50 @@ describe.each(stores)('%s', (_name, create) => {
   });
 });
 
+describe.each(stores)('%s secrets', (_name, create) => {
+  const bytes = (...values: number[]) => new Uint8Array(values);
+
+  it('saves, replaces and deletes secrets per user and name', async () => {
+    const store = create();
+    expect(await store.loadSecret('alice', 'a')).toBeUndefined();
+    await store.saveSecret('alice', 'a', bytes(1, 0, 255));
+    await store.saveSecret('alice', 'b', bytes());
+    await store.saveSecret('bob', 'a', bytes(3));
+    await store.saveSecret('alice', 'a', bytes(4));
+
+    expect(await store.loadSecret('alice', 'a')).toEqual(bytes(4));
+    expect(await store.loadSecret('alice', 'b')).toEqual(bytes());
+    await store.deleteSecret('alice', 'a');
+    await store.deleteSecret('alice', 'a');
+    expect(await store.loadSecret('alice', 'a')).toBeUndefined();
+    expect(await store.loadSecret('alice', 'b')).toEqual(bytes());
+    expect(await store.loadSecret('bob', 'a')).toEqual(bytes(3));
+  });
+
+  it('deletes every secret together with the user, and nobody else\'s', async () => {
+    const store = create();
+    await store.delete('nobody');
+    await store.save(newIdentity('alice'));
+    for (const user of ['alice', 'alice2', 'alic', 'bob']) await store.saveSecret(user, '../x', bytes(1));
+
+    await store.delete('alice');
+    expect(await store.load('alice')).toBeUndefined();
+    expect(await store.loadSecret('alice', '../x')).toBeUndefined();
+    for (const user of ['alice2', 'alic', 'bob']) {
+      expect(await store.loadSecret(user, '../x')).toEqual(bytes(1));
+    }
+  });
+
+  it('does not share memory with the caller', async () => {
+    const store = create();
+    const secret = bytes(1);
+    await store.saveSecret('alice', 'a', secret);
+    secret[0] = 9;
+    (await store.loadSecret('alice', 'a'))![0] = 9;
+    expect(await store.loadSecret('alice', 'a')).toEqual(bytes(1));
+  });
+});
+
 describe('EncryptedFileKeyStore at rest', () => {
   const create = (passphrase = PASSPHRASE) => new EncryptedFileKeyStore({ directory, passphrase });
   const onlyFile = async () => path.join(directory, (await fs.readdir(directory))[0]!);
@@ -101,17 +145,46 @@ describe('EncryptedFileKeyStore at rest', () => {
     }
   });
 
-  it('uses a new salt, IV and ciphertext for every save', async () => {
+  it('saves secrets quickly after the first one', async () => {
+    const store = create();
+    await store.saveSecret('alice', 'a', new Uint8Array(1)); // Derives the key
+    const start = performance.now();
+    for (let i = 0; i < 20; i++) await store.saveSecret(`user-${i}`, 'a', new Uint8Array(1));
+    // Deriving a key each time would take several seconds
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('encrypts secrets and rejects one moved to another name or user', async () => {
+    const store = create();
+    await store.saveSecret('alice', 'a', Buffer.from('TOP-SECRET'));
+    const source = await onlyFile();
+    const contents = await fs.readFile(source, 'utf8');
+    expect(contents).not.toContain('TOP-SECRET');
+    expect(contents).not.toContain(Buffer.from('TOP-SECRET').toString('base64'));
+
+    for (const [user, name] of [['alice', 'b'], ['bob', 'a']] as const) {
+      await store.saveSecret(user, name, new Uint8Array(1));
+      const others = (await fs.readdir(directory)).map((file) => path.join(directory, file));
+      for (const other of others) if (other !== source) await fs.copyFile(source, other);
+      await expect(create().loadSecret(user, name)).rejects.toThrow(EncryptionError);
+    }
+    expect(await create().loadSecret('alice', 'a')).toEqual(new Uint8Array(Buffer.from('TOP-SECRET')));
+  });
+
+  it('uses a new IV and ciphertext for every save, and a new salt per instance', async () => {
     const store = create();
     const alice = newIdentity('alice');
     await store.save(alice);
     const first = JSON.parse(await fs.readFile(await onlyFile(), 'utf8'));
     await store.save(alice);
     const second = JSON.parse(await fs.readFile(await onlyFile(), 'utf8'));
-
-    for (const field of ['salt', 'iv', 'ciphertext']) {
+    for (const field of ['iv', 'ciphertext']) {
       expect(second[field]).not.toBe(first[field]);
     }
+
+    await create().save(alice);
+    const third = JSON.parse(await fs.readFile(await onlyFile(), 'utf8'));
+    expect(third.salt).not.toBe(first.salt);
   });
 
   it('rejects a wrong passphrase', async () => {
@@ -180,6 +253,33 @@ describe('IndexedDBKeyStore at rest', () => {
     const alice = newIdentity('alice');
     await create().save(alice);
     expect(await create().load('alice')).toEqual(alice);
+  });
+
+  it('upgrades a version 1 database without losing it', async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(databaseName, 1);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore('keys');
+        req.result.createObjectStore('identities');
+        req.transaction!.objectStore('keys').put('kept', 'marker');
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+
+    const store = create();
+    await store.saveSecret('alice', 'a', new Uint8Array([1]));
+    expect(await store.loadSecret('alice', 'a')).toEqual(new Uint8Array([1]));
+    expect(await access('keys', 'readonly', (s) => s.get('marker'))).toBe('kept');
+  });
+
+  it('rejects a secret moved to another name', async () => {
+    const store = create();
+    await store.saveSecret('alice', 'a', new Uint8Array([1]));
+    const record = await access('secrets', 'readonly', (s) => s.get(['alice', 'a']));
+    await access('secrets', 'readwrite', (s) => s.put(record, ['alice', 'b']));
+    await expect(store.loadSecret('alice', 'b')).rejects.toThrow(EncryptionError);
   });
 
   it('protects records with a key that cannot be exported', async () => {
