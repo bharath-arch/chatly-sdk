@@ -169,17 +169,18 @@ export class DeviceKeyManager {
     return { identityKey: deviceKeys.identityKey, signingKey: deviceKeys.signingKey };
   }
 
+  /** A local user's own public identity. */
+  async ownIdentity(userId: string): Promise<PublicIdentity> {
+    const { identityKey, signingKey } = (await this.requireRecord(userId)).deviceKeys;
+    return { identityKey, signingKey };
+  }
+
   /**
    * Load a local user's private account. The caller must hold the user's lock (see
    * `exclusively`), call `save()` after changing it, and free it.
    */
   async loadAccount(userId: string): Promise<{ current: OlmAccount; save: () => Promise<void> }> {
-    const record = await this.loadRecord(userId);
-    if (!record) {
-      throw new SessionError("This user has no encryption keys yet. Call publishKeys() first.", {
-        userId,
-      });
-    }
+    const record = await this.requireRecord(userId);
     const current = restoreAccount(record);
     return {
       current,
@@ -205,6 +206,16 @@ export class DeviceKeyManager {
   private async saveRecord(userId: string, record: AccountRecord): Promise<void> {
     const bytes = new TextEncoder().encode(JSON.stringify(record));
     await this.keyStore.saveSecret(userId, ACCOUNT_SECRET, bytes);
+  }
+
+  private async requireRecord(userId: string): Promise<AccountRecord> {
+    const record = await this.loadRecord(userId);
+    if (!record) {
+      throw new SessionError("This user has no encryption keys yet. Call publishKeys() first.", {
+        userId,
+      });
+    }
+    return record;
   }
 
   private async loadRecord(userId: string): Promise<AccountRecord | undefined> {

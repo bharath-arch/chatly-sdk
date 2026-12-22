@@ -11,9 +11,11 @@ import { base64ToBuffer } from "../crypto/utils.js";
 import { generateUUID } from "../crypto/uuid.js";
 import { EncryptionError, SessionError } from "../utils/errors.js";
 import type { ChatSessionOptions } from "./ChatSession.js";
+import { GroupMembers } from "./groupMembers.js";
+import type { GroupMembersOptions } from "./groupMembers.js";
 import { loadMedia, openMedia, sealMedia } from "./mediaMessage.js";
 
-export interface GroupSessionOptions extends ChatSessionOptions {
+export interface GroupSessionOptions extends ChatSessionOptions, GroupMembersOptions {
   /** Load the group's current members before each send. Without it, `group` is used. */
   findGroup?: (id: string) => Promise<Group | undefined>;
   /** Find an earlier message, which may hold the key for a later one */
@@ -134,6 +136,7 @@ export class GroupSession {
         userId: senderId,
       });
     }
+    await new GroupMembers(this.options.keyStore, senderId, this.group.id).check(members, this.options);
     return members;
   }
 

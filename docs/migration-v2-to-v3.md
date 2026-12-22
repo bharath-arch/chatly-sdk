@@ -64,7 +64,7 @@ If you still have such messages and need them, decrypt them with 2.x before upgr
 
 1. **Give clients a `keyDirectory`.** With `@chatly/server`, pass `new ServerKeyDirectory(transport)` and set the server's `keyDirectory` option. With your own server, implement `KeyDirectoryAdapter`. The [PostgreSQL example](../examples/06-postgresql-integration) has a schema and an adapter that works for both.
 2. **Publish keys.** `createUser()` does it for new users. Existing users have none, so call `publishKeys()` after `setCurrentUser()`, on every start. Nobody can write to a user who has not published keys.
-3. **Handle `IdentityChangedError`** from `startSession()`, `sendMessage()` and `decryptMessage()`. Ask the user before calling `trustNewIdentity()`.
+3. **Handle `IdentityChangedError`** from `startSession()`, `sendMessage()` and `decryptMessage()`. Ask the user before calling `trustNewIdentity()`, or let them [compare safety numbers](../README.md#verify-contacts-and-group-members-v30).
 4. **Decide about old messages.** 3.0 refuses 2.x messages by default, because 2.x kept private keys on the server and whoever has one can forge such a message. To show existing history, set `readLegacyMessages: true`, and turn it off when you no longer need it. New messages never use the old format.
 
 What changes for your data and your app:

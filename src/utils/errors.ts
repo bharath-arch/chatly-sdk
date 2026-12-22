@@ -84,8 +84,15 @@ export class SessionError extends SDKError {
  * `ChatSDK.trustNewIdentity()` only if they accept.
  */
 export class IdentityChangedError extends SDKError {
-  constructor(userId: string) {
-    super("This contact's encryption identity has changed", 'IDENTITY_CHANGED', false, { userId });
+  constructor(
+    userId: string,
+    /** Whether the user had verified the old identity, which makes the change more suspicious */
+    public readonly wasVerified: boolean = false
+  ) {
+    super("This contact's encryption identity has changed", 'IDENTITY_CHANGED', false, {
+      userId,
+      wasVerified,
+    });
   }
 }
 

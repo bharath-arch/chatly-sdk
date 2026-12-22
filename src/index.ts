@@ -22,6 +22,8 @@ import { OlmMessenger } from "./crypto/olmMessenger.js";
 import { generateUUID } from "./crypto/uuid.js";
 import { logger, LogLevel } from "./utils/logger.js";
 import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
+import { GroupMembers } from "./chat/groupMembers.js";
+import type { GroupMembersChange } from "./chat/groupMembers.js";
 import { ConfigError, IdentityChangedError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
 import { MessageQueue } from "./utils/messageQueue.js";
 import { EVENTS, ConnectionState } from "./constants.js";
@@ -42,6 +44,13 @@ export interface ChatSDKConfig {
    * it on only if you have 2.x history to show. New messages never use that format.
    */
   readLegacyMessages?: boolean;
+  /**
+   * Asked before a group message is encrypted for people who joined since the last one.
+   * The server decides who is in a group, so a dishonest one could add someone. Return
+   * false to refuse; `sendMessage()` then throws. Without this, new members are accepted,
+   * and `group:members-changed` reports them.
+   */
+  confirmNewMembers?: (change: GroupMembersChange) => boolean | Promise<boolean>;
   transport?: TransportAdapter;
   logLevel?: LogLevel;
 }
@@ -58,6 +67,7 @@ export interface ChatSDKConfig {
  * - session:created - Emitted when a session is created
  * - group:created - Emitted when a group is created
  * - group:updated - Emitted when a member is added or removed
+ * - group:members-changed - Emitted when someone else changed the members, on the next message
  * - user:created - Emitted when a user is created
  * - error - Emitted when an error occurs
  */
@@ -325,14 +335,50 @@ export class ChatSDK extends EventEmitter {
    * only when the user confirms it, ideally after checking with the contact another way.
    */
   async trustNewIdentity(contactId: string): Promise<void> {
+    const { messenger, userId } = this.contacts();
+    await messenger.trustIdentity(userId, contactId);
+    logger.info('New identity accepted', { contactId });
+  }
+
+  /**
+   * The safety number for a chat with a contact: 60 digits, the same on both devices.
+   * Show it as text or as a QR code. If it differs, someone may be in between.
+   */
+  async getSafetyNumber(contactId: string): Promise<string> {
+    const { messenger, userId } = this.contacts();
+    return messenger.safetyNumber(userId, contactId);
+  }
+
+  /**
+   * Mark a contact as verified. Pass the number scanned from *their* device, or the one
+   * you showed once the user confirms that both are the same. Throws a `ValidationError`
+   * if it does not match.
+   * A match also accepts the contact's new identity, if they have one.
+   */
+  async verifyContact(contactId: string, safetyNumber: string): Promise<void> {
+    const { messenger, userId } = this.contacts();
+    await messenger.verify(userId, contactId, safetyNumber);
+    logger.info('Contact verified', { contactId });
+  }
+
+  /** Whether the user verified this contact's current identity. */
+  async isContactVerified(contactId: string): Promise<boolean> {
+    const { messenger, userId } = this.contacts();
+    return messenger.isVerified(userId, contactId);
+  }
+
+  /** Undo `verifyContact()`. */
+  async clearVerification(contactId: string): Promise<void> {
+    const { messenger, userId } = this.contacts();
+    await messenger.clearVerification(userId, contactId);
+  }
+
+  private contacts(): { messenger: OlmMessenger; userId: string } {
     if (!this.currentUser) {
       throw new SessionError('No current user set. Call setCurrentUser() first.');
     }
-    await new OlmMessenger(this.config.keyStore, this.config.keyDirectory).trustIdentity(
-      this.currentUser.id,
-      contactId
-    );
-    logger.info('New identity accepted', { contactId });
+    const { keyStore, keyDirectory } = this.config;
+    return { messenger: new OlmMessenger(keyStore, keyDirectory), userId: this.currentUser.id };
   }
 
   private createChatSession(userA: UserProfile, userB: UserProfile): ChatSession {
@@ -397,6 +443,7 @@ export class ChatSDK extends EventEmitter {
 
     try {
       await this.config.groupStore.create(group);
+      await this.membersOf(group.id)?.start(group.members.map(({ id }) => id));
       const session = this.createGroupSession(group);
       logger.info('Group created', { groupId: group.id, memberCount: members.length });
       this.emit(EVENTS.GROUP_CREATED, session);
@@ -452,6 +499,13 @@ export class ChatSDK extends EventEmitter {
       }
       const updated: Group = { ...group, members: change(group.members) };
       await this.config.groupStore.save(updated);
+      // Only this user's own change; others stay to be reported
+      const idsOf = (list: UserProfile[]) => list.map(({ id }) => id);
+      const [before, after] = [idsOf(group.members), idsOf(updated.members)];
+      await this.membersOf(groupId)?.apply({
+        added: after.filter((id) => !before.includes(id)),
+        removed: before.filter((id) => !after.includes(id)),
+      });
       const session = this.createGroupSession(updated);
       logger.info('Group members changed', { groupId, memberCount: updated.members.length });
       this.emit(EVENTS.GROUP_UPDATED, session);
@@ -470,6 +524,12 @@ export class ChatSDK extends EventEmitter {
     }
   }
 
+  private membersOf(groupId: string): GroupMembers | undefined {
+    return this.currentUser
+      ? new GroupMembers(this.config.keyStore, this.currentUser.id, groupId)
+      : undefined;
+  }
+
   private createGroupSession(group: Group): GroupSession {
     const { keyStore, keyDirectory, storageProvider, readLegacyMessages } = this.config;
     return new GroupSession(group, {
@@ -477,6 +537,8 @@ export class ChatSDK extends EventEmitter {
       keyDirectory,
       storageProvider,
       readLegacyMessages,
+      confirmNewMembers: this.config.confirmNewMembers,
+      onMembersChanged: (change) => void this.emit(EVENTS.GROUP_MEMBERS_CHANGED, change),
       findGroup: (id) => this.config.groupStore.findById(id),
       findMessage: (id) => this.config.messageStore.findById(id),
     });
@@ -902,6 +964,7 @@ export * from "./models/group.js";
 export * from "./models/mediaTypes.js";
 export * from "./chat/ChatSession.js";
 export * from "./chat/GroupSession.js";
+export type { GroupMembersChange, GroupMembersOptions } from "./chat/groupMembers.js";
 export * from "./utils/errors.js";
 export * from "./utils/logger.js";
 export * from "./utils/validation.js";
