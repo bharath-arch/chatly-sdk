@@ -38,6 +38,8 @@ The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/b
 
 - **vodozemac state is secret and must stay current.** `exportSecretState()` returns unencrypted private keys: pass it only to something that encrypts it on the device. Save the new state after every encrypt or decrypt, before sending or displaying; restoring an old state reuses message keys.
 
+- **`PeerRecord.verified` belongs to one identity.** Every place that saves a `PeerRecord` must keep it, and every place that replaces the identity must drop it.
+
 ### B. Key derivation
 - Use **HKDF (RFC 5869)** to derive symmetric keys from an ECDH shared secret. PBKDF2/scrypt/Argon2 are only for passwords.
 - Never use a raw ECDH output directly as an AES key.

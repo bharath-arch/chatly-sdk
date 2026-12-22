@@ -1586,6 +1586,7 @@ new ChatSDK(config: ChatSDKConfig)
 - `readLegacyMessages?: boolean` - Also decrypt messages from 2.x (default: false)
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
+- `confirmNewMembers?: (change) => boolean | Promise<boolean>` - Asked before new group members get a key
 - `transport?: TransportAdapter` - Optional transport layer
 - `logLevel?: LogLevel` - DEBUG, INFO, WARN (default), ERROR or NONE. Logs contain IDs, numbers and states, at every level. Messages, names, keys and the text of errors from your adapters are left out; use the `error` event for the full error.
 
@@ -1596,6 +1597,10 @@ new ChatSDK(config: ChatSDKConfig)
 | `createUser(username)` | Create a new user | `Promise<UserProfile>` |
 | `importUser(profile, identity?)` | Import existing user, with their private identity if they belong to this device | `Promise<UserProfile>` |
 | `publishKeys(options?)` | Publish the current user's public encryption keys and top up one-time keys | `Promise<number>` |
+| `getSafetyNumber(contactId)` | 60 digits to compare with the contact's device | `Promise<string>` |
+| `verifyContact(contactId, safetyNumber)` | Mark a contact as verified, if the number from their device matches | `Promise<void>` |
+| `isContactVerified(contactId)` | Whether the contact's current identity was verified | `Promise<boolean>` |
+| `clearVerification(contactId)` | Undo `verifyContact()` | `Promise<void>` |
 | `trustNewIdentity(contactId)` | Accept a contact's new identity after an `IdentityChangedError` | `Promise<void>` |
 | `setCurrentUser(user)` | Set active user | `Promise<void>` |
 | `getCurrentUser()` | Get active user | `UserProfile \| null` |
@@ -1627,7 +1632,8 @@ new ChatSDK(config: ChatSDKConfig)
 | `connection:state` | `ConnectionState` | Connection state changed |
 | `session:created` | `ChatSession` | Chat session created |
 | `group:created` | `GroupSession` | Group created |
-| `group:updated` | `GroupSession` | Member added or removed |
+| `group:updated` | `GroupSession` | Member added or removed on this device |
+| `group:members-changed` | `GroupMembersChange` | Someone else changed the members; noticed on the next message |
 | `user:created` | `UserProfile` | User created |
 | `error` | `Error` | SDK error occurred |
 
@@ -1681,11 +1687,42 @@ try {
 - **Messages are readable only on the device that sent or received them.** Olm can decrypt each one only once, so the SDK keeps an encrypted copy in the `keyStore`; for groups it keeps the keys. If the key store is lost, so is the history.
 - **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation, and contacts get an `IdentityChangedError`.
 - **Groups:** each sender has a random key per group, and gives it to every member over 1:1 encryption. It is replaced when members change (`addGroupMember()`, `removeGroupMember()`), after 100 messages, and after 7 days. New members cannot read earlier messages, and removed ones cannot read later ones.
-- **Your server decides who is in a group.** `GroupStoreAdapter.findById()` must return the current members, and a dishonest server could add someone, who would then get the key for new messages. Check who may change members, and that a sender is a member before relaying a message.
+- **Your server decides who is in a group.** `GroupStoreAdapter.findById()` must return the current members, and a dishonest server could add someone, who would then get the key for new messages. Use [`confirmNewMembers`](#verify-contacts-and-group-members-v30), check who may change members, and that a sender is a member before relaying a message.
 - **Every group member needs published keys.** Sending fails with an error that names a member who has none, or whose identity changed.
-- **A contact's identity is trusted on first use.** Until key verification exists ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)), a dishonest server can impersonate someone in the first message you exchange.
+- **A contact's identity is trusted on first use.** A dishonest server can impersonate someone from the first message, unless you [verify the contact](#verify-contacts-and-group-members-v30).
 - **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's state, which breaks sessions and can reuse message keys.
 - **2.x messages** are refused unless you set `readLegacyMessages: true`. See the [migration guide](./docs/migration-v2-to-v3.md).
+
+#### Verify contacts and group members (v3.0)
+
+Two people who compare safety numbers know that no server is in between. The number has 60 digits and is the same on both devices. Show it as text to read out loud, or as a QR code to scan.
+
+```typescript
+const number = await sdk.getSafetyNumber(contact.id); // "12345 67890 ..."
+
+// Pass the number scanned from the contact's device
+await sdk.verifyContact(contact.id, scannedNumber); // Throws if it does not match
+await sdk.isContactVerified(contact.id); // true, until the contact's identity changes
+```
+
+- Compare in person or on a call, not in the chat itself: whoever is in between could change it there.
+- After an `IdentityChangedError`, `getSafetyNumber()` returns the number for the new identity, and a successful `verifyContact()` accepts it. `error.wasVerified` says whether the user had verified the old one, which deserves a stronger warning.
+- If the user compares by eye instead of scanning, pass the number you showed them, once they confirm that both are the same.
+
+The server also decides who is in a group. Tell your users when that changes:
+
+```typescript
+const sdk = new ChatSDK({
+  /* ... */
+  // Asked before new members get a key. Return false to not send the message.
+  confirmNewMembers: ({ groupId, added }) => askUser(groupId, added),
+});
+
+// Without confirmNewMembers, the message is sent, and this reports the change
+sdk.on('group:members-changed', ({ groupId, added, removed }) => { /* "X was added" */ });
+```
+
+Changes are noticed when the user sends a message, compared with their previous one. The user's own `addGroupMember()` and `removeGroupMember()` are not reported. Members a group had before the user's first message cannot be checked.
 
 ### 2. Use HTTPS/WSS
 

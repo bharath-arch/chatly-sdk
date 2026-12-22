@@ -24,6 +24,8 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - `KeyStore`, with `EncryptedFileKeyStore`, `IndexedDBKeyStore` and `InMemoryKeyStore`
 - `KeyDirectoryAdapter`, with `ServerKeyDirectory` and `InMemoryKeyDirectory`, and `publishKeys()`
 - `trustNewIdentity()` and `IdentityChangedError`
+- `getSafetyNumber()`, `verifyContact()`, `isContactVerified()` and `clearVerification()`, to check that no server is in between. ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9))
+- `confirmNewMembers` and the `group:members-changed` event, to notice or refuse people whom the server adds to a group. ([#33](https://github.com/bharath-arch/chatly-sdk/issues/33))
 - `addGroupMember()`, `removeGroupMember()` and the `group:updated` event
 - `readLegacyMessages`, to show 2.x history
 
