@@ -1,6 +1,6 @@
 import type { KeyStore } from "../keystore/adapters.js";
 import type { KeyDirectoryAdapter } from "../stores/adapters.js";
-import { EncryptionError, IdentityChangedError, SessionError } from "../utils/errors.js";
+import { EncryptionError, IdentityChangedError, SessionError, ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { DeviceKeyManager, exclusively } from "./deviceKeyManager.js";
 import type { PublicIdentity } from "./deviceKeyManager.js";
@@ -18,6 +18,7 @@ import {
   userContent,
 } from "./messagePayload.js";
 import type { DirectEnvelope, GroupKeyContent, MessageContent, Payload } from "./messagePayload.js";
+import { safetyNumber, sameSafetyNumber } from "./safetyNumber.js";
 import { base64ToBuffer, bufferToBase64 } from "./utils.js";
 import { loadVodozemac, OlmSession } from "./vodozemac/index.js";
 import type { OlmMessage } from "./vodozemac/index.js";
@@ -34,6 +35,8 @@ interface PeerRecord {
   version: number;
   identityKey: string;
   signingKey: string;
+  /** The user compared safety numbers with this contact */
+  verified?: boolean;
   /** Private */
   sessions: string[];
 }
@@ -139,6 +142,7 @@ export class OlmMessenger {
           version: RECORD_VERSION,
           identityKey: identity.identityKey,
           signingKey: identity.signingKey,
+          ...(peer?.verified && { verified: true }),
           sessions: [decoder.decode(session.exportSecretState()), ...(peer?.sessions.slice(1) ?? [])],
         });
         await keep(ciphertext, payload);
@@ -184,16 +188,81 @@ export class OlmMessenger {
   async checkIdentity(userId: string, peerId: string): Promise<void> {
     const peer = await this.loadPeer(userId, peerId);
     if (!peer) return;
-    let current;
+    const current = await this.publishedIdentity(peerId);
+    if (current && !sameIdentity(current, peer)) {
+      throw new IdentityChangedError(peerId, peer.verified);
+    }
+  }
+
+  /**
+   * The number to compare with a contact. If they have a new identity that the user has
+   * not accepted yet, it is for the new one, so that they can check before accepting.
+   */
+  async safetyNumber(userId: string, peerId: string): Promise<string> {
+    const identity = (await this.publishedIdentity(peerId)) ?? (await this.loadPeer(userId, peerId));
+    if (!identity) {
+      throw new SessionError("No encryption keys are known for this user", { userId: peerId });
+    }
+    return this.safetyNumberFor(userId, peerId, identity);
+  }
+
+  /**
+   * Mark a contact as verified, if the number from their device matches. A match with a
+   * new identity also accepts it.
+   */
+  async verify(userId: string, peerId: string, number: string): Promise<void> {
+    const published = await this.publishedIdentity(peerId);
+    await exclusively(this.keyStore, userId, async () => {
+      const peer = await this.loadPeer(userId, peerId);
+      const matches = async (identity: PublicIdentity) =>
+        sameSafetyNumber(number, await this.safetyNumberFor(userId, peerId, identity));
+
+      if (peer && (await matches(peer))) {
+        await this.savePeer(userId, peerId, { ...peer, verified: true });
+      } else if (published && (await matches(published))) {
+        const { identityKey, signingKey } = published;
+        // Any sessions were with the old identity
+        await this.savePeer(userId, peerId, {
+          version: RECORD_VERSION,
+          identityKey,
+          signingKey,
+          verified: true,
+          sessions: [],
+        });
+      } else {
+        throw new ValidationError("The safety numbers do not match", { userId: peerId });
+      }
+    });
+  }
+
+  async isVerified(userId: string, peerId: string): Promise<boolean> {
+    return (await this.loadPeer(userId, peerId))?.verified === true;
+  }
+
+  async clearVerification(userId: string, peerId: string): Promise<void> {
+    await exclusively(this.keyStore, userId, async () => {
+      const peer = await this.loadPeer(userId, peerId);
+      if (peer) await this.savePeer(userId, peerId, { ...peer, verified: false });
+    });
+  }
+
+  private async safetyNumberFor(userId: string, peerId: string, identity: PublicIdentity) {
+    return safetyNumber(
+      { userId, identity: await this.deviceKeys.ownIdentity(userId) },
+      { userId: peerId, identity }
+    );
+  }
+
+  /** `undefined` if there is none, or the directory cannot be reached. */
+  private async publishedIdentity(peerId: string): Promise<PublicIdentity | undefined> {
     try {
-      current = await this.deviceKeys.identityOf(peerId);
+      return await this.deviceKeys.identityOf(peerId);
     } catch (error) {
       if (error instanceof EncryptionError) throw error;
       // The server could hide a change anyway, so being offline does not block chatting
       logger.warn("Could not check a contact's identity", { userId: peerId });
-      return;
+      return undefined;
     }
-    if (current && !sameIdentity(current, peer)) throw new IdentityChangedError(peerId);
   }
 
   /** Accept a contact's new identity, and start over with new sessions. */
@@ -214,7 +283,7 @@ export class OlmMessenger {
     const account = await this.deviceKeys.loadAccount(userId);
     try {
       const keys = await this.deviceKeys.claim(peerId);
-      if (peer && !sameIdentity(keys, peer)) throw new IdentityChangedError(peerId);
+      if (peer && !sameIdentity(keys, peer)) throw new IdentityChangedError(peerId, peer.verified);
       const session = account.current.createOutboundSession(keys.identityKey, keys.oneTimeKey);
       return { session, identity: { identityKey: keys.identityKey, signingKey: keys.signingKey } };
     } finally {
@@ -293,6 +362,7 @@ export class OlmMessenger {
           version: RECORD_VERSION,
           identityKey: identity.identityKey,
           signingKey: identity.signingKey,
+          ...(peer?.verified && { verified: true }),
           sessions: [
             decoder.decode(accepted.session.exportSecretState()),
             ...(peer?.sessions ?? []),

@@ -40,6 +40,7 @@ export const EVENTS = {
   SESSION_CREATED: 'session:created',
   GROUP_CREATED: 'group:created',
   GROUP_UPDATED: 'group:updated',
+  GROUP_MEMBERS_CHANGED: 'group:members-changed',
   ERROR: 'error',
   USER_CREATED: 'user:created',
 } as const;
