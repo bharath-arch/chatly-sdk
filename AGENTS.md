@@ -8,7 +8,7 @@ Context and rules for AI coding agents (Cursor, GitHub Copilot, Codex, Windsurf,
 
 **Chatly** is a TypeScript chat SDK published to npm as [`chatly-sdk`](https://www.npmjs.com/package/chatly-sdk). It provides 1:1 and group messaging with client-side encryption, media attachments, a message queue with retry, WebSocket transport with reconnection, and pluggable storage adapters.
 
-**Status: 2.x is beta.** It has known security gaps (group keys derived from the group ID, private keys persisted through the user store, no reference server or connection auth). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+**Status: 2.x is beta.** It has known security gaps (group keys derived from the group ID, private keys persisted through the user store in released 2.x versions, no reference server or connection auth). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
 
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
@@ -32,7 +32,8 @@ chatly-sdk/
 │   ├── crypto/               # e2e.ts (1:1 keys + AES-GCM), group.ts, keys.ts, utils.ts, uuid.ts
 │   │                         #   groupKeys.ts is currently an empty placeholder
 │   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)
-│   ├── models/               # User, Message, Group, MediaAttachment, ImageMessage, ReadReceipt
+│   ├── keystore/             # KeyStore interface + memory, encrypted file, IndexedDB (private keys)
+│   ├── models/               # UserProfile, LocalIdentity, Message, Group, MediaAttachment, ImageMessage, ReadReceipt
 │   ├── storage/              # Media storage providers: S3, local
 │   ├── stores/               # Store adapter interfaces (adapters.ts) + in-memory implementations
 │   ├── transport/            # Transport interface, WebSocket client, in-memory transport
@@ -75,7 +76,7 @@ This is a security library. Read [`docs/agents/crypto-security-guide.md`](docs/a
 The short version:
 
 1. **Never hand-roll new crypto primitives.** Use the WebCrypto primitives or [`vodozemac`](docs/adr/0001-crypto-foundation.md) (Olm/Megolm, decided in [#3](https://github.com/bharath-arch/chatly-sdk/issues/3)).
-2. **Private keys never leave the device.** Do not add new code paths that send, store, or log `privateKey`. The existing ones are bugs being removed ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)).
+2. **Private keys never leave the device.** They live only in a `KeyStore` ([`src/keystore/`](src/keystore/)). Never pass a `LocalIdentity` to a store adapter or transport, and never log one.
 3. **Keys come from randomness or a proper key agreement**, never from identifiers, usernames, or other public values ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)).
 4. **Use HKDF for key derivation from shared secrets**, not PBKDF2, and never use a raw shared secret as a key ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7)).
 5. **Fresh random IV for every AES-GCM encryption.** Never reuse an IV with the same key.

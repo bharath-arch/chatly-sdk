@@ -1,12 +1,16 @@
-import type { User, StoredUser } from "../models/user.js";
+import type { UserProfile, StoredUser } from "../models/user.js";
 import type { Message } from "../models/message.js";
 import type { Group } from "../models/group.js";
 
+/**
+ * Stores public user profiles, usually on a server. Private keys never reach it;
+ * they live in a `KeyStore` on the user's device.
+ */
 export interface UserStoreAdapter {
-  create(user: User): Promise<User>;
-  findById(id: string): Promise<User | undefined>;
+  create(user: UserProfile): Promise<UserProfile>;
+  findById(id: string): Promise<UserProfile | undefined>;
   save(user: StoredUser): Promise<void>;
-  list(): Promise<User[]>;
+  list(): Promise<UserProfile[]>;
 }
 
 export interface MessageStoreAdapter {

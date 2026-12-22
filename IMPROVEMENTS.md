@@ -131,10 +131,10 @@ sdk.on(EVENTS.CONNECTION_STATE_CHANGED, (state) => {
 #### Adapter Interfaces
 ```typescript
 interface UserStoreAdapter {
-  create(user: User): Promise<User>;
-  findById(id: string): Promise<User | undefined>;
+  create(user: UserProfile): Promise<UserProfile>;
+  findById(id: string): Promise<UserProfile | undefined>;
   save(user: StoredUser): Promise<void>;
-  list(): Promise<User[]>;
+  list(): Promise<UserProfile[]>;
 }
 
 interface MessageStoreAdapter {
@@ -166,7 +166,7 @@ interface GroupStoreAdapter {
 
 **Problem Solved**: Messages need to be encrypted with strong cryptography.
 
-**Status**: Known issues are tracked for v3.0: group keys ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)), private key storage ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)), key derivation ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7)).
+**Status**: Known issues are tracked for v3.0: group keys ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)), key derivation ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7)).
 
 **Solution**: ECDH key exchange + AES-256-GCM encryption.
 
@@ -193,14 +193,11 @@ interface GroupStoreAdapter {
 // ✅ DO: Use secure WebSocket
 const transport = new WebSocketClient('wss://server.com');
 
-// ✅ DO: Encrypt private keys with user password
-const encrypted = await encryptWithPassword(user.privateKey, password);
+// ✅ DO: Keep private keys in an encrypted store on the user's device
+const keyStore = new EncryptedFileKeyStore({ directory, passphrase });
 
 // ✅ DO: Validate all input
 await sdk.createUser('alice'); // Automatically validated
-
-// ❌ DON'T: Store private keys in plaintext
-localStorage.setItem('privateKey', user.privateKey); // Bad!
 ```
 
 **Location**: [`src/crypto/e2e.ts`](./src/crypto/e2e.ts)
@@ -281,6 +278,7 @@ const sdk = new ChatSDK({
 // Step 1: Development (In-Memory)
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
+  keyStore: new InMemoryKeyStore(),
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
 });
@@ -297,6 +295,7 @@ const pool = new Pool({
 
 const sdk = new ChatSDK({
   userStore: new PostgreSQLUserStore(pool),
+  keyStore, // On the user's device, never in the database
   messageStore: new PostgreSQLMessageStore(pool),
   groupStore: new PostgreSQLGroupStore(pool),
 });

@@ -1,9 +1,10 @@
-import { ChatSDK } from '../src/index';
-import { InMemoryUserStore } from '../src/stores/memory/userStore';
-import { InMemoryMessageStore } from '../src/stores/memory/messageStore';
-import { InMemoryGroupStore } from '../src/stores/memory/groupStore';
-import { EVENTS } from '../src/constants';
-import { ValidationError, SessionError } from '../src/utils/errors';
+import { ChatSDK } from '../src/index.js';
+import { InMemoryUserStore } from '../src/stores/memory/userStore.js';
+import { InMemoryKeyStore } from '../src/keystore/memoryKeyStore.js';
+import { InMemoryMessageStore } from '../src/stores/memory/messageStore.js';
+import { InMemoryGroupStore } from '../src/stores/memory/groupStore.js';
+import { EVENTS } from '../src/constants.js';
+import { ValidationError, SessionError } from '../src/utils/errors.js';
 
 describe('ChatSDK', () => {
   let sdk: ChatSDK;
@@ -11,6 +12,7 @@ describe('ChatSDK', () => {
   beforeEach(() => {
     sdk = new ChatSDK({
       userStore: new InMemoryUserStore(),
+      keyStore: new InMemoryKeyStore(),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
     });
@@ -23,7 +25,7 @@ describe('ChatSDK', () => {
       expect(user).toHaveProperty('id');
       expect(user).toHaveProperty('username', 'alice');
       expect(user).toHaveProperty('publicKey');
-      expect(user).toHaveProperty('privateKey');
+      expect(user).not.toHaveProperty('privateKey');
       expect(user).toHaveProperty('identityKey');
     });
 
