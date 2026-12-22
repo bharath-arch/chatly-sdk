@@ -1,6 +1,7 @@
 import {
   ChatSDK,
   EncryptedFileKeyStore,
+  InMemoryKeyDirectory,
   InMemoryUserStore,
   InMemoryMessageStore,
   InMemoryGroupStore,
@@ -19,10 +20,12 @@ async function main() {
   const directory = await mkdtemp(join(tmpdir(), "chatly-keys-"));
   const passphrase = "example only: ask the user, or read it from a secret manager";
   const userStore = new InMemoryUserStore();
+  const keyDirectory = new InMemoryKeyDirectory();
 
   const createSdk = () =>
     new ChatSDK({
       userStore,
+      keyDirectory,
       keyStore: new EncryptedFileKeyStore({ directory, passphrase }),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),

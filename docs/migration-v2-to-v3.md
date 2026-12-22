@@ -13,11 +13,11 @@ In 2.x a `User` held both public data and the private key, and all of it went to
 
 | 2.x | 3.0 |
 |---|---|
-| `new ChatSDK({ userStore, ... })` | `keyStore` is also required |
+| `new ChatSDK({ userStore, ... })` | `keyStore` and `keyDirectory` are also required |
 | `User` | `UserProfile` (public) and `LocalIdentity` (private) |
 | `createUser()` returned `privateKey` | Returns the public profile only |
 | `importUser(user)` | `importUser(profile, identity?)`; rejects objects that contain `privateKey` |
-| `new ChatSession(id, a, b, storageProvider)` | `new ChatSession(id, a, b, keyStore, storageProvider)` |
+| `new ChatSession(id, a, b, storageProvider)` | `new ChatSession(id, a, b, { keyStore, keyDirectory, storageProvider })` |
 | `startSession(a, b)` worked for any two users | One of them must have an identity in this device's `keyStore` |
 
 Custom `UserStoreAdapter`s now receive and return `UserProfile`. Remove `privateKey` from them.
@@ -56,3 +56,20 @@ Do these in order. **Dropping the column before devices have their keys makes ol
 Early versions encrypted 1:1 messages with the raw ECDH secret, and 2.x still decrypted them as a fallback. 3.0 does not: `decryptMessage()` and `decryptMediaMessage()` throw an `EncryptionError` for them. Messages carry no version, so the error cannot tell a legacy message from an altered one.
 
 If you still have such messages and need them, decrypt them with 2.x before upgrading. 1:1 decryption failures were plain `Error`s from Node.js before; they are now always `EncryptionError`.
+
+## 1:1 messages use Olm ([#8](https://github.com/bharath-arch/chatly-sdk/issues/8))
+
+3.0 clients cannot exchange 1:1 messages with 2.x clients, so upgrade everyone together.
+
+1. **Implement `KeyDirectoryAdapter` on your server** and pass it as `keyDirectory`. The [PostgreSQL example](../examples/06-postgresql-integration) has a schema and an adapter.
+2. **Publish keys.** `createUser()` does it for new users. Existing users have none, so call `publishKeys()` after `setCurrentUser()`, on every start. Nobody can write to a user who has not published keys.
+3. **Handle `IdentityChangedError`** from `startSession()`, `sendMessage()` and `decryptMessage()`. Ask the user before calling `trustNewIdentity()`.
+4. **Decide about old messages.** 3.0 refuses 2.x messages by default, because 2.x kept private keys on the server and whoever has one can forge such a message. To show existing history, set `readLegacyMessages: true`, and turn it off when you no longer need it. New messages never use the old format.
+
+What changes for your data and your app:
+
+- `Message.ciphertext` starts with `chatly3.`, and `iv` is empty. No new database columns are needed, but `ciphertext` is longer.
+- A message can be read only on the device that sent or received it. The key store keeps an encrypted copy of each one, so it now holds the chat history and grows with it.
+- `Message.media.metadata` holds placeholders until the message is decrypted. The real filename, MIME type and thumbnail come from `decryptMediaMessage()`.
+- Messages are now bound to their `id`, `senderId`, `receiverId`, `timestamp` and `type`. A store or server that changes one of these makes the message unreadable.
+- `ChatSession.initializeForUser()` is gone.

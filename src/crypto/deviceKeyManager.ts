@@ -25,10 +25,13 @@ export interface PublishKeysOptions {
   replaceIdentity?: boolean;
 }
 
-/** Verified keys for starting a session with a user. */
-export interface SessionKeys {
+export interface PublicIdentity {
   identityKey: string;
   signingKey: string;
+}
+
+/** Verified keys for starting a session with a user. */
+export interface SessionKeys extends PublicIdentity {
   oneTimeKey: string;
   /** True if the user had no one-time keys left */
   usedFallbackKey: boolean;
@@ -50,7 +53,7 @@ const locks = new WeakMap<KeyStore, Map<string, Promise<unknown>>>();
  * Run one task at a time per user, because each loads, changes and saves the same
  * account. This does not cover other processes or browser tabs.
  */
-function exclusively<T>(keyStore: KeyStore, userId: string, task: () => Promise<T>): Promise<T> {
+export function exclusively<T>(keyStore: KeyStore, userId: string, task: () => Promise<T>): Promise<T> {
   const users = locks.get(keyStore) ?? new Map<string, Promise<unknown>>();
   locks.set(keyStore, users);
   const result = (users.get(userId) ?? Promise.resolve()).then(task);
@@ -102,7 +105,7 @@ export class DeviceKeyManager {
       }
 
       const account = saved
-        ? OlmAccount.fromSecretState(new TextEncoder().encode(saved.account))
+        ? restoreAccount(saved)
         : OlmAccount.create();
       try {
         const remaining = isCurrent ? await this.directory.countOneTimeKeys(userId) : 0;
@@ -120,7 +123,7 @@ export class DeviceKeyManager {
           account.markKeysAsPublished();
           await this.saveRecord(userId, {
             version: RECORD_VERSION,
-            account: new TextDecoder("utf-8", { fatal: true }).decode(account.exportSecretState()),
+            account: accountState(account),
             deviceKeys,
             fallbackCreatedAt: rotate ? Date.now() : saved.fallbackCreatedAt,
           });
@@ -155,6 +158,33 @@ export class DeviceKeyManager {
       if (error instanceof SDKError) throw error;
       throw new EncryptionError("The key directory returned malformed keys", { userId });
     }
+  }
+
+  /** A user's published identity, checked, or `undefined` if they have none. */
+  async identityOf(userId: string): Promise<PublicIdentity | undefined> {
+    await loadVodozemac();
+    const deviceKeys = await this.directory.getDeviceKeys(userId);
+    if (!deviceKeys) return undefined;
+    verifyIdentity(userId, deviceKeys);
+    return { identityKey: deviceKeys.identityKey, signingKey: deviceKeys.signingKey };
+  }
+
+  /**
+   * Load a local user's private account. The caller must hold the user's lock (see
+   * `exclusively`), call `save()` after changing it, and free it.
+   */
+  async loadAccount(userId: string): Promise<{ current: OlmAccount; save: () => Promise<void> }> {
+    const record = await this.loadRecord(userId);
+    if (!record) {
+      throw new SessionError("This user has no encryption keys yet. Call publishKeys() first.", {
+        userId,
+      });
+    }
+    const current = restoreAccount(record);
+    return {
+      current,
+      save: () => this.saveRecord(userId, { ...record, account: accountState(current) }),
+    };
   }
 
   private createDeviceKeys(account: OlmAccount, userId: string): DeviceKeys {
@@ -193,20 +223,34 @@ export class DeviceKeyManager {
   }
 }
 
-/** The directory is not trusted, so check everything it returns. */
-function verifyClaimedKeys(userId: string, { deviceKeys, oneTimeKey }: ClaimedKeys): SessionKeys {
-  const { identityKey, signingKey, signature, fallbackKey } = deviceKeys;
+function restoreAccount(record: AccountRecord): OlmAccount {
+  return OlmAccount.fromSecretState(new TextEncoder().encode(record.account));
+}
+
+function accountState(account: OlmAccount): string {
+  return new TextDecoder("utf-8", { fatal: true }).decode(account.exportSecretState());
+}
+
+// The directory is not trusted, so everything it returns is checked.
+
+function verifyKey(kind: KeyKind, { userId, identityKey, signingKey }: DeviceKeys, signed: SignedKey) {
+  verifySignature(signingKey, signedContent(kind, userId, identityKey, signed.key), signed.signature);
+}
+
+function verifyIdentity(userId: string, deviceKeys: DeviceKeys): void {
   if (deviceKeys.userId !== userId) {
     throw new EncryptionError("The key directory returned another user's keys", { userId });
   }
-  const check = (kind: KeyKind, signed: SignedKey) =>
-    verifySignature(signingKey, signedContent(kind, userId, identityKey, signed.key), signed.signature);
+  verifyKey("identity", deviceKeys, { key: deviceKeys.signingKey, signature: deviceKeys.signature });
+}
 
-  check("identity", { key: signingKey, signature });
+function verifyClaimedKeys(userId: string, { deviceKeys, oneTimeKey }: ClaimedKeys): SessionKeys {
+  verifyIdentity(userId, deviceKeys);
+  const { identityKey, signingKey, fallbackKey } = deviceKeys;
   if (oneTimeKey) {
-    check("one-time", oneTimeKey);
+    verifyKey("one-time", deviceKeys, oneTimeKey);
   } else {
-    check("fallback", fallbackKey);
+    verifyKey("fallback", deviceKeys, fallbackKey);
   }
   return {
     identityKey,

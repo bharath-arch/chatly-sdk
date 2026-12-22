@@ -8,9 +8,11 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 
 | Area | Files | Notes |
 | :--- | :--- | :--- |
-| 1:1 key agreement + AES-GCM | [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts) | ECDH P-256, currently PBKDF2 on the shared secret (#6). |
+| 1:1 messages | [`src/crypto/olmMessenger.ts`](../../src/crypto/olmMessenger.ts) | Olm sessions, envelope binding, contact identities and the on-device copy of messages. |
+| 1:1 media | [`src/crypto/mediaCipher.ts`](../../src/crypto/mediaCipher.ts) | A new AES-256-GCM key per file, sent inside the message. |
+| 2.x messages and groups | [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts) | Static keys. For 1:1, only to read 2.x messages when `readLegacyMessages` is set; never encrypt with it. |
 | Group keys | [`src/crypto/group.ts`](../../src/crypto/group.ts), [`src/crypto/groupKeys.ts`](../../src/crypto/groupKeys.ts) | Currently derived from the group ID (#4); `groupKeys.ts` is currently empty. |
-| Olm / Megolm | [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts) | The only file that may import `generated/`. Not used by sessions yet (#4, #8). |
+| Olm / Megolm | [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts) | The only file that may import `generated/`. Not used by groups yet (#4). |
 | Published encryption keys | [`src/crypto/deviceKeyManager.ts`](../../src/crypto/deviceKeyManager.ts) | Uploads signed public keys to a `KeyDirectoryAdapter`; checks every key it claims. |
 | Identity keys | [`src/crypto/keys.ts`](../../src/crypto/keys.ts) | |
 | Sessions | [`src/chat/ChatSession.ts`](../../src/chat/ChatSession.ts), [`src/chat/GroupSession.ts`](../../src/chat/GroupSession.ts) | Encrypt/decrypt text and media. |

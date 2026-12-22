@@ -51,11 +51,8 @@ async function main() {
   const alice = await sdk.createUser('alice-pg');
   const bob = await sdk.createUser('bob-pg');
   console.log('✅ Alice saved to PostgreSQL');
-  console.log('✅ Bob saved to PostgreSQL\n');
-
-  // Publish public encryption keys (chats start using them in v3.0)
-  await sdk.setCurrentUser(bob);
-  console.log(`🔑 Published ${await sdk.publishKeys()} one-time keys for Bob\n`);
+  console.log('✅ Bob saved to PostgreSQL');
+  console.log('🔑 Their public encryption keys are in PostgreSQL too\n');
 
   // Start session
   const session = await sdk.startSession(alice, bob);
