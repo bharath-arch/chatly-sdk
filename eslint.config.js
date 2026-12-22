@@ -25,7 +25,18 @@ export default tseslint.config(
     // The SDK logs through the logger, which can be turned off
     files: ['src/**/*.ts'],
     ignores: ['src/utils/logger.ts'],
-    rules: { 'no-console': 'error' },
+    rules: {
+      'no-console': 'error',
+      // The logger redacts the data, but cannot check the text
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.object.name='logger'][callee.property.name=/^(debug|info|warn|error)$/][arguments.0.type!='Literal']",
+          message: 'Log a fixed text, and pass values as data, so that the logger can redact them.',
+        },
+      ],
+    },
   },
   {
     files: ['**/*.cjs', '**/*.mjs', 'scripts/**'],
