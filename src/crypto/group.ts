@@ -1,4 +1,4 @@
-import { randomBytes, pbkdf2Sync } from "crypto";
+import { pbkdf2Sync } from "crypto";
 import { bufferToBase64 } from "./utils.js";
 
 export interface GroupKey {

@@ -11,7 +11,7 @@ export class InMemoryTransport implements TransportAdapter {
   private stateHandler: ((state: ConnectionState) => void) | null = null;
   private errorHandler: ((error: Error) => void) | null = null;
 
-  async connect(userId: string): Promise<void> {
+  async connect(_userId: string): Promise<void> {
     this.connectionState = ConnectionState.CONNECTED;
     if (this.stateHandler) {
       this.stateHandler(this.connectionState);
@@ -45,7 +45,7 @@ export class InMemoryTransport implements TransportAdapter {
     if (this.messageHandler) {
       // Simulate async delivery
       setTimeout(() => {
-        this.messageHandler!(message);
+        void this.messageHandler!(message);
       }, 10);
     }
   }
@@ -73,7 +73,7 @@ export class InMemoryTransport implements TransportAdapter {
   // Test helper to simulate receiving a message
   simulateReceive(message: Message): void {
     if (this.messageHandler) {
-      this.messageHandler(message);
+      void this.messageHandler(message);
     }
   }
 

@@ -1,0 +1,40 @@
+# Changelog
+
+Changes that matter to people who use the packages. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Add an entry under "Unreleased" in the pull request that makes the change.
+
+## Unreleased
+
+### chatly-sdk (3.0.0)
+
+3.0 clients cannot exchange messages with 2.x clients. See the [migration guide](docs/migration-v2-to-v3.md).
+
+#### Security
+
+- Group keys are random. 2.x derived them from the group ID, so anyone who knew the ID could read the group. ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4))
+- Private keys stay on the device. 2.x saved them through the user store. ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5))
+- The raw ECDH secret is no longer accepted as a message key. ([#7](https://github.com/bharath-arch/chatly-sdk/issues/7))
+- Every 1:1 message has its own key, and is bound to its ID, sender, recipient, time and type. ([#8](https://github.com/bharath-arch/chatly-sdk/issues/8))
+- Files have their own keys, and the server no longer sees their name, MIME type or thumbnail. ([#10](https://github.com/bharath-arch/chatly-sdk/issues/10))
+- The WebSocket client signs in with a token instead of a user ID in the URL. ([#14](https://github.com/bharath-arch/chatly-sdk/issues/14))
+- `@aws-sdk/client-s3` no longer brings in a vulnerable XML parser.
+
+#### Added
+
+- `KeyStore`, with `EncryptedFileKeyStore`, `IndexedDBKeyStore` and `InMemoryKeyStore`
+- `KeyDirectoryAdapter`, with `ServerKeyDirectory` and `InMemoryKeyDirectory`, and `publishKeys()`
+- `trustNewIdentity()` and `IdentityChangedError`
+- `addGroupMember()`, `removeGroupMember()` and the `group:updated` event
+- `readLegacyMessages`, to show 2.x history
+
+#### Changed
+
+- **Breaking:** `ChatSDK` needs a `keyStore` and a `keyDirectory`, and `WebSocketClient` needs `getToken`.
+- **Breaking:** `User` is split into `UserProfile` and `LocalIdentity`, and `createUser()` no longer returns a private key.
+- **Breaking:** `GroupStoreAdapter` needs `save()`.
+- **Breaking:** the constructors of `ChatSession` and `GroupSession` take an options object.
+- **Breaking:** Node.js 22 or newer is required.
+- `WebSocketClient.send()` waits until the server has the message.
+
+### @chatly/server (0.1.0)
+
+- First version: signs users in, relays 1:1 and group messages, keeps them for users who are offline, exchanges encryption keys, reports presence, and limits rates.

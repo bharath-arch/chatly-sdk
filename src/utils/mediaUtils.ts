@@ -106,7 +106,7 @@ export async function createMediaMetadata(
       
       // Generate thumbnail for images
       metadata.thumbnail = await generateThumbnail(file);
-    } catch (error) {
+    } catch {
       // Dimensions optional, continue without them
     }
   }

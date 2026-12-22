@@ -15,7 +15,7 @@ export class LocalStorageProvider implements StorageProvider {
   async upload(
     data: string | Buffer,
     filename: string,
-    mimeType: string
+    _mimeType: string
   ): Promise<StorageUploadResult> {
     const buffer = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
     const filePath = path.join(this.storageDir, filename);
@@ -40,8 +40,8 @@ export class LocalStorageProvider implements StorageProvider {
     const filePath = path.join(this.storageDir, storageKey);
     try {
       await fs.unlink(filePath);
-    } catch (error: any) {
-      if (error.code !== 'ENOENT') {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
       }
     }

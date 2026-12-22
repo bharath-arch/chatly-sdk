@@ -176,7 +176,7 @@ describe('ChatSDK', () => {
       const bob = await sdk.createUser('bob');
       const session = await sdk.startSession(alice, bob);
       
-      sdk.setCurrentUser(alice);
+      await sdk.setCurrentUser(alice);
       const message = await sdk.sendMessage(session, 'Hello Bob!');
       
       expect(message).toBeDefined();
@@ -202,7 +202,7 @@ describe('ChatSDK', () => {
       const bob = await sdk.createUser('bob');
       const session = await sdk.startSession(alice, bob);
       
-      sdk.setCurrentUser(alice);
+      await sdk.setCurrentUser(alice);
       
       await expect(
         sdk.sendMessage(session, '')
@@ -219,7 +219,7 @@ describe('ChatSDK', () => {
       const charlie = await sdk.createUser('charlie');
       const group = await sdk.createGroup('Team', [alice, bob, charlie]);
       
-      sdk.setCurrentUser(alice);
+      await sdk.setCurrentUser(alice);
       const message = await sdk.sendMessage(group, 'Hello team!');
       
       expect(message.groupId).toBe(group.group.id);
@@ -236,7 +236,7 @@ describe('ChatSDK', () => {
       const bob = await sdk.createUser('bob');
       const session = await sdk.startSession(alice, bob);
       
-      sdk.setCurrentUser(alice);
+      await sdk.setCurrentUser(alice);
       await sdk.sendMessage(session, 'Message 1');
       await sdk.sendMessage(session, 'Message 2');
       
@@ -250,7 +250,7 @@ describe('ChatSDK', () => {
       const bob = await sdk.createUser('bob');
       const group = await sdk.createGroup('Team', [alice, bob]);
       
-      sdk.setCurrentUser(alice);
+      await sdk.setCurrentUser(alice);
       await sdk.sendMessage(group, 'Message 1');
       await sdk.sendMessage(group, 'Message 2');
       
