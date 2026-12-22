@@ -14,6 +14,8 @@ const npm = (args, cwd) => execFileSync('npm', args, { cwd, stdio: ['ignore', 'p
 const SCRIPT = `
 import * as sdk from 'chatly-sdk';
 import { ChatServer } from '@chatly/server';
+import { RedisQueue } from '@chatly/server/redis';
+if (typeof RedisQueue !== 'function') throw new Error('No RedisQueue');
 
 const keyDirectory = new sdk.InMemoryKeyDirectory();
 const userStore = new sdk.InMemoryUserStore();

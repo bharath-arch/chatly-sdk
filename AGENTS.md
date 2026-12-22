@@ -66,7 +66,7 @@ Run from the repo root.
 | `npm ci` | Install exact dependencies from `package-lock.json` |
 | `npm run typecheck` | Type-check |
 | `npm run lint` | Lint with ESLint ([`eslint.config.js`](eslint.config.js)) |
-| `npm test` | Run the Jest suite |
+| `npm test` | Run the Jest suite. Needs `redis-server`, or `REDIS_URL` |
 | `npm run test:coverage` | Run tests with coverage (70% threshold on all metrics) |
 | `npm run build` | Build `dist/` with tsup |
 | `npm run build:server` | Build `packages/server/dist/` (not committed) |

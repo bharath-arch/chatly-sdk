@@ -49,4 +49,5 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 
 ### @chatly/server (0.1.0)
 
+- Runs on several servers that are connected through Redis, with `RedisQueue` and `RedisCluster` from `@chatly/server/redis`. ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16))
 - First version: signs users in, relays 1:1 and group messages, keeps them for users who are offline, exchanges encryption keys, reports presence, and limits rates.
