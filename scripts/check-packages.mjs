@@ -2,7 +2,7 @@
 // from TypeScript and through a browser bundler. Catches files, exports or dependencies that
 // are missing from what gets published. Build first.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -82,6 +82,9 @@ try {
   const packages = readdirSync(directory).filter((name) => name.endsWith('.tgz'));
   writeFileSync(join(directory, 'package.json'), '{"private":true,"type":"module"}');
   npm(['install', '--no-audit', '--no-fund', ...packages.map((name) => `./${name}`)], directory);
+  // A copy of ws inside the server would miss security updates
+  const serverCode = readFileSync(join(directory, 'node_modules/@chatly/server/dist/index.js'), 'utf8');
+  if (!/from ["']ws["']/.test(serverCode)) throw new Error('The server was built with the wrong settings');
   writeFileSync(join(directory, 'check.mjs'), SCRIPT);
   execFileSync('node', ['check.mjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
 
