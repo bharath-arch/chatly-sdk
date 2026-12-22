@@ -10,7 +10,8 @@ const KEY_LENGTH = 32; // 256 bits
 const PBKDF2_ITERATIONS = 100000;
 
 /**
- * Derive a group shared key from the group ID
+ * Derive the 2.x group key from the group ID. Not secret: group IDs are known to the
+ * server and others. Only for reading old messages; never encrypt with it.
  */
 export function deriveGroupKey(groupId: string): GroupKey {
   // Use PBKDF2 to derive a deterministic key from the group ID

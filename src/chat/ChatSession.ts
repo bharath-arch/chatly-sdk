@@ -2,14 +2,14 @@ import type { UserProfile } from "../models/user.js";
 import type { Message } from "../models/message.js";
 import type { MediaAttachment } from "../models/mediaTypes.js";
 import { decryptMessage, deriveSharedSecret } from "../crypto/e2e.js";
-import { decryptMedia, encryptMedia } from "../crypto/mediaCipher.js";
 import { isOlmCiphertext, OlmMessenger } from "../crypto/olmMessenger.js";
-import type { Envelope, MessageContent } from "../crypto/olmMessenger.js";
+import type { DirectEnvelope, MessageContent } from "../crypto/messagePayload.js";
 import { generateUUID } from "../crypto/uuid.js";
 import type { StorageProvider } from "../storage/adapters.js";
 import type { KeyStore } from "../keystore/adapters.js";
 import type { KeyDirectoryAdapter } from "../stores/adapters.js";
-import { EncryptionError, SessionError, StorageError } from "../utils/errors.js";
+import { EncryptionError, SessionError } from "../utils/errors.js";
+import { loadMedia, openMedia, sealMedia } from "./mediaMessage.js";
 
 export interface ChatSessionOptions {
   keyStore: KeyStore;
@@ -73,38 +73,15 @@ export class ChatSession {
     senderId: string
   ): Promise<Message> {
     const envelope = this.createEnvelope(senderId, "media");
-    const { ciphertext: data, mediaKey } = await encryptMedia(
-      media.data ?? "",
-      mediaContext(envelope)
+    const sealed = await sealMedia(
+      plaintext,
+      media,
+      mediaContext(envelope),
+      this.id,
+      this.options.storageProvider,
+      (content) => this.messenger.encrypt(envelope, content)
     );
-
-    // Before uploading, so that a contact without keys fails here
-    const ciphertext = await this.messenger.encrypt(envelope, {
-      type: "media",
-      text: plaintext,
-      media: { type: media.type, metadata: media.metadata, key: mediaKey },
-    });
-
-    const attachment: MediaAttachment = {
-      type: media.type,
-      data,
-      // Placeholders: the server does not get to see the real ones
-      metadata: { filename: "encrypted", mimeType: "application/octet-stream", size: data.length },
-    };
-    const { storageProvider } = this.options;
-    if (storageProvider) {
-      const uploaded = await storageProvider.upload(
-        data,
-        `${this.id}/${generateUUID()}`,
-        "application/octet-stream"
-      );
-      attachment.storage = storageProvider.name as "local" | "s3";
-      attachment.storageKey = uploaded.storageKey;
-      attachment.url = uploaded.url;
-      attachment.data = undefined; // Stored remotely instead
-    }
-
-    return { ...envelope, ciphertext, iv: "", media: attachment };
+    return { ...envelope, ...sealed, iv: "" };
   }
 
   /**
@@ -133,37 +110,24 @@ export class ChatSession {
     if (!isOlmCiphertext(message.ciphertext)) {
       const secret = await this.legacySecret(message, user);
       const text = this.openLegacy(message.id, message.ciphertext, message.iv, secret);
-      const encrypted = await this.loadMedia(message.id, media);
+      const encrypted = await loadMedia(message.id, media, this.options.storageProvider);
       const data = this.openLegacy(message.id, encrypted, media.iv ?? message.iv, secret);
       return { text, media: { ...media, data } };
     }
 
-    const content = await this.open(message, user);
-    if (content.type !== "media") {
-      throw new EncryptionError("The message does not match its envelope", { messageId: message.id });
-    }
-    const data = await decryptMedia(
-      await this.loadMedia(message.id, media),
-      content.media.key,
-      mediaContext(this.envelopeOf(message, user))
+    return openMedia(
+      await this.open(message, user),
+      media,
+      mediaContext(this.envelopeOf(message, user)),
+      this.options.storageProvider
     );
-    const { type, metadata } = content.media;
-    return { text: content.text, media: { ...media, type, metadata, data } };
   }
 
   private open(message: Message, user: UserProfile): Promise<MessageContent> {
     return this.messenger.decrypt(user.id, this.envelopeOf(message, user), message.ciphertext);
   }
 
-  private async loadMedia(messageId: string, media: MediaAttachment): Promise<string> {
-    if (media.data) return media.data;
-    if (media.storageKey && this.options.storageProvider) {
-      return this.options.storageProvider.download(media.storageKey);
-    }
-    throw new StorageError("The media file is missing", false, { messageId });
-  }
-
-  private createEnvelope(senderId: string, type: "text" | "media"): Envelope {
+  private createEnvelope(senderId: string, type: "text" | "media"): DirectEnvelope {
     return {
       id: generateUUID(),
       senderId,
@@ -174,7 +138,7 @@ export class ChatSession {
   }
 
   /** The envelope of a message between the two participants; anything else is refused. */
-  private envelopeOf(message: Message, user: UserProfile): Envelope {
+  private envelopeOf(message: Message, user: UserProfile): DirectEnvelope {
     const { id, senderId, timestamp, type } = message;
     this.otherParticipant(user.id);
     const receiverId = this.otherParticipant(senderId).id;
@@ -229,6 +193,6 @@ export class ChatSession {
   }
 }
 
-function mediaContext({ id, senderId, receiverId }: Envelope) {
-  return { messageId: id, senderId, receiverId };
+function mediaContext({ id, senderId, receiverId }: DirectEnvelope) {
+  return { messageId: id, senderId, recipientId: receiverId };
 }

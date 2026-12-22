@@ -70,7 +70,7 @@ async function main() {
   console.log('✅ Group chat works perfectly!');
   console.log('\n💡 Key Features:');
   console.log('   - Multi-user (2-256 members)');
-  console.log('   - Encrypted with the group key');
+  console.log('   - A random key per sender, replaced when members change');
   console.log('   - All members can send/receive');
   console.log('   - Messages stored in database');
 }

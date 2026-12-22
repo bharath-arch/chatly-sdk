@@ -1,167 +1,181 @@
 import type { Group } from "../models/group.js";
 import type { Message } from "../models/message.js";
 import type { MediaAttachment } from "../models/mediaTypes.js";
+import type { UserProfile } from "../models/user.js";
 import { deriveGroupKey } from "../crypto/group.js";
-import { encryptMessage, decryptMessage } from "../crypto/e2e.js";
+import { decryptMessage } from "../crypto/e2e.js";
+import { GroupMessenger, isMegolmCiphertext } from "../crypto/groupMessenger.js";
+import type { FindMessage } from "../crypto/groupMessenger.js";
+import type { GroupEnvelope, MessageContent } from "../crypto/messagePayload.js";
 import { base64ToBuffer } from "../crypto/utils.js";
 import { generateUUID } from "../crypto/uuid.js";
-import type { StorageProvider } from "../storage/adapters.js";
+import { EncryptionError, SessionError } from "../utils/errors.js";
+import type { ChatSessionOptions } from "./ChatSession.js";
+import { loadMedia, openMedia, sealMedia } from "./mediaMessage.js";
 
+export interface GroupSessionOptions extends ChatSessionOptions {
+  /** Load the group's current members before each send. Without it, `group` is used. */
+  findGroup?: (id: string) => Promise<Group | undefined>;
+  /** Find an earlier message, which may hold the key for a later one */
+  findMessage?: FindMessage;
+}
+
+/**
+ * A group chat. Messages are encrypted with Megolm under a random key per sender, which
+ * is replaced when the members change.
+ */
 export class GroupSession {
-  private groupKey: Buffer | null = null;
+  private readonly messenger: GroupMessenger;
 
-  constructor(public readonly group: Group, private storageProvider?: StorageProvider) {}
-
-  /**
-   * Initialize the session by deriving the group key
-   */
-  async initialize(): Promise<void> {
-    const groupKeyData = deriveGroupKey(this.group.id);
-    this.groupKey = base64ToBuffer(groupKeyData.key);
+  constructor(
+    public group: Group,
+    private readonly options: GroupSessionOptions
+  ) {
+    this.messenger = new GroupMessenger(options.keyStore, options.keyDirectory);
   }
 
   /**
    * Encrypt a message for this group
    */
   async encrypt(plaintext: string, senderId: string): Promise<Message> {
-    if (!this.groupKey) {
-      await this.initialize();
-    }
-
-    if (!this.groupKey) {
-      throw new Error("Failed to initialize group session");
-    }
-
-    const { ciphertext, iv } = encryptMessage(plaintext, this.groupKey);
-
-    return {
-      id: generateUUID(),
-      senderId,
-      groupId: this.group.id,
-      ciphertext,
-      iv,
-      timestamp: Date.now(),
-      type: "text",
-    };
+    const members = await this.currentMembers(senderId);
+    const envelope = this.createEnvelope(senderId, "text");
+    const ciphertext = await this.messenger.encrypt(
+      envelope,
+      { type: "text", text: plaintext },
+      members
+    );
+    return { ...envelope, ciphertext, iv: "" };
   }
 
   /**
-   * Encrypt a media message for this group
+   * Encrypt a media message for this group. The file gets its own random key, which
+   * travels with its name and details inside the encrypted message.
    */
   async encryptMedia(
     plaintext: string,
     media: MediaAttachment,
     senderId: string
   ): Promise<Message> {
-    if (!this.groupKey) {
-      await this.initialize();
-    }
-
-    if (!this.groupKey) {
-      throw new Error("Failed to initialize group session");
-    }
-
-    // Encrypt the message text (could be caption)
-    const { ciphertext, iv } = encryptMessage(plaintext, this.groupKey);
-
-    // Encrypt the media data with its own IV
-    const { ciphertext: encryptedMediaData, iv: mediaIv } = encryptMessage(
-      media.data || "",
-      this.groupKey
+    const members = await this.currentMembers(senderId);
+    const envelope = this.createEnvelope(senderId, "media");
+    const sealed = await sealMedia(
+      plaintext,
+      media,
+      mediaContext(envelope),
+      `groups/${this.group.id}`,
+      this.options.storageProvider,
+      (content) => this.messenger.encrypt(envelope, content, members)
     );
+    return { ...envelope, ...sealed, iv: "" };
+  }
 
-    // Create encrypted media attachment
-    const encryptedMedia: MediaAttachment = {
-      ...media,
-      data: encryptedMediaData,
-      iv: mediaIv,
-    };
+  /**
+   * Record that a message from `encrypt()` or `encryptMedia()` was sent. Optional: until
+   * then, messages repeat the encrypted group key and are larger. `ChatSDK` calls it.
+   */
+  async confirmSent(message: Message): Promise<void> {
+    await this.messenger.confirmSent(this.envelopeOf(message), message.ciphertext);
+  }
 
-    // If storage provider is available, upload the encrypted data
-    if (this.storageProvider) {
-      const filename = `groups/${this.group.id}/${generateUUID()}-${media.metadata.filename}`;
-      const uploadResult = await this.storageProvider.upload(
-        encryptedMediaData,
-        filename,
-        media.metadata.mimeType
+  /**
+   * Decrypt a message in this group, as one of its members
+   */
+  async decrypt(message: Message, user: UserProfile): Promise<string> {
+    if (!isMegolmCiphertext(message.ciphertext)) {
+      return this.openLegacy(message.id, message.ciphertext, message.iv, this.legacyKey(message));
+    }
+    return (await this.open(message, user)).text;
+  }
+
+  /**
+   * Decrypt a media message in this group, as one of its members
+   */
+  async decryptMedia(
+    message: Message,
+    user: UserProfile
+  ): Promise<{ text: string; media: MediaAttachment }> {
+    const { media } = message;
+    if (!media) {
+      throw new SessionError("Message does not contain media", { messageId: message.id });
+    }
+    const { storageProvider } = this.options;
+    if (!isMegolmCiphertext(message.ciphertext)) {
+      const key = this.legacyKey(message);
+      const text = this.openLegacy(message.id, message.ciphertext, message.iv, key);
+      const encrypted = await loadMedia(message.id, media, storageProvider);
+      const data = this.openLegacy(message.id, encrypted, media.iv ?? message.iv, key);
+      return { text, media: { ...media, data } };
+    }
+    const context = mediaContext(this.envelopeOf(message));
+    return openMedia(await this.open(message, user), media, context, storageProvider);
+  }
+
+  private open(message: Message, user: UserProfile): Promise<MessageContent> {
+    return this.messenger.decrypt(
+      user.id,
+      this.envelopeOf(message),
+      message.ciphertext,
+      this.options.findMessage
+    );
+  }
+
+  /** Read on every send, because someone may have joined or left since the last one. */
+  private async currentMembers(senderId: string): Promise<string[]> {
+    if (this.options.findGroup) {
+      const group = await this.options.findGroup(this.group.id);
+      if (!group) throw new SessionError("Group not found", { groupId: this.group.id });
+      this.group = group;
+    }
+    const members = this.group.members.map(({ id }) => id);
+    if (!members.includes(senderId)) {
+      throw new SessionError("The sender is not a member of this group", {
+        groupId: this.group.id,
+        userId: senderId,
+      });
+    }
+    return members;
+  }
+
+  private createEnvelope(senderId: string, type: "text" | "media"): GroupEnvelope {
+    return { id: generateUUID(), senderId, groupId: this.group.id, timestamp: Date.now(), type };
+  }
+
+  private envelopeOf(message: Message): GroupEnvelope {
+    const { id, senderId, groupId, timestamp, type } = message;
+    if (groupId !== this.group.id) {
+      throw new SessionError("Message does not belong to this group", {
+        groupId: this.group.id,
+        messageId: id,
+      });
+    }
+    // Custom message stores may not keep the type, which the payload also carries
+    return { id, senderId, groupId, timestamp, type: type ?? (message.media ? "media" : "text") };
+  }
+
+  /** The 2.x key. Anyone who knows the group ID has it, so it is only for old messages. */
+  private legacyKey(message: Message): Buffer {
+    if (!this.options.readLegacyMessages) {
+      throw new EncryptionError(
+        "This message uses the 2.x format. Set readLegacyMessages to read old messages.",
+        { groupId: this.group.id, messageId: message.id }
       );
-      
-      encryptedMedia.storage = this.storageProvider.name as 'local' | 's3';
-      encryptedMedia.storageKey = uploadResult.storageKey;
-      encryptedMedia.url = uploadResult.url;
-      encryptedMedia.data = undefined; // Remove data from attachment if stored remotely
     }
-
-    return {
-      id: generateUUID(),
-      senderId,
-      groupId: this.group.id,
-      ciphertext,
-      iv,
-      timestamp: Date.now(),
-      type: "media",
-      media: encryptedMedia,
-    };
+    return base64ToBuffer(deriveGroupKey(this.group.id).key);
   }
 
-  /**
-   * Decrypt a message in this group
-   */
-  async decrypt(message: Message): Promise<string> {
-    if (!this.groupKey) {
-      await this.initialize();
+  private openLegacy(messageId: string, ciphertext: string, iv: string, key: Buffer): string {
+    try {
+      return decryptMessage(ciphertext, iv, key);
+    } catch {
+      throw new EncryptionError("Could not decrypt message: it was altered", {
+        groupId: this.group.id,
+        messageId,
+      });
     }
-
-    if (!this.groupKey) {
-      throw new Error("Failed to initialize group session");
-    }
-
-    return decryptMessage(message.ciphertext, message.iv, this.groupKey);
   }
+}
 
-  /**
-   * Decrypt a media message in this group
-   */
-  async decryptMedia(message: Message): Promise<{ text: string; media: MediaAttachment }> {
-    if (!message.media) {
-      throw new Error("Message does not contain media");
-    }
-
-    if (!this.groupKey) {
-      await this.initialize();
-    }
-
-    if (!this.groupKey) {
-      throw new Error("Failed to initialize group session");
-    }
-
-    // Decrypt the message text
-    const text = decryptMessage(message.ciphertext, message.iv, this.groupKey);
-
-    let encryptedMediaData = message.media.data;
-
-    // If data is missing but storageKey is present, download it
-    if (!encryptedMediaData && message.media.storageKey && this.storageProvider) {
-      encryptedMediaData = await this.storageProvider.download(message.media.storageKey);
-    }
-
-    // Decrypt the media data using its own IV
-    if (!message.media.iv && !encryptedMediaData) {
-        throw new Error("Media data or IV missing");
-    }
-
-    const decryptedMediaData = decryptMessage(
-      encryptedMediaData || "",
-      message.media.iv || message.iv, // Fallback to message IV for backward compatibility
-      this.groupKey
-    );
-
-    // Create decrypted media attachment
-    const decryptedMedia: MediaAttachment = {
-      ...message.media,
-      data: decryptedMediaData,
-    };
-
-    return { text, media: decryptedMedia };
-  }
+function mediaContext({ id, senderId, groupId }: GroupEnvelope) {
+  return { messageId: id, senderId, recipientId: groupId };
 }
