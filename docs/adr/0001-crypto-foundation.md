@@ -92,3 +92,5 @@ Adopt **[`vodozemac`](https://github.com/matrix-org/vodozemac)** (Matrix's pure-
   - **1:1 messages** carry the format marker `chatly3.<type>.` inside `ciphertext`, because custom message stores may drop new fields. The payload repeats the envelope, and a mismatch is rejected.
   - **Decrypted messages are kept in the key store**, because Olm deletes each message key after use.
   - **Contacts are trusted on first use**, and a changed identity is an error until the user accepts it. Verification is [#9](https://github.com/bharath-arch/chatly-sdk/issues/9).
+  - **Group keys travel inside group messages**, encrypted for each member with Olm, so no extra channel is needed. They are repeated until a message is known to be sent; after that, messages name the one that has them. The first message is therefore large, at roughly 1.5 KB per member.
+  - **Sending to a group stops** if a member has no keys or an identity nobody accepted. Leaving that member out silently would mislead the sender.

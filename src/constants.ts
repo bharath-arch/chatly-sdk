@@ -39,6 +39,7 @@ export const EVENTS = {
   CONNECTION_STATE_CHANGED: 'connection:state',
   SESSION_CREATED: 'session:created',
   GROUP_CREATED: 'group:created',
+  GROUP_UPDATED: 'group:updated',
   ERROR: 'error',
   USER_CREATED: 'user:created',
 } as const;

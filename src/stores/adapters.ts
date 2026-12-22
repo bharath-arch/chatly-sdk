@@ -16,6 +16,7 @@ export interface UserStoreAdapter {
 
 export interface MessageStoreAdapter {
   create(message: Message): Promise<Message>;
+  /** Also used to find the message that holds the key for a later group message. */
   findById(id: string): Promise<Message | undefined>;
   listByUser(userId: string): Promise<Message[]>;
   listByGroup(groupId: string): Promise<Message[]>;
@@ -24,7 +25,10 @@ export interface MessageStoreAdapter {
 
 export interface GroupStoreAdapter {
   create(group: Group): Promise<Group>;
+  /** Must return the current members: they decide who gets the key for new messages. */
   findById(id: string): Promise<Group | undefined>;
+  /** Replace an existing group, including its members. */
+  save(group: Group): Promise<void>;
   list(): Promise<Group[]>;
 }
 

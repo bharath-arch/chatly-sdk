@@ -83,6 +83,18 @@ async function main() {
   }
   console.log();
 
+  // Group chat
+  const carol = await sdk.createUser('carol-pg');
+  const { group } = await sdk.createGroup('Team', [alice, bob, carol]);
+  await sdk.setCurrentUser(alice);
+  await sdk.sendMessage(await sdk.loadGroup(group.id), 'Hello team!');
+  await sdk.removeGroupMember(group.id, carol.id);
+  await sdk.sendMessage(await sdk.loadGroup(group.id), 'Carol cannot read this');
+  for (const msg of await sdk.getMessagesForGroup(group.id)) {
+    console.log(`👥 Bob reads: ${await sdk.decryptMessage(msg, bob)}`);
+  }
+  console.log();
+
   console.log('✅ PostgreSQL integration works!');
   console.log('\n💡 Key Features:');
   console.log('   - Messages persisted in PostgreSQL');
