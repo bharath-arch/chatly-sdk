@@ -97,9 +97,6 @@ npm run test:coverage
 # Build the SDK
 npm run build
 
-# Build the server
-npm run build:server
-
 # Check types
 npm run typecheck
 
@@ -551,12 +548,11 @@ Releases are published by GitHub, not from someone's computer, so that npm can s
 
 1. On npmjs.com, open the settings of `chatly-sdk`, and add a **trusted publisher**: GitHub Actions, repository `bharath-arch/chatly-sdk`, workflow `publish.yml`, environment `npm`. No npm token is needed.
 2. In the GitHub repository settings, create the environment `npm`. Add yourself as a required reviewer to approve each release, and allow only release tags to use it.
-3. `@chatly/server` needs the `@chatly` organisation on npm. A trusted publisher can only be added to a package that exists, so publish its first version by hand, then repeat step 1 for it.
 
 ### Every release
 
-1. In a pull request, set the version in `package.json` (or `packages/server/package.json`), and rename the section in `CHANGELOG.md` to `## chatly-sdk 3.0.0` (or `## @chatly/server 0.1.0`).
-2. After merging, publish a GitHub release with the tag `v3.0.0` (or `server-v0.1.0`).
+1. In a pull request, set the version in `package.json`, and rename the section in `CHANGELOG.md` to `## chatly-sdk 3.0.0`.
+2. After merging, publish a GitHub release with the tag `v3.0.0`.
 3. The workflow checks that the tag, version and changelog agree, runs all checks, and publishes.
 
 A version such as `3.0.0-beta.1` is published under the npm tag `beta`, so that `npm install chatly-sdk` does not pick it up.

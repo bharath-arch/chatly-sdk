@@ -1,7 +1,7 @@
 /**
- * The relay server. Start with {@link ChatServer}.
+ * The relay server, for Node.js. Start with {@link ChatServer}.
  *
- * @module chatly-server
+ * @module chatly-sdk/server
  */
 export { ChatServer } from "./server.js";
 export type { Authenticated, ChatServerOptions } from "./server.js";

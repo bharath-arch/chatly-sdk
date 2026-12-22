@@ -22,7 +22,7 @@ export interface WebSocketClientOptions {
   heartbeatInterval?: number;
 }
 
-/** Sent by `@chatly/server`; see `protocol.ts` there. */
+/** Sent by `chatly-sdk/server`; see `protocol.ts` there. */
 type ServerFrame =
   | { type: "ready"; userId: string }
   | { type: "message"; message: Message }
@@ -57,7 +57,7 @@ function isRetryable(code: string): boolean {
 }
 
 /**
- * Connects to a `@chatly/server`. Signs in with a token in the first frame, never in the
+ * Connects to a `chatly-sdk/server`. Signs in with a token in the first frame, never in the
  * URL, because URLs end up in logs.
  */
 export class WebSocketClient implements TransportAdapter {

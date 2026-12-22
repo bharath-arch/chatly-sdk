@@ -3,12 +3,12 @@ import type { ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { createClient } from 'redis';
-import { ChatServer, InMemoryQueue, QueueFullError } from '../src/index.js';
-import type { ChatServerOptions, MessageQueue, RelayMessage } from '../src/index.js';
-import { RedisCluster, RedisQueue } from '../src/redis.js';
-import { EVENTS, InMemoryMessageStore, ServerKeyDirectory, WebSocketClient } from '../../../src/index.js';
-import type { Message } from '../../../src/index.js';
-import { newServer, newUser } from '../../../test/helpers/devices.js';
+import { ChatServer, InMemoryQueue, QueueFullError } from '../../src/server/index.js';
+import type { ChatServerOptions, MessageQueue, RelayMessage } from '../../src/server/index.js';
+import { RedisCluster, RedisQueue } from '../../src/server/redis.js';
+import { EVENTS, InMemoryMessageStore, ServerKeyDirectory, WebSocketClient } from '../../src/index.js';
+import type { Message } from '../../src/index.js';
+import { newServer, newUser } from '../helpers/devices.js';
 
 /** Against a real Redis: the one at REDIS_URL, or one started here. */
 let redis: ChildProcess | undefined;

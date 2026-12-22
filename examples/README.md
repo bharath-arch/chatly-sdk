@@ -46,7 +46,7 @@ Each example includes:
 The examples use the code in this repository, so build it first:
 
 ```bash
-npm ci && npm run build && npm run build:server
+npm ci && npm run build
 
 # Navigate to an example
 cd examples/01-basic-chat

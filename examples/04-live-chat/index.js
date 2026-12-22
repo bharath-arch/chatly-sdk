@@ -11,7 +11,7 @@ import {
   ServerKeyDirectory,
   WebSocketClient,
 } from 'chatly-sdk';
-import { ChatServer } from '@chatly/server';
+import { ChatServer } from 'chatly-sdk/server';
 import { randomUUID } from 'node:crypto';
 
 // Two users on separate "devices", chatting through a real server. Everything runs in

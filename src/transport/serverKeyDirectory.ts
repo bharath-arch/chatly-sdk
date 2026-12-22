@@ -3,7 +3,7 @@ import type { KeyDirectoryAdapter } from "../stores/adapters.js";
 import type { WebSocketClient } from "./websocketClient.js";
 
 /**
- * Exchanges public encryption keys through a `@chatly/server`, over the connection of a
+ * Exchanges public encryption keys through a `chatly-sdk/server`, over the connection of a
  * `WebSocketClient`. Use the same client as the SDK's `transport`.
  *
  * It needs that connection, so `createUser()` cannot publish a new user's keys yet. That

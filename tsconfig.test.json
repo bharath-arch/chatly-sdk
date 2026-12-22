@@ -7,8 +7,6 @@
     },
     "include": [
         "test/**/*.ts",
-        "src/**/*.ts",
-        "packages/*/src/**/*.ts",
-        "packages/*/test/**/*.ts"
+        "src/**/*.ts"
     ]
 }

@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as playwright from 'playwright';
 import { InMemoryKeyDirectory } from '../dist/index.js';
-import { ChatServer } from '../packages/server/dist/index.js';
+import { ChatServer } from '../dist/server/index.js';
 
 const root = join(import.meta.dirname, '..');
 const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
