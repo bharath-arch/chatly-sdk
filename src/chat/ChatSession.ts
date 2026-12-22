@@ -1,13 +1,12 @@
 import type { LocalIdentity, UserProfile } from "../models/user.js";
 import type { Message } from "../models/message.js";
 import type { MediaAttachment } from "../models/mediaTypes.js";
-import { deriveSharedSecret, deriveLegacySharedSecret, encryptMessage, decryptMessage } from "../crypto/e2e.js";
+import { deriveSharedSecret, encryptMessage, decryptMessage } from "../crypto/e2e.js";
 import type { KeyPair } from "../crypto/keys.js";
 import { generateUUID } from "../crypto/uuid.js";
 import type { StorageProvider } from "../storage/adapters.js";
 import type { KeyStore } from "../keystore/adapters.js";
-import { SessionError } from "../utils/errors.js";
-import { logger } from "../utils/logger.js";
+import { EncryptionError, SessionError } from "../utils/errors.js";
 
 export class ChatSession {
   private sharedSecret: Buffer | null = null;
@@ -161,23 +160,22 @@ export class ChatSession {
       throw new Error("Failed to initialize session");
     }
 
-    try {
-      return decryptMessage(message.ciphertext, message.iv, this.sharedSecret);
-    } catch (error) {
-      // Fallback for legacy messages (before salt logic)
-      const legacySecret = await this.deriveLegacySecret(user);
-      try {
-        return decryptMessage(message.ciphertext, message.iv, legacySecret);
-      } catch (innerError) {
-        throw error; // Throw original error if fallback also fails
-      }
-    }
+    return this.open(message.id, message.ciphertext, message.iv, this.sharedSecret);
   }
 
-  private async deriveLegacySecret(user: UserProfile): Promise<Buffer> {
-    logger.debug(`[ChatSession] Deriving legacy secret for user ${user.id}`);
-    const remote = this.otherParticipant(user);
-    return deriveLegacySharedSecret(await this.loadIdentity(user), remote.publicKey);
+  /**
+   * Decrypt with the session key only. There is no fallback to an older scheme.
+   */
+  private open(messageId: string, ciphertext: string, iv: string, secret: Buffer): string {
+    try {
+      return decryptMessage(ciphertext, iv, secret);
+    } catch {
+      throw new EncryptionError(
+        "Could not decrypt message: it was altered, encrypted with a different key, " +
+          "or uses the legacy key scheme, which is no longer supported",
+        { sessionId: this.id, messageId }
+      );
+    }
   }
 
   /**
@@ -198,7 +196,7 @@ export class ChatSession {
     }
 
     // Decrypt the message text
-    const text = decryptMessage(message.ciphertext, message.iv, this.sharedSecret);
+    const text = this.open(message.id, message.ciphertext, message.iv, this.sharedSecret);
 
     let encryptedMediaData = message.media.data;
 
@@ -212,26 +210,12 @@ export class ChatSession {
         throw new Error("Media data or IV missing");
     }
 
-    let decryptedMediaData: string;
-    try {
-      decryptedMediaData = decryptMessage(
-        encryptedMediaData || "",
-        message.media.iv || message.iv,
-        this.sharedSecret
-      );
-    } catch (error) {
-      // Fallback for legacy media
-      const legacySecret = await this.deriveLegacySecret(user);
-      try {
-        decryptedMediaData = decryptMessage(
-          encryptedMediaData || "",
-          message.media.iv || message.iv,
-          legacySecret
-        );
-      } catch (innerError) {
-        throw error;
-      }
-    }
+    const decryptedMediaData = this.open(
+      message.id,
+      encryptedMediaData || "",
+      message.media.iv || message.iv,
+      this.sharedSecret
+    );
 
     // Create decrypted media attachment
     const decryptedMedia: MediaAttachment = {

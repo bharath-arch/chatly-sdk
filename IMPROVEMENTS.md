@@ -166,7 +166,7 @@ interface GroupStoreAdapter {
 
 **Problem Solved**: Messages need to be encrypted with strong cryptography.
 
-**Status**: Known issues are tracked for v3.0: group keys ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)), key derivation ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7)).
+**Status**: Known issues are tracked for v3.0: group keys ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)), key derivation ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6)).
 
 **Solution**: ECDH key exchange + AES-256-GCM encryption.
 
