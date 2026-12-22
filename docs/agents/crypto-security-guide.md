@@ -12,7 +12,8 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | Group keys | [`src/crypto/group.ts`](../../src/crypto/group.ts), [`src/crypto/groupKeys.ts`](../../src/crypto/groupKeys.ts) | Currently derived from the group ID (#4); `groupKeys.ts` is currently empty. |
 | Identity keys | [`src/crypto/keys.ts`](../../src/crypto/keys.ts) | |
 | Sessions | [`src/chat/ChatSession.ts`](../../src/chat/ChatSession.ts), [`src/chat/GroupSession.ts`](../../src/chat/GroupSession.ts) | Encrypt/decrypt text and media. |
-| User model | [`src/models/user.ts`](../../src/models/user.ts) | `User` currently includes `privateKey` (#5). |
+| User model | [`src/models/user.ts`](../../src/models/user.ts) | `UserProfile` is public; `LocalIdentity` holds the private key. |
+| Private key storage | [`src/keystore/`](../../src/keystore/) | The only place private keys are stored; on the user's device. |
 | Store interfaces | [`src/stores/adapters.ts`](../../src/stores/adapters.ts) | Implemented by integrators (e.g. Postgres example). |
 | Media storage | [`src/storage/`](../../src/storage/) | S3 / local; receives ciphertext. |
 | Transport | [`src/transport/`](../../src/transport/) | WebSocket client sends only `?userId=` (#14); server not implemented (#13). |
@@ -24,7 +25,7 @@ The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/b
 ## 2. Rules
 
 ### A. Keys
-- **Private keys never leave the device.** Do not send them over the transport, pass them to a store adapter, put them in an example schema, or log them. Existing paths that do this are bugs (#5); do not add more.
+- **Private keys never leave the device.** Do not send them over the transport, pass them to a store adapter, put them in an example schema, or log them. They belong only in a `KeyStore`.
 - **Keys come from a CSPRNG or a key agreement.** Never derive a key from an ID, username, timestamp, or any value the server or other users can know.
 - **Separate keys per purpose.** Encrypt each media file with a fresh CSPRNG 256-bit key and 96-bit IV (transmitted inside the encrypted message payload), and use HKDF with distinct `info` strings whenever deriving multiple keys from a shared secret or master key.
 - **Group keys rotate proactively.** Megolm does not provide post-compromise security within a single session, so rotate group sessions on member join/leave **and** after configured message-count/age limits (or suspected compromise).

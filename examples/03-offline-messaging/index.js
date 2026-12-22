@@ -1,4 +1,4 @@
-import { ChatSDK, InMemoryUserStore, InMemoryMessageStore, InMemoryGroupStore, LogLevel } from 'chatly-sdk';
+import { ChatSDK, InMemoryUserStore, InMemoryKeyStore, InMemoryMessageStore, InMemoryGroupStore, LogLevel } from 'chatly-sdk';
 
 async function main() {
   console.log('📧 Chatly SDK - Offline Messaging Example');
@@ -7,6 +7,7 @@ async function main() {
   // Initialize SDK WITHOUT transport (offline mode)
   const sdk = new ChatSDK({
     userStore: new InMemoryUserStore(),
+    keyStore: new InMemoryKeyStore(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     // No transport = offline/asynchronous messaging

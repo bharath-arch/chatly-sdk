@@ -62,7 +62,7 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 | Gap | Effect | Tracked in |
 |---|---|---|
 | Group keys are derived from the group ID. | Anyone who knows a group ID, including the server, can read that group's messages. | [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
-| `createUser()` saves the private key through the user store, and the Postgres example stores it in a `private_key` column. | The server operator can read every 1:1 message. | [#5](https://github.com/bharath-arch/chatly-sdk/issues/5) |
+| In released 2.x versions, `createUser()` saves the private key through the user store, and the Postgres example stored it in a `private_key` column. The v3.0 code keeps it in a `KeyStore` on the device. | On 2.x, the server operator can read every 1:1 message. Keys already stored on a server stay exposed after upgrading. | [#5](https://github.com/bharath-arch/chatly-sdk/issues/5), [migration](docs/migration-v2-to-v3.md) |
 | WebSocket connections send only `?userId=` with no authentication. | Anyone can connect as any user. | [#14](https://github.com/bharath-arch/chatly-sdk/issues/14) |
 | No reference server is included. | Authentication, authorisation and rate limits are left to each integrator. | [#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#15](https://github.com/bharath-arch/chatly-sdk/issues/15) |
 | The 1:1 key is derived with PBKDF2, and a legacy path uses the raw ECDH secret. | A weaker key schedule and a possible downgrade. | [#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7) |
@@ -76,6 +76,7 @@ Until these are fixed and the crypto has had an [external review](https://github
 ## Guidance for integrators
 
 - Use `wss://` (TLS) for every connection.
-- Do not persist `privateKey` on your server, even though the 2.x API returns it from `createUser()`.
+- Run the SDK, and its `keyStore`, on the user's device. On 2.x, do not persist the `privateKey` that `createUser()` returns on your server.
+- `IndexedDBKeyStore` does not protect against script running on your own origin (XSS), which can use the stored keys.
 - Put authentication and per-user authorisation in front of your WebSocket server; the SDK does not provide them yet.
 - Do not log decrypted message content or key material.

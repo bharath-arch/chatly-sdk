@@ -1,6 +1,6 @@
 import pkg from 'pg';
 const { Pool } = pkg;
-import { ChatSDK, LogLevel } from 'chatly-sdk';
+import { ChatSDK, InMemoryKeyStore, LogLevel } from 'chatly-sdk';
 import { PostgreSQLUserStore } from './adapters/userStore.js';
 import { PostgreSQLMessageStore } from './adapters/messageStore.js';
 import { PostgreSQLGroupStore } from './adapters/groupStore.js';
@@ -35,7 +35,10 @@ async function main() {
 
   // Initialize SDK with PostgreSQL adapters
   const sdk = new ChatSDK({
-    userStore: new PostgreSQLUserStore(pool),
+    userStore: new PostgreSQLUserStore(pool), // Public profiles only
+    // Private keys stay on the user's device, never in the database. This demo
+    // plays both users in one process; use a persistent key store in a real app.
+    keyStore: new InMemoryKeyStore(),
     messageStore: new PostgreSQLMessageStore(pool),
     groupStore: new PostgreSQLGroupStore(pool),
     logLevel: LogLevel.NONE,
