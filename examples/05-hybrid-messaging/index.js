@@ -5,7 +5,7 @@ import {
   InMemoryKeyDirectory, 
   InMemoryMessageStore, 
   InMemoryGroupStore,
-  MemoryTransport,
+  InMemoryTransport,
   EVENTS,
   ConnectionState,
   LogLevel 
@@ -15,8 +15,8 @@ async function main() {
   console.log('🔄 Chatly SDK - Hybrid Messaging Example');
   console.log('========================================\n');
 
-  // Use MemoryTransport for demo (simulates WebSocket)
-  const transport = new MemoryTransport();
+  // Use InMemoryTransport for demo (simulates WebSocket)
+  const transport = new InMemoryTransport();
 
   console.log('Initializing hybrid SDK...');
   const sdk = new ChatSDK({
@@ -49,7 +49,6 @@ async function main() {
 
   // Scenario 1: Online messaging (real-time)
   console.log('Scenario 1: Online messaging (real-time)');
-  sdk.setCurrentUser(alice);
   await sdk.setCurrentUser(alice); // This connects the transport
 
   await new Promise(resolve => setTimeout(resolve, 500));
@@ -57,17 +56,17 @@ async function main() {
   await sdk.sendMessage(session, 'Hey!');
   console.log('📤 Alice: Hey! (delivered instantly)');
 
-  sdk.setCurrentUser(bob);
+  await sdk.setCurrentUser(bob);
   const messages1 = await sdk.getMessagesForUser(bob.id);
   const text1 = await sdk.decryptMessage(messages1[0], bob);
   console.log(`📨 Bob received: ${text1}\n`);
 
   // Scenario 2: Offline messaging (queued)
   console.log('Scenario 2: Offline messaging (queued)');
+  await sdk.setCurrentUser(alice);
   console.log('🔴 Simulating disconnect...');
   await sdk.disconnect();
 
-  sdk.setCurrentUser(alice);
   await sdk.sendMessage(session, 'Are you there?');
   console.log('📤 Alice: Are you there? (queued)');
   
@@ -86,7 +85,7 @@ async function main() {
 
   console.log('✅ Sending queued messages...');
 
-  sdk.setCurrentUser(bob);
+  await sdk.setCurrentUser(bob);
   const messages2 = await sdk.getMessagesForUser(bob.id);
   
   // Get the last 2 messages

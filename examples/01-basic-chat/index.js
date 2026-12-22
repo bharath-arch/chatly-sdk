@@ -28,7 +28,7 @@ async function main() {
 
   // Step 3: Alice sends messages
   console.log('Alice sends messages...');
-  sdk.setCurrentUser(alice);
+  await sdk.setCurrentUser(alice);
   
   const messages = [
     'Hello Bob!',
@@ -44,7 +44,7 @@ async function main() {
 
   // Step 4: Bob receives and decrypts messages
   console.log('Bob receives and decrypts messages...');
-  sdk.setCurrentUser(bob);
+  await sdk.setCurrentUser(bob);
   
   const receivedMessages = await sdk.getMessagesForUser(bob.id);
   

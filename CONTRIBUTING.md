@@ -4,16 +4,16 @@ Thank you for your interest in contributing to Chatly SDK! This document provide
 
 ## 📋 Table of Contents
 
-- [Code of Conduct](#code-of-conduct)
-- [Getting Started](#getting-started)
-- [Development Setup](#development-setup)
-- [Project Structure](#project-structure)
-- [Development Workflow](#development-workflow)
-- [Coding Standards](#coding-standards)
-- [Testing Guidelines](#testing-guidelines)
-- [Commit Guidelines](#commit-guidelines)
-- [Pull Request Process](#pull-request-process)
-- [Release Process](#release-process)
+- [Code of Conduct](#-code-of-conduct)
+- [Getting Started](#-getting-started)
+- [Development Setup](#-development-setup)
+- [Project Structure](#-project-structure)
+- [Development Workflow](#-development-workflow)
+- [Coding Standards](#-coding-standards)
+- [Testing Guidelines](#-testing-guidelines)
+- [Commit Guidelines](#-commit-guidelines)
+- [Pull Request Process](#-pull-request-process)
+- [Release Process](#-release-process)
 
 ---
 

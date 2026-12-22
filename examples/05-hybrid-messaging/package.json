@@ -8,6 +8,6 @@
     "start": "node index.js"
   },
   "dependencies": {
-    "chatly-sdk": "^0.0.5"
+    "chatly-sdk": "file:../.."
   }
 }

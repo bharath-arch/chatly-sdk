@@ -11,8 +11,8 @@
 
 In Chatly 2.x (beta), the cryptography layer in `src/crypto/` has fundamental design and portability gaps documented in [`SECURITY.md`](../../SECURITY.md):
 
-1. **No forward secrecy or post-compromise security:** [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts) derives a single static AES-256-GCM key per user pair using ECDH P-256 + PBKDF2 (with a deterministic salt computed from the two public keys), and keeps a legacy path (`deriveLegacySharedSecret`) that uses the raw ECDH output directly.
-2. **Broken group confidentiality:** [`src/crypto/group.ts`](../../src/crypto/group.ts) derives the group key deterministically from `groupId` using PBKDF2, allowing anyone who knows the group ID (including the server) to decrypt group messages.
+1. **No forward secrecy or post-compromise security:** [`src/crypto/e2e.ts`](https://github.com/bharath-arch/chatly-sdk/blob/d93ab943459378d40e9ed7d9f740df62c0d39019/src/crypto/e2e.ts) derives a single static AES-256-GCM key per user pair using ECDH P-256 + PBKDF2 (with a deterministic salt computed from the two public keys), and keeps a legacy path (`deriveLegacySharedSecret`) that uses the raw ECDH output directly.
+2. **Broken group confidentiality:** [`src/crypto/group.ts`](https://github.com/bharath-arch/chatly-sdk/blob/d93ab943459378d40e9ed7d9f740df62c0d39019/src/crypto/group.ts) derives the group key deterministically from `groupId` using PBKDF2, allowing anyone who knows the group ID (including the server) to decrypt group messages.
 3. **Private keys exposed to stores:** [`src/models/user.ts`](../../src/models/user.ts) includes `privateKey` on `User` and persists it through `UserStoreAdapter`.
 4. **No message context binding or key verification:** Ciphertexts do not bind sender, recipient/group, or message ID as AAD, and there is no contact verification flow.
 5. **Node-only runtime:** `src/crypto/` imports Node's built-in `crypto` module (`createECDH`, `createCipheriv`, `pbkdf2Sync`), preventing execution in browsers and mobile JS runtimes.

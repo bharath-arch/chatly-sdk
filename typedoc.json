@@ -1,0 +1,50 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "Chatly API reference",
+  "plugin": [
+    "typedoc-plugin-markdown"
+  ],
+  "entryPoints": [
+    "src/index.ts",
+    "src/node.ts",
+    "src/s3.ts",
+    "packages/server/src/index.ts",
+    "packages/server/src/redis.ts"
+  ],
+  "out": "docs/api",
+  "outputFileStrategy": "modules",
+  "readme": "none",
+  "disableSources": true,
+  "excludePrivate": true,
+  "excludeExternals": true,
+  "excludeInternal": true,
+  "hidePageHeader": true,
+  "hideBreadcrumbs": true,
+  "useCodeBlocks": true,
+  "sort": [
+    "source-order"
+  ],
+  "treatWarningsAsErrors": true,
+  "parametersFormat": "table",
+  "propertiesFormat": "table",
+  "enumMembersFormat": "table",
+  "typeDeclarationFormat": "table",
+  "interfacePropertiesFormat": "table",
+  "kindSortOrder": [
+    "Class",
+    "Interface",
+    "TypeAlias",
+    "Enum",
+    "Function",
+    "Variable"
+  ],
+  "groupOrder": [
+    "Classes",
+    "Interfaces",
+    "Type Aliases",
+    "Enumerations",
+    "Functions",
+    "Variables"
+  ],
+  "useHTMLAnchors": true
+}

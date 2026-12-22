@@ -48,6 +48,11 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - The default log level is `WARN` instead of `INFO`, and `Logger` replaces values that are not known to be harmless with `[redacted]`.
 - `WebSocketClient.send()` waits until the server has the message.
 
+### Documentation
+
+- An [API reference](docs/api/README.md) that is generated from the code, and a [migration guide](docs/migration-v2-to-v3.md) that is tested with 2.0.0 data. ([#23](https://github.com/bharath-arch/chatly-sdk/issues/23))
+- **If you copied the PostgreSQL or MongoDB adapters from an earlier README or example 06:** they did not save the `type` and `media` of messages, so files were lost. Add both fields.
+
 ### @chatly/server (0.1.0)
 
 - Runs on several servers that are connected through Redis, with `RedisQueue` and `RedisCluster` from `@chatly/server/redis`. ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16))

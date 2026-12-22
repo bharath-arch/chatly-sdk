@@ -5,7 +5,7 @@ import {
   InMemoryKeyDirectory, 
   InMemoryMessageStore, 
   InMemoryGroupStore,
-  MemoryTransport,
+  InMemoryTransport,
   EVENTS,
   LogLevel 
 } from 'chatly-sdk';
@@ -15,7 +15,7 @@ async function main() {
   console.log('========================================\n');
 
   // Initialize support system
-  const transport = new MemoryTransport();
+  const transport = new InMemoryTransport();
   const sdk = new ChatSDK({
     userStore: new InMemoryUserStore(),
     keyStore: new InMemoryKeyStore(),
@@ -39,7 +39,7 @@ async function main() {
 
   // Scenario 1: Customer sends message (agent offline)
   console.log('Scenario 1: Customer sends message (agent offline)');
-  sdk.setCurrentUser(customer);
+  await sdk.setCurrentUser(customer);
   
   await sdk.sendMessage(session, 'I need help with my order');
   console.log('📝 Customer: I need help with my order');
@@ -49,7 +49,6 @@ async function main() {
 
   // Scenario 2: Agent comes online and sees pending messages
   console.log('Scenario 2: Agent comes online');
-  sdk.setCurrentUser(agent);
   await sdk.setCurrentUser(agent); // Connect agent
   
   console.log('🟢 Agent online');
@@ -77,19 +76,19 @@ async function main() {
   });
 
   // Agent responds
-  sdk.setCurrentUser(agent);
+  await sdk.setCurrentUser(agent);
   await sdk.sendMessage(session, 'Hi! How can I help?');
   console.log('📤 Agent: Hi! How can I help?');
   await new Promise(resolve => setTimeout(resolve, 300));
 
   // Customer replies
-  sdk.setCurrentUser(customer);
+  await sdk.setCurrentUser(customer);
   await sdk.sendMessage(session, 'My order #12345 is delayed');
   console.log('📤 Customer: My order #12345 is delayed');
   await new Promise(resolve => setTimeout(resolve, 300));
 
   // Agent helps
-  sdk.setCurrentUser(agent);
+  await sdk.setCurrentUser(agent);
   await sdk.sendMessage(session, 'Let me check that for you');
   console.log('📤 Agent: Let me check that for you');
   await new Promise(resolve => setTimeout(resolve, 300));

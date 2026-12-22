@@ -29,12 +29,9 @@ Asynchronous messaging without WebSocket
 
 ### 3. **Database Integration**
 - [`06-postgresql-integration/`](./06-postgresql-integration/) - PostgreSQL storage adapter
-- [`07-mongodb-integration/`](./07-mongodb-integration/) - MongoDB storage adapter
 
 ### 4. **Real-world Applications**
 - [`08-customer-support/`](./08-customer-support/) - Customer support chat system
-- [`09-react-chat-app/`](./09-react-chat-app/) - Full React chat application
-- [`10-websocket-server/`](./10-websocket-server/) - Node.js WebSocket server
 
 ## 🚀 Quick Start
 
@@ -46,7 +43,11 @@ Each example includes:
 
 ### Running an Example
 
+The examples use the code in this repository, so build it first:
+
 ```bash
+npm ci && npm run build && npm run build:server
+
 # Navigate to an example
 cd examples/01-basic-chat
 

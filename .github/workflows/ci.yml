@@ -53,6 +53,8 @@ jobs:
       - run: npm run build:server
       - name: Check that the packages work when installed
         run: node scripts/check-packages.mjs
+      - name: Check the examples, links and API reference in the docs
+        run: npm run docs:check
 
   browsers:
     name: Browsers
