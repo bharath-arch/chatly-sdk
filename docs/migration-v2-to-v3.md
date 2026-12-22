@@ -2,6 +2,19 @@
 
 3.0 is in development. This guide grows as breaking changes land ([#23](https://github.com/bharath-arch/chatly-sdk/issues/23)).
 
+## Some imports move ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11), [#12](https://github.com/bharath-arch/chatly-sdk/issues/12))
+
+The main package now also runs in browsers, so the parts that need files or the AWS SDK are separate:
+
+| 2.x | 3.0 |
+|---|---|
+| `import { LocalStorageProvider } from 'chatly-sdk'` | `import { LocalStorageProvider } from 'chatly-sdk/node'` |
+| `import { S3StorageProvider } from 'chatly-sdk'` | `import { S3StorageProvider } from 'chatly-sdk/s3'`, after `npm install @aws-sdk/client-s3` |
+
+Node.js 22 or newer is required. `require('chatly-sdk')` works too.
+
+A custom `StorageProvider` now gets `string | Uint8Array` instead of `string | Buffer`.
+
 ## Private keys move to the device ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5))
 
 In 2.x a `User` held both public data and the private key, and all of it went to your user store. In 3.0 the private key is kept in a `KeyStore` on the user's device.

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { generateIdentityKeyPair } from '../src/crypto/keys.js';
+import { generateKeyPair } from './helpers/legacy2x.js';
 import type { KeyStore } from '../src/keystore/adapters.js';
 import { EncryptedFileKeyStore } from '../src/keystore/encryptedFileKeyStore.js';
 import { IndexedDBKeyStore } from '../src/keystore/indexedDBKeyStore.js';
@@ -11,7 +11,7 @@ import type { LocalIdentity } from '../src/models/user.js';
 import { ConfigError, EncryptionError } from '../src/utils/errors.js';
 
 const PASSPHRASE = 'correct horse battery staple';
-const newIdentity = (userId: string): LocalIdentity => ({ userId, ...generateIdentityKeyPair() });
+const newIdentity = (userId: string): LocalIdentity => ({ userId, ...generateKeyPair() });
 
 let directory: string;
 let databaseName: string;

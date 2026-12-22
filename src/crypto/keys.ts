@@ -1,47 +1,69 @@
-import { createECDH } from "crypto";
-import { bufferToBase64, base64ToBuffer } from "./utils.js";
+import { base64ToBytes, bytesToBase64 } from "./utils.js";
 
 export interface KeyPair {
+  /** 65 bytes: an uncompressed P-256 point, in base64 */
   publicKey: string;
   privateKey: string;
 }
 
-export interface StoredKeyPair extends KeyPair {
-  createdAt: number;
-}
+const P256 = { name: "ECDH", namedCurve: "P-256" } as const;
+const KEY_SIZE = 32;
 
-export const SUPPORTED_CURVE = "prime256v1";
+const toBase64Url = (bytes: Uint8Array) =>
+  bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromBase64Url = (text: string) => base64ToBytes(text.replace(/-/g, "+").replace(/_/g, "/"));
 
 /**
  * Generate a long-term identity key pair for a user
  */
-export function generateIdentityKeyPair(): KeyPair {
-  const ecdh = createECDH(SUPPORTED_CURVE);
-  ecdh.generateKeys();
-  
+export async function generateIdentityKeyPair(): Promise<KeyPair> {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(P256, true, ["deriveBits"]);
+  const { d } = await crypto.subtle.exportKey("jwk", privateKey);
   return {
-    publicKey: bufferToBase64(ecdh.getPublicKey()),
-    privateKey: bufferToBase64(ecdh.getPrivateKey()),
+    publicKey: bytesToBase64(await crypto.subtle.exportKey("raw", publicKey)),
+    privateKey: bytesToBase64(fromBase64Url(d!)),
   };
+}
+
+function importPublicKey(publicKey: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey("raw", base64ToBytes(publicKey), P256, false, []);
+}
+
+function importPrivateKey({ publicKey, privateKey }: KeyPair): Promise<CryptoKey> {
+  const point = base64ToBytes(publicKey);
+  const secret = base64ToBytes(privateKey);
+  // 2.x left out zero bytes at the start
+  const padded = new Uint8Array(KEY_SIZE);
+  padded.set(secret, KEY_SIZE - secret.length);
+  const jwk = {
+    kty: "EC",
+    crv: "P-256",
+    x: toBase64Url(point.subarray(1, 1 + KEY_SIZE)),
+    y: toBase64Url(point.subarray(1 + KEY_SIZE)),
+    d: toBase64Url(padded),
+  };
+  return crypto.subtle.importKey("jwk", jwk, P256, false, ["deriveBits"]);
+}
+
+/** The raw ECDH result. Never use it as a key directly. */
+export async function agree(local: KeyPair, remotePublicKey: string): Promise<Uint8Array<ArrayBuffer>> {
+  const [privateKey, publicKey] = await Promise.all([importPrivateKey(local), importPublicKey(remotePublicKey)]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: publicKey }, privateKey, 256));
 }
 
 /**
  * Check that a private key belongs to a public key
  */
-export function isMatchingKeyPair(keyPair: KeyPair): boolean {
+export async function isMatchingKeyPair(keyPair: KeyPair): Promise<boolean> {
   try {
-    const ecdh = createECDH(SUPPORTED_CURVE);
-    ecdh.setPrivateKey(base64ToBuffer(keyPair.privateKey));
-    return ecdh.getPublicKey().equals(base64ToBuffer(keyPair.publicKey));
+    // Not every platform checks this on import, so compare what both halves agree on
+    const other = await generateIdentityKeyPair();
+    const [ours, theirs] = await Promise.all([
+      agree(keyPair, other.publicKey),
+      agree(other, keyPair.publicKey),
+    ]);
+    return ours.every((byte, index) => byte === theirs[index]);
   } catch {
     return false;
   }
-}
-
-/**
- * Generate an ephemeral key pair for a session
- */
-export function generateEphemeralKeyPair(): KeyPair {
-  // Ephemeral keys use the same curve, but are meant to be temporary
-  return generateIdentityKeyPair();
 }

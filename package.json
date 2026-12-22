@@ -2,8 +2,47 @@
   "name": "chatly-sdk",
   "version": "2.0.0",
   "type": "module",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./node": {
+      "import": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "require": {
+        "types": "./dist/node.d.cts",
+        "default": "./dist/node.cjs"
+      }
+    },
+    "./s3": {
+      "import": {
+        "types": "./dist/s3.d.ts",
+        "default": "./dist/s3.js"
+      },
+      "require": {
+        "types": "./dist/s3.d.cts",
+        "default": "./dist/s3.cjs"
+      }
+    },
+    "./browser": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/chatly.browser.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
   "workspaces": [
     "packages/*"
   ],
@@ -18,7 +57,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup src/index.ts --dts --format esm",
+    "build": "tsup",
     "build:server": "npm run build --workspace @chatly/server",
     "build:wasm": "node scripts/build-wasm.mjs",
     "typecheck": "tsc --noEmit",
@@ -46,20 +85,34 @@
   "license": "MIT",
   "description": "Encrypted chat SDK with WhatsApp-style features (beta)",
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1074.0",
-    "buffer": "^6.0.3",
     "events": "^3.3.0"
   },
+  "peerDependencies": {
+    "@aws-sdk/client-s3": "^3.1074.0"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-s3": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1074.0",
     "@eslint/js": "^10.0.1",
     "@types/jest": "^29.5.14",
     "@types/node": "^24.10.1",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "fake-indexeddb": "^6.2.9",
     "jest": "^29.5.0",
+    "playwright": "^1.66.1",
     "ts-jest": "^29.1.0",
     "tsup": "^8.0.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.77.0"
+  },
+  "overrides": {
+    "tsup": {
+      "esbuild": "$esbuild"
+    }
   }
 }

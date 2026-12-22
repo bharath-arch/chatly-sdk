@@ -21,6 +21,7 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 
 #### Added
 
+- Runs in Chrome and Firefox, and from CommonJS. `chatly-sdk/browser` is one file for pages without a bundler. ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11), [#12](https://github.com/bharath-arch/chatly-sdk/issues/12))
 - `KeyStore`, with `EncryptedFileKeyStore`, `IndexedDBKeyStore` and `InMemoryKeyStore`
 - `KeyDirectoryAdapter`, with `ServerKeyDirectory` and `InMemoryKeyDirectory`, and `publishKeys()`
 - `trustNewIdentity()` and `IdentityChangedError`
@@ -36,6 +37,7 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - **Breaking:** `User` is split into `UserProfile` and `LocalIdentity`, and `createUser()` no longer returns a private key.
 - **Breaking:** `GroupStoreAdapter` needs `save()`.
 - **Breaking:** the constructors of `ChatSession` and `GroupSession` take an options object.
+- **Breaking:** `LocalStorageProvider` is in `chatly-sdk/node`, and `S3StorageProvider` in `chatly-sdk/s3`, which needs `@aws-sdk/client-s3` to be installed separately.
 - **Breaking:** Node.js 22 or newer is required.
 - Unsent messages survive a restart, are sent in order, and are tried until they arrive. 2.x dropped a message after three failures, and the oldest one when 1000 were waiting. `message:failed` says whether the SDK will try again.
 - `WebSocketClient` no longer stops reconnecting after five attempts.

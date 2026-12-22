@@ -10,7 +10,7 @@ export class SDKError extends Error {
   ) {
     super(message);
     this.name = this.constructor.name;
-    Error.captureStackTrace(this, this.constructor);
+    Error.captureStackTrace?.(this, this.constructor); // Not in every browser
   }
 
   toJSON() {

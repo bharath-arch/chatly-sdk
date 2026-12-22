@@ -19,7 +19,7 @@ import {
 } from "./messagePayload.js";
 import type { DirectEnvelope, MessageContent, Payload, SystemContent } from "./messagePayload.js";
 import { safetyNumber, sameSafetyNumber } from "./safetyNumber.js";
-import { base64ToBuffer, bufferToBase64 } from "./utils.js";
+import { base64ToBytes, bytesToBase64 } from "./utils.js";
 import { loadVodozemac, OlmSession } from "./vodozemac/index.js";
 import type { OlmMessage } from "./vodozemac/index.js";
 
@@ -58,13 +58,13 @@ export function isOlmCiphertext(ciphertext: string): boolean {
 }
 
 function toWire(message: OlmMessage): string {
-  return `chatly3.${message.type}.${bufferToBase64(Buffer.from(message.ciphertext))}`;
+  return `chatly3.${message.type}.${bytesToBase64(message.ciphertext)}`;
 }
 
 function fromWire(ciphertext: string, messageId: string): OlmMessage {
   const match = WIRE_FORMAT.exec(ciphertext);
   if (!match) throw new EncryptionError("Malformed ciphertext", { messageId });
-  return { type: match[1] === "0" ? 0 : 1, ciphertext: new Uint8Array(base64ToBuffer(match[2]!)) };
+  return { type: match[1] === "0" ? 0 : 1, ciphertext: base64ToBytes(match[2]!) };
 }
 
 /**

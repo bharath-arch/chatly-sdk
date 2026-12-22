@@ -1,7 +1,7 @@
 import type { UserProfile } from "../models/user.js";
 import type { Message } from "../models/message.js";
 import type { MediaAttachment } from "../models/mediaTypes.js";
-import { decryptMessage, deriveSharedSecret } from "../crypto/e2e.js";
+import { decryptLegacy, legacyDirectKey } from "../crypto/legacy.js";
 import { isOlmCiphertext, OlmMessenger } from "../crypto/olmMessenger.js";
 import type { DirectEnvelope, MessageContent } from "../crypto/messagePayload.js";
 import { generateUUID } from "../crypto/uuid.js";
@@ -111,9 +111,9 @@ export class ChatSession {
     }
     if (!isOlmCiphertext(message.ciphertext)) {
       const secret = await this.legacySecret(message, user);
-      const text = this.openLegacy(message.id, message.ciphertext, message.iv, secret);
+      const text = await this.openLegacy(message.id, message.ciphertext, message.iv, secret);
       const encrypted = await loadMedia(message.id, media, this.options.storageProvider);
-      const data = this.openLegacy(message.id, encrypted, media.iv ?? message.iv, secret);
+      const data = await this.openLegacy(message.id, encrypted, media.iv ?? message.iv, secret);
       return { text, media: { ...media, data } };
     }
 
@@ -164,7 +164,7 @@ export class ChatSession {
   }
 
   /** The static 2.x key. Only for reading old messages; nothing is encrypted with it. */
-  private async legacySecret(message: Message, user: UserProfile): Promise<Buffer> {
+  private async legacySecret(message: Message, user: UserProfile): Promise<CryptoKey> {
     const remote = this.otherParticipant(user.id);
     if (!this.options.readLegacyMessages) {
       throw new EncryptionError(
@@ -179,12 +179,12 @@ export class ChatSession {
         userId: user.id,
       });
     }
-    return deriveSharedSecret(identity, remote.publicKey);
+    return legacyDirectKey(identity, remote.publicKey);
   }
 
-  private openLegacy(messageId: string, ciphertext: string, iv: string, secret: Buffer): string {
+  private async openLegacy(messageId: string, ciphertext: string, iv: string, secret: CryptoKey): Promise<string> {
     try {
-      return decryptMessage(ciphertext, iv, secret);
+      return await decryptLegacy(ciphertext, iv, secret);
     } catch {
       throw new EncryptionError(
         "Could not decrypt message: it was altered, encrypted with a different key, " +

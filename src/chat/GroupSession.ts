@@ -2,12 +2,10 @@ import type { Group } from "../models/group.js";
 import type { Message } from "../models/message.js";
 import type { MediaAttachment } from "../models/mediaTypes.js";
 import type { UserProfile } from "../models/user.js";
-import { deriveGroupKey } from "../crypto/group.js";
-import { decryptMessage } from "../crypto/e2e.js";
+import { decryptLegacy, legacyGroupKey } from "../crypto/legacy.js";
 import { GroupMessenger, isMegolmCiphertext } from "../crypto/groupMessenger.js";
 import type { FindMessage } from "../crypto/groupMessenger.js";
 import type { GroupEnvelope, MessageContent } from "../crypto/messagePayload.js";
-import { base64ToBuffer } from "../crypto/utils.js";
 import { generateUUID } from "../crypto/uuid.js";
 import { EncryptionError, SessionError } from "../utils/errors.js";
 import type { ChatSessionOptions } from "./ChatSession.js";
@@ -85,7 +83,7 @@ export class GroupSession {
    */
   async decrypt(message: Message, user: UserProfile): Promise<string> {
     if (!isMegolmCiphertext(message.ciphertext)) {
-      return this.openLegacy(message.id, message.ciphertext, message.iv, this.legacyKey(message));
+      return this.openLegacy(message.id, message.ciphertext, message.iv, await this.legacyKey(message));
     }
     return (await this.open(message, user)).text;
   }
@@ -103,10 +101,10 @@ export class GroupSession {
     }
     const { storageProvider } = this.options;
     if (!isMegolmCiphertext(message.ciphertext)) {
-      const key = this.legacyKey(message);
-      const text = this.openLegacy(message.id, message.ciphertext, message.iv, key);
+      const key = await this.legacyKey(message);
+      const text = await this.openLegacy(message.id, message.ciphertext, message.iv, key);
       const encrypted = await loadMedia(message.id, media, storageProvider);
-      const data = this.openLegacy(message.id, encrypted, media.iv ?? message.iv, key);
+      const data = await this.openLegacy(message.id, encrypted, media.iv ?? message.iv, key);
       return { text, media: { ...media, data } };
     }
     const context = mediaContext(this.envelopeOf(message));
@@ -158,19 +156,19 @@ export class GroupSession {
   }
 
   /** The 2.x key. Anyone who knows the group ID has it, so it is only for old messages. */
-  private legacyKey(message: Message): Buffer {
+  private async legacyKey(message: Message): Promise<CryptoKey> {
     if (!this.options.readLegacyMessages) {
       throw new EncryptionError(
         "This message uses the 2.x format. Set readLegacyMessages to read old messages.",
         { groupId: this.group.id, messageId: message.id }
       );
     }
-    return base64ToBuffer(deriveGroupKey(this.group.id).key);
+    return legacyGroupKey(this.group.id);
   }
 
-  private openLegacy(messageId: string, ciphertext: string, iv: string, key: Buffer): string {
+  private async openLegacy(messageId: string, ciphertext: string, iv: string, key: CryptoKey): Promise<string> {
     try {
-      return decryptMessage(ciphertext, iv, key);
+      return await decryptLegacy(ciphertext, iv, key);
     } catch {
       throw new EncryptionError("Could not decrypt message: it was altered", {
         groupId: this.group.id,

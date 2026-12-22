@@ -10,7 +10,7 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | :--- | :--- | :--- |
 | 1:1 messages | [`src/crypto/olmMessenger.ts`](../../src/crypto/olmMessenger.ts) | Olm sessions, envelope binding, contact identities and the on-device copy of messages. |
 | Media | [`src/crypto/mediaCipher.ts`](../../src/crypto/mediaCipher.ts) | A new AES-256-GCM key per file, sent inside the message. |
-| 2.x messages | [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts), [`src/crypto/group.ts`](../../src/crypto/group.ts) | Static keys. Only to read 2.x messages when `readLegacyMessages` is set; never encrypt with them. |
+| 2.x messages | [`src/crypto/legacy.ts`](../../src/crypto/legacy.ts) | Static keys. Only to read 2.x messages when `readLegacyMessages` is set; never encrypt with them. |
 | Group messages | [`src/crypto/groupMessenger.ts`](../../src/crypto/groupMessenger.ts) | Megolm: a random key per sender, shared over Olm, replaced when members change. |
 | Shared message format | [`src/crypto/messagePayload.ts`](../../src/crypto/messagePayload.ts) | The encrypted payload, and the check that it matches its envelope. |
 | Olm / Megolm | [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts) | The only file that may import `generated/`. |

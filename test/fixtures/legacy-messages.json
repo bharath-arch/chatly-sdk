@@ -1,0 +1,50 @@
+{
+  "direct": [
+    {
+      "name": "ordinary",
+      "a": {
+        "publicKey": "BPjuId7XxZDoVhTzjDgmLoPe7ZsPdAtgeQIKNu0Ivo9lbZuNeJz3PuGmGcx/+myZ2i6jM7LZHUaN5syb3eDPHl0=",
+        "privateKey": "KbUbMta27gyv32T+S/1WhmaFGHALA2mB7Q4+xsJrNPY="
+      },
+      "b": {
+        "publicKey": "BKrVSqtr0lfXepiyMUFv1fv2gXMR8vzjTrP8vcBI43hXeRnnlVDgb/eydmfI1J5BIqVlK8zb1NbE61ZoTxrGg2o=",
+        "privateKey": "Jo2STeIswH3qhlzsd86rDwnBkM9G+X5iSv6x8s/q0bY="
+      },
+      "secret": "lRYD0YIMch/ISTo4Iyv3JXqQx7JTE5IEEIkcz9fpkBs=",
+      "text": "Grüße 👋 from 2.x",
+      "ciphertext": "MqAQvNDj1QA0l45vlf46cXsZaaKaMh5Z3g63TwA+E7YiifO3HQ==",
+      "iv": "+bgO0rP2JHmwGK03"
+    },
+    {
+      "name": "private key that starts with a zero byte",
+      "a": {
+        "publicKey": "BNttmux5768y6z3wAra+bee7CLbJBeXHSnEQ1CXhQqapSzS+vY+jsEz463N4LnDvvt0vPJ8RyxH9mEZD4NT2yYI=",
+        "privateKey": "wmR9RKE7mGQD6RhcpmO7yhaKbkNlKCAtFpc25NQj+Q=="
+      },
+      "b": {
+        "publicKey": "BHpu62klmcjkdQWsEox1okI8d/GfR3Lyp428nF1AFeCs63Lo38TKb00wf1PChZqPrFmIrcx0MNV0xWufnL/FI6c=",
+        "privateKey": "dCe6bqzE1j6ikLgYyQa5uIAAk6+ENWCAhA6ISumUi8I="
+      },
+      "secret": "JsZ/Nb66z9bxsiHeq+MMZLrwp85fFzwgqesQpeyrRaE=",
+      "text": "Grüße 👋 from 2.x",
+      "ciphertext": "FvkcIZaWS240jdhN8kz5gC1p4XnontSff3aUOre+mTqt/S8MzA==",
+      "iv": "NzGb7C7GwA1HaHK8"
+    }
+  ],
+  "groups": [
+    {
+      "id": "team",
+      "key": "mjiFKbD4+p7Ufuy+6jaNwBMGZAWmChzG/GpBvAImq5U=",
+      "text": "old group message",
+      "ciphertext": "wUVGK2whIEEHtaDip3Z5/VCVw2aUz2eJgnYsJOrv5JG+",
+      "iv": "pa3qHoXP4GaKT6dn"
+    },
+    {
+      "id": "groupe-é-👥",
+      "key": "7RGuFzoHJ9xoxy+PhnAhUnU1ZYYEHau7gIqLuxjim74=",
+      "text": "old group message",
+      "ciphertext": "KdndgsaAL4HBrwlL2fXZFBJu4H/5UQuFaYdh//6ffHVH",
+      "iv": "q0HqLOzLYZiwyez3"
+    }
+  ]
+}
