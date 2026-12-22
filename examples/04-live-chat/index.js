@@ -8,6 +8,7 @@ import {
   InMemoryMessageStore,
   InMemoryUserStore,
   LogLevel,
+  ServerKeyDirectory,
   WebSocketClient,
 } from 'chatly-sdk';
 import { ChatServer } from '@chatly/server';
@@ -17,13 +18,13 @@ import { randomUUID } from 'node:crypto';
 // one process to keep the demo simple.
 
 const userStore = new InMemoryUserStore();
-const keyDirectory = new InMemoryKeyDirectory();
 const tokens = new Map(); // Token -> user ID. A real backend would sign short-lived JWTs.
 
 async function startServer() {
   return ChatServer.start({
     port: 0,
     host: '127.0.0.1',
+    keyDirectory: new InMemoryKeyDirectory(), // Public keys only. Use a database in a real app.
     authenticate: (token) => (tokens.has(token) ? { userId: tokens.get(token) } : undefined),
   });
 }
@@ -39,7 +40,7 @@ async function createDevice(username, url) {
   });
   const sdk = new ChatSDK({
     userStore,
-    keyDirectory,
+    keyDirectory: new ServerKeyDirectory(transport),
     keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
@@ -56,6 +57,7 @@ async function createDevice(username, url) {
     console.log(`📨 ${username} received: ${await sdk.decryptMessage(message, user)}`);
   });
   await sdk.setCurrentUser(user); // Connects
+  await sdk.publishKeys(); // So that others can start a chat with this user
   return { sdk, user };
 }
 

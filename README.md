@@ -562,7 +562,7 @@ sdk.on(EVENTS.ERROR, (error) => {
 ### Client-Side Setup
 
 ```typescript
-import { ChatSDK, WebSocketClient } from 'chatly-sdk';
+import { ChatSDK, ServerKeyDirectory, WebSocketClient } from 'chatly-sdk';
 
 // Create WebSocket transport
 const transport = new WebSocketClient('wss://your-server.com/ws', {
@@ -573,7 +573,7 @@ const transport = new WebSocketClient('wss://your-server.com/ws', {
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
   keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
-  keyDirectory: new InMemoryKeyDirectory(),
+  keyDirectory: new ServerKeyDirectory(transport), // Same connection
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
   transport, // Add transport
@@ -581,6 +581,7 @@ const sdk = new ChatSDK({
 
 // Set current user (automatically connects WebSocket)
 await sdk.setCurrentUser(user);
+await sdk.publishKeys(); // So that others can start a chat with this user
 
 // Listen for connection state
 sdk.on(EVENTS.CONNECTION_STATE_CHANGED, (state) => {
@@ -1676,7 +1677,7 @@ try {
 }
 ```
 
-- **Your server** implements `KeyDirectoryAdapter`. It must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
+- **Keys are exchanged through a `keyDirectory`.** With [`@chatly/server`](./packages/server/README.md#encryption-keys), pass `new ServerKeyDirectory(transport)`. With your own server, implement `KeyDirectoryAdapter`: it must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
 - **Messages are readable only on the device that sent or received them.** Olm can decrypt each one only once, so the SDK keeps an encrypted copy in the `keyStore`; for groups it keeps the keys. If the key store is lost, so is the history.
 - **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation, and contacts get an `IdentityChangedError`.
 - **Groups:** each sender has a random key per group, and gives it to every member over 1:1 encryption. It is replaced when members change (`addGroupMember()`, `removeGroupMember()`), after 100 messages, and after 7 days. New members cannot read earlier messages, and removed ones cannot read later ones.

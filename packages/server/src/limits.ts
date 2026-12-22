@@ -11,10 +11,14 @@ export interface RateLimits {
   byteBurst: number;
   /**
    * Other requests per second on one connection. Going over slows the connection down
-   * and does not close it. Default: 50, at once 200
+   * and does not close it. Default: 100, at once 600, which is enough to start a group of
+   * 256
    */
   requestsPerSecond: number;
   requestBurst: number;
+  /** New contacts per second, by claiming their keys. Default: 1, at once 300 */
+  claimsPerSecond: number;
+  claimBurst: number;
   /** Connections that a user may have open. Default: 10 */
   connectionsPerUser: number;
   /** New connections per second from one address. Default: 1, at once 60 */
@@ -27,8 +31,10 @@ const DEFAULT_LIMITS: RateLimits = {
   messageBurst: 100,
   bytesPerSecond: 512 * 1024,
   byteBurst: 8 * 1024 * 1024,
-  requestsPerSecond: 50,
-  requestBurst: 200,
+  requestsPerSecond: 100,
+  requestBurst: 600,
+  claimsPerSecond: 1,
+  claimBurst: 300,
   connectionsPerUser: 10,
   connectsPerSecond: 1,
   connectBurst: 60,
