@@ -16,7 +16,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/bharath-arch/chatly-sdk.git",
+    "url": "git+https://github.com/bharath-arch/chatly-sdk.git",
     "directory": "packages/server"
   },
   "license": "MIT",
