@@ -36,6 +36,7 @@ npm start
 
 See [`schema.sql`](./schema.sql) for the complete schema:
 - `users` table
+- `device_keys` and `one_time_keys` tables (public keys only)
 - `messages` table
 - `groups` table
 - `group_members` table
@@ -50,6 +51,7 @@ See [`schema.sql`](./schema.sql) for the complete schema:
 ├── schema.sql          # Database schema
 ├── adapters/
 │   ├── userStore.js    # User storage adapter
+│   ├── keyDirectory.js # Public encryption keys
 │   ├── messageStore.js # Message storage adapter
 │   └── groupStore.js   # Group storage adapter
 └── index.js            # Main example
@@ -67,6 +69,8 @@ Connecting to PostgreSQL...
 Creating users in database...
 ✅ Alice saved to PostgreSQL
 ✅ Bob saved to PostgreSQL
+
+🔑 Published 50 one-time keys for Bob
 
 Sending encrypted messages...
 📤 Message 1 saved to database

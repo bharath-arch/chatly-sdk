@@ -87,4 +87,5 @@ Adopt **[`vodozemac`](https://github.com/matrix-org/vodozemac)** (Matrix's pure-
 - **2026-12-22:** The `wasm-bindgen` wrapper is in [`crates/chatly-crypto-wasm`](../../crates/chatly-crypto-wasm/), behind [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts).
   - **Protocol version 1** for Olm and Megolm. It truncates message MACs to 8 bytes; version 2 does not, but vodozemac still marks it experimental.
   - **vodozemac's encrypted pickles are not used.** They derive the IV from the pickle key, so saving twice under one key repeats it, and they truncate the MAC. State is exported unencrypted for the on-device key store to encrypt with AES-256-GCM and a fresh IV.
+  - **Published keys are signed** by the account's Ed25519 key, each over its kind, user ID and identity key. Private halves are saved before upload, and a key is never uploaded twice. The fallback key rotates weekly.
   - **The binary is embedded as base64** and committed, so bundlers need no configuration and contributors need no Rust toolchain. It adds about 220 KB gzipped once sessions import it.
