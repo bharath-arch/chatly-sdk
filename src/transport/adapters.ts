@@ -2,6 +2,12 @@ import { Message } from "../models/message.js";
 import { ConnectionState } from "../constants.js";
 
 /**
+ * Handles an incoming message. Resolves to `false` if the message was not stored, so that
+ * a transport that supports it can deliver it again.
+ */
+export type MessageHandler = (message: Message) => void | boolean | Promise<void | boolean>;
+
+/**
  * Transport adapter interface for network communication
  */
 export interface TransportAdapter {
@@ -22,7 +28,7 @@ export interface TransportAdapter {
   reconnect(): Promise<void>;
 
   /**
-   * Send a message
+   * Send a message. Reject if it is not known to have arrived; it is then tried again.
    * @param message - Message to send
    */
   send(message: Message): Promise<void>;
@@ -31,7 +37,7 @@ export interface TransportAdapter {
    * Register a message handler
    * @param handler - Function to call when a message is received
    */
-  onMessage(handler: (message: Message) => void): void;
+  onMessage(handler: MessageHandler): void;
 
   /**
    * Register a connection state change handler

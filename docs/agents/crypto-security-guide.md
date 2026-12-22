@@ -21,7 +21,8 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | Private key storage | [`src/keystore/`](../../src/keystore/) | The only place private keys are stored; on the user's device. |
 | Store interfaces | [`src/stores/adapters.ts`](../../src/stores/adapters.ts) | Implemented by integrators (e.g. Postgres example). |
 | Media storage | [`src/storage/`](../../src/storage/) | S3 / local; receives ciphertext. |
-| Transport | [`src/transport/`](../../src/transport/) | WebSocket client sends only `?userId=` (#14); server not implemented (#13). |
+| Transport | [`src/transport/`](../../src/transport/) | WebSocket client; signs in with a token in the first frame. |
+| Server | [`packages/server/`](../../packages/server/) | Relays ciphertext. Checks the token, the sender and group membership. Its protocol and the client must change together. |
 
 The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
 

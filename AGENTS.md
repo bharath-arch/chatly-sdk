@@ -8,7 +8,7 @@ Context and rules for AI coding agents (Cursor, GitHub Copilot, Codex, Windsurf,
 
 **Chatly** is a TypeScript chat SDK published to npm as [`chatly-sdk`](https://www.npmjs.com/package/chatly-sdk). It provides 1:1 and group messaging with client-side encryption, media attachments, a message queue with retry, WebSocket transport with reconnection, and pluggable storage adapters.
 
-**Status: 2.x is beta.** It has known security gaps (in released 2.x versions, group keys derived from the group ID and private keys persisted through the user store; in all versions, no reference server or connection auth). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+**Status: 2.x is beta.** It has known security gaps (in released 2.x versions, group keys derived from the group ID and private keys persisted through the user store; in 2.x, no connection auth or server). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
 
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
@@ -37,13 +37,13 @@ chatly-sdk/
 │   ├── storage/              # Media storage providers: S3, local
 │   ├── stores/               # Store adapter interfaces (adapters.ts) + in-memory implementations
 │   ├── transport/            # Transport interface, WebSocket client, in-memory transport
-│   │                         #   websocketServer.ts is currently all commented out (#13)
 │   └── utils/                # errors, logger, validation, messageQueue, mediaUtils
 ├── test/                     # Jest tests (*.test.ts)
 ├── examples/                 # Runnable examples (01-basic-chat … 08-customer-support)
 ├── docs/
 │   ├── adr/                  # Architecture Decision Records
 │   └── agents/               # Guides for AI agents (see section 7)
+├── packages/server/          # @chatly/server: the WebSocket relay server (npm workspace)
 ├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
 ├── scripts/                  # build-wasm.mjs
 ├── dist/                     # Build output (generated; do not edit)
@@ -66,6 +66,7 @@ Run from the repo root.
 | `npm test` | Run the Jest suite |
 | `npm run test:coverage` | Run tests with coverage (70% threshold on all metrics) |
 | `npm run build` | Build `dist/` with tsup |
+| `npm run build:server` | Build `packages/server/dist/` (not committed) |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
 
 There is no lint or format script and no CI workflow yet ([#20](https://github.com/bharath-arch/chatly-sdk/issues/20)). Do not claim lint passed.
@@ -117,6 +118,7 @@ Run from the repo root and get zero errors:
 npx tsc --noEmit
 npm test
 npm run build
+npm run build:server
 ```
 
 If a check cannot run (for example, dependencies not installed), say so; do not report it as passed.
@@ -136,7 +138,7 @@ There is no reviewer in CI. The agent that did the work reviews its own branch b
 - **Default branch**: `2.0.0` (the branch PRs target). `main` holds older history.
 - **Issues**: work is tracked in [GitHub issues](https://github.com/bharath-arch/chatly-sdk/issues); the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
 - **Branch naming**: `<type>/<issue-number>-<short-kebab-description>`, e.g. `fix/4-random-group-keys`, `docs/2-security-policy`.
-- **Commits**: [Conventional Commits](https://www.conventionalcommits.org/), `<type>(<scope>): <imperative summary>`, e.g. `fix(crypto): derive 1:1 keys with HKDF`. Scopes: `crypto`, `chat`, `transport`, `stores`, `storage`, `models`, `sdk`, `examples`, `docs`. Use `Closes #<n>` in the body when a commit finishes an issue.
+- **Commits**: [Conventional Commits](https://www.conventionalcommits.org/), `<type>(<scope>): <imperative summary>`, e.g. `fix(crypto): derive 1:1 keys with HKDF`. Scopes: `crypto`, `chat`, `transport`, `stores`, `storage`, `models`, `server`, `sdk`, `examples`, `docs`. Use `Closes #<n>` in the body when a commit finishes an issue.
 - **PR size**: keep PRs under about 25 changed files and focused on one issue.
 - **PR body**: follow [`docs/agents/pr-body-guide.md`](docs/agents/pr-body-guide.md).
 - Never push, force-push, publish to npm, or change repo settings without the user's confirmation.

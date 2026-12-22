@@ -1,0 +1,26 @@
+{
+  "name": "@chatly/server",
+  "version": "0.1.0",
+  "description": "WebSocket relay server for chatly-sdk (beta)",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsup src/index.ts --dts --format esm"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bharath-arch/chatly-sdk.git",
+    "directory": "packages/server"
+  },
+  "license": "MIT",
+  "publishConfig": { "access": "public" },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

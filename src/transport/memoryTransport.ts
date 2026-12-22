@@ -1,12 +1,12 @@
 import { Message } from "../models/message.js";
-import { TransportAdapter } from "./adapters.js";
+import { MessageHandler, TransportAdapter } from "./adapters.js";
 import { ConnectionState } from "../constants.js";
 
 /**
  * In-memory transport for testing (no actual network communication)
  */
 export class InMemoryTransport implements TransportAdapter {
-  private messageHandler: ((message: Message) => void) | null = null;
+  private messageHandler: MessageHandler | null = null;
   private connectionState: ConnectionState = ConnectionState.DISCONNECTED;
   private stateHandler: ((state: ConnectionState) => void) | null = null;
   private errorHandler: ((error: Error) => void) | null = null;
@@ -50,7 +50,7 @@ export class InMemoryTransport implements TransportAdapter {
     }
   }
 
-  onMessage(handler: (message: Message) => void): void {
+  onMessage(handler: MessageHandler): void {
     this.messageHandler = handler;
   }
 
