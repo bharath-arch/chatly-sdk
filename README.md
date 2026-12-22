@@ -4,8 +4,8 @@ Encrypted chat SDK (beta) with WhatsApp-style features, event-driven architectur
 
 > [!WARNING]
 > **Beta: not yet safe for sensitive data.**
-> - **2.x, the version on npm, has serious known problems:** anyone who knows a group's ID can read it, and private keys are stored on your server. They are fixed in 3.0.
-> - **3.0, the code on this branch, is not released yet**, and no outside expert has reviewed its encryption ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Until that has happened, do not treat messages as end-to-end encrypted.
+> - **2.x, which `npm install chatly-sdk` gives you, has serious known problems:** anyone who knows a group's ID can read it, and private keys are stored on your server. They are fixed in 3.0.
+> - **3.0 is in beta**, and no outside expert has reviewed its encryption ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Until that has happened, do not treat messages as end-to-end encrypted.
 >
 > This page describes 3.0. Coming from 2.x? See the [migration guide](./docs/migration-v2-to-v3.md). See also the [threat model](./SECURITY.md#threat-model) and the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
@@ -91,7 +91,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 ## 📦 Installation
 
 ```bash
-npm install chatly-sdk
+npm install chatly-sdk@beta
 ```
 
 | Import | Contents | Runs in |

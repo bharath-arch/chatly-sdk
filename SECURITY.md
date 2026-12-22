@@ -22,7 +22,7 @@ Issues that are already public are tracked on the [roadmap](https://github.com/b
 
 | Version | Status | Security fixes |
 |---|---|---|
-| 3.x | In development | Yes, once released |
+| 3.0.0-beta | For trying out | Yes, in the next beta |
 | 2.x | Beta | Best effort; the main fixes need breaking changes and are going into 3.0 |
 | < 2.0 | Unsupported | No |
 

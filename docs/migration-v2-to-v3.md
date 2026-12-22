@@ -6,7 +6,7 @@
 
 - **Everyone has to update.** 3.0 and 2.x apps cannot exchange messages.
 - **Users keep their history** if their old private key is brought to their device ([below](#moving-existing-keys)). They need it only for old messages.
-- **3.0 is not released yet**, and has not been reviewed by an outside expert ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+- **3.0 is in beta** (`npm install chatly-sdk@beta`), and has not been reviewed by an outside expert ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Try the migration with a copy of your data, and wait for 3.0.0 before you move real users.
 
 ## The order that works
 
