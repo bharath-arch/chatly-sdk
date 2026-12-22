@@ -1,6 +1,6 @@
 # Live Chat Example
 
-Two users chat in real time through [`@chatly/server`](../../packages/server/README.md).
+Two users chat in real time through [`chatly-sdk/server`](../../docs/server.md).
 
 ## What You'll Learn
 
@@ -16,7 +16,7 @@ From the root of the repository, build both packages first:
 
 ```bash
 npm ci
-npm run build && npm run build:server
+npm run build
 cd examples/04-live-chat
 npm install
 npm start

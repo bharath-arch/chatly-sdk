@@ -2,7 +2,13 @@ import { defineConfig } from 'tsup';
 
 export default defineConfig([
   {
-    entry: ['src/index.ts', 'src/node.ts', 'src/s3.ts'],
+    entry: {
+      index: 'src/index.ts',
+      node: 'src/node.ts',
+      s3: 'src/s3.ts',
+      'server/index': 'src/server/index.ts',
+      'server/redis': 'src/server/redis.ts',
+    },
     format: ['esm', 'cjs'],
     dts: true,
     // Shared code exists once, so that `instanceof` works across the entry points

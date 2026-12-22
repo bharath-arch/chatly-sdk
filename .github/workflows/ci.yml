@@ -50,7 +50,6 @@ jobs:
         env:
           FUZZ_RUNS: 20000
       - run: npm run build
-      - run: npm run build:server
       - name: Check that the packages work when installed
         run: node scripts/check-packages.mjs
       - name: Check the examples, links and API reference in the docs
@@ -70,7 +69,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm run build:server
       # Without --with-deps: the runner has the system libraries already, and downloading them
       # again has taken longer than the whole job may
       - name: Install the browsers

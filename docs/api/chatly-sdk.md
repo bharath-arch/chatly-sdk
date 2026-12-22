@@ -2127,7 +2127,7 @@ simulateError(error): void;
 
 ### ServerKeyDirectory
 
-Exchanges public encryption keys through a `@chatly/server`, over the connection of a
+Exchanges public encryption keys through a `chatly-sdk/server`, over the connection of a
 `WebSocketClient`. Use the same client as the SDK's `transport`.
 
 It needs that connection, so `createUser()` cannot publish a new user's keys yet. That
@@ -2292,7 +2292,7 @@ omit `oneTimeKey`, and the caller uses the fallback key.
 
 ### WebSocketClient
 
-Connects to a `@chatly/server`. Signs in with a token in the first frame, never in the
+Connects to a `chatly-sdk/server`. Signs in with a token in the first frame, never in the
 URL, because URLs end up in logs.
 
 #### Implements
@@ -3835,7 +3835,7 @@ Media attachment
 | <a id="property-data"></a> `data?` | `string` |
 | <a id="property-iv"></a> `iv?` | `string` |
 | <a id="property-metadata"></a> `metadata` | [`MediaMetadata`](#mediametadata) |
-| <a id="property-storage"></a> `storage?` | `"local"` \| `"s3"` |
+| <a id="property-storage"></a> `storage?` | `"s3"` \| `"local"` |
 | <a id="property-storagekey"></a> `storageKey?` | `string` |
 | <a id="property-url"></a> `url?` | `string` |
 

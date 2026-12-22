@@ -6,7 +6,7 @@ import {
   loadVodozemac, MegolmInboundSession, MegolmOutboundSession, OlmAccount, OlmSession,
 } from '../src/crypto/vodozemac/index.js';
 import { base64ToBytes, bytesToBase64 } from '../src/crypto/utils.js';
-import { InvalidFrame, parseClientFrame } from '../packages/server/src/protocol.js';
+import { InvalidFrame, parseClientFrame } from '../src/server/protocol.js';
 import { newServer, newUser } from './helpers/devices.js';
 
 /**

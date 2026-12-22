@@ -1,6 +1,6 @@
-# chatly-server
+# chatly-sdk/server
 
-The relay server. Start with [ChatServer](#chatserver).
+The relay server, for Node.js. Start with [ChatServer](#chatserver).
 
 ## Classes
 
@@ -758,7 +758,7 @@ Who a token belongs to.
 | <a id="property-cansend"></a> `canSend?` | (`senderId`, `receiverId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may write to someone else, for example for block lists. Default: yes. |
 | <a id="property-canseepresence"></a> `canSeePresence?` | (`viewerId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may see if someone else is online. Default: no. |
 | <a id="property-queue"></a> `queue?` | [`MessageQueue`](#messagequeue) | Where messages wait for their recipients. Default: in memory, lost on restart. |
-| <a id="property-cluster"></a> `cluster?` | [`Cluster`](#cluster) | Connects this server to others that run at the same time, such as `RedisCluster` from `@chatly/server/redis`. They must share the `queue` and `keyDirectory`. |
+| <a id="property-cluster"></a> `cluster?` | [`Cluster`](#cluster) | Connects this server to others that run at the same time, such as `RedisCluster` from `chatly-sdk/server/redis`. They must share the `queue` and `keyDirectory`. |
 | <a id="property-limits"></a> `limits?` | `Partial`\<[`RateLimits`](#ratelimits)\> | Rate limits that differ from the defaults. They count within this process only. |
 | <a id="property-clientaddress"></a> `clientAddress?` | (`request`) => `string` \| `undefined` | The address that a request came from, for the limit on new connections. Set this behind a reverse proxy, and only use a header that your proxy overwrites. By default the address of the connection is used, and local addresses are not limited. |
 | <a id="property-maxframesize"></a> `maxFrameSize?` | `number` | Largest frame in bytes. Default: 1 MiB. Files belong in a storage provider. |

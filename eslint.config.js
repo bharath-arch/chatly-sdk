@@ -24,7 +24,7 @@ export default tseslint.config(
   {
     // The main package must also work in browsers
     files: ['src/**/*.ts'],
-    ignores: ['src/node.ts', 'src/keystore/encryptedFileKeyStore.ts', 'src/storage/localStorage.ts'],
+    ignores: ['src/server/**', 'src/node.ts', 'src/keystore/encryptedFileKeyStore.ts', 'src/storage/localStorage.ts'],
     rules: {
       'no-restricted-globals': ['error', 'Buffer', 'process', 'global', 'require', '__dirname'],
       '@typescript-eslint/no-restricted-imports': ['error', { paths: ['fs', 'path', 'crypto', 'buffer'], patterns: ['node:*'] }],
@@ -33,7 +33,7 @@ export default tseslint.config(
   {
     // The SDK logs through the logger, which can be turned off
     files: ['src/**/*.ts'],
-    ignores: ['src/utils/logger.ts'],
+    ignores: ['src/utils/logger.ts', 'src/server/**'],
     rules: {
       'no-console': 'error',
       // The logger redacts the data, but cannot check the text

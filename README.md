@@ -96,8 +96,10 @@ npm install chatly-sdk@beta
 
 | Import | Contents | Runs in |
 |---|---|---|
-| `chatly-sdk` | Everything except the two below | Node.js 22+, Chrome, Firefox |
+| `chatly-sdk` | Everything for the app, except the parts below | Node.js 22+, Chrome, Firefox |
 | `chatly-sdk/node` | `EncryptedFileKeyStore`, `LocalStorageProvider` | Node.js 22+ |
+| `chatly-sdk/server` | [`ChatServer`](./docs/server.md), the relay server | Node.js 22+ |
+| `chatly-sdk/server/redis` | Connects several servers; also run `npm install redis` | Node.js 22+ |
 | `chatly-sdk/s3` | `S3StorageProvider`; also run `npm install @aws-sdk/client-s3` | Wherever the AWS SDK does |
 | `chatly-sdk/browser` | The same as `chatly-sdk`, as one file for pages without a bundler | Chrome, Firefox |
 
@@ -619,10 +621,10 @@ sdk.on(EVENTS.MESSAGE_RECEIVED, async (message) => {
 
 ### Server-Side Setup (Node.js)
 
-[`@chatly/server`](./packages/server/README.md) is a relay server for this client. It signs users in, delivers messages, and keeps them for users who are offline.
+[`chatly-sdk/server`](./docs/server.md) is a relay server for this client. It signs users in, delivers messages, and keeps them for users who are offline.
 
 ```typescript
-import { ChatServer } from '@chatly/server';
+import { ChatServer } from 'chatly-sdk/server';
 import { createRemoteJWKSet, jwtVerify } from 'jose'; // Or any other way to check a token
 
 const jwks = createRemoteJWKSet(new URL('https://auth.example.com/.well-known/jwks.json'));
@@ -647,7 +649,7 @@ const server = await ChatServer.start({
 });
 ```
 
-It has [rate limits](./packages/server/README.md#rate-limits), can [run on several servers](./packages/server/README.md#several-servers), and keeps waiting messages in memory unless you give it a queue. Behind a reverse proxy, set `clientAddress`. [Example 04](./examples/04-live-chat) runs it with two users.
+It has [rate limits](./docs/server.md#rate-limits), can [run on several servers](./docs/server.md#several-servers), and keeps waiting messages in memory unless you give it a queue. Behind a reverse proxy, set `clientAddress`. [Example 04](./examples/04-live-chat) runs it with two users.
 
 ---
 
@@ -989,7 +991,7 @@ try {
 }
 ```
 
-- **Keys are exchanged through a `keyDirectory`.** With [`@chatly/server`](./packages/server/README.md#encryption-keys), pass `new ServerKeyDirectory(transport)`. With your own server, implement `KeyDirectoryAdapter`: it must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
+- **Keys are exchanged through a `keyDirectory`.** With [`chatly-sdk/server`](./docs/server.md#encryption-keys), pass `new ServerKeyDirectory(transport)`. With your own server, implement `KeyDirectoryAdapter`: it must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
 - **Messages are readable only on the device that sent or received them.** Olm can decrypt each one only once, so the SDK keeps an encrypted copy in the `keyStore`; for groups it keeps the keys. If the key store is lost, so is the history.
 - **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation, and contacts get an `IdentityChangedError`.
 - **Groups:** each sender has a random key per group, and gives it to every member over 1:1 encryption. It is replaced when members change (`addGroupMember()`, `removeGroupMember()`), after 100 messages, and after 7 days. New members cannot read earlier messages, and removed ones cannot read later ones.
@@ -1119,7 +1121,7 @@ Check out the [examples](./examples) directory for complete implementations:
 - **Basic Chat** - Simple 1:1 messaging
 - **Group Chat** - Multi-user groups
 - **Offline Messaging** - Reading messages that arrived earlier
-- **Live Chat** - Two users connected through `@chatly/server`
+- **Live Chat** - Two users connected through `chatly-sdk/server`
 - **Hybrid Messaging** - Watching the connection and the outbox
 - **PostgreSQL** - Schema and adapters
 - **Customer Support** - A chat between customers and agents
