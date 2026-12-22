@@ -14,7 +14,7 @@ Context and rules for AI coding agents (Cursor, GitHub Copilot, Codex, Windsurf,
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
 - **Module format**: ESM only (`"type": "module"`, `module: nodenext`). Relative imports use the `.js` extension.
 - **Runtime**: Node.js. The crypto uses Node's `crypto` module (`createECDH`, `pbkdf2Sync`), and [`src/storage/localStorage.ts`](src/storage/localStorage.ts) uses `node:fs` / `node:path` (re-exported from [`src/index.ts`](src/index.ts)), so it does not run in browsers yet ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
-- **Crypto**: ECDH P-256 + AES-256-GCM ([`src/crypto/`](src/crypto/))
+- **Crypto**: Olm via vodozemac for 1:1; AES-256-GCM for media and groups; ECDH P-256 only to read 2.x messages ([`src/crypto/`](src/crypto/))
 - **Build**: `tsup` → `dist/` (ESM + `.d.ts`)
 - **Tests**: Jest + `ts-jest` ([`jest.config.cjs`](jest.config.cjs), [`tsconfig.test.json`](tsconfig.test.json)), 70% coverage threshold
 - **Runtime dependencies**: `@aws-sdk/client-s3` (media storage), `buffer`, `events`
@@ -29,7 +29,7 @@ chatly-sdk/
 │   ├── index.ts              # ChatSDK class: the public entry point
 │   ├── constants.ts          # Enums and defaults
 │   ├── chat/                 # ChatSession (1:1), GroupSession
-│   ├── crypto/               # e2e.ts (1:1 keys + AES-GCM), group.ts, keys.ts, utils.ts, uuid.ts
+│   ├── crypto/               # e2e.ts (2.x 1:1 keys, group AES-GCM), group.ts, keys.ts, utils.ts, uuid.ts
 │   │   └── vodozemac/        # Internal boundary around Olm/Megolm (index.ts); generated/ is build output
 │   │                         #   groupKeys.ts is currently an empty placeholder
 │   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)

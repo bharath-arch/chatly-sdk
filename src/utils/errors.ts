@@ -79,6 +79,17 @@ export class SessionError extends SDKError {
 }
 
 /**
+ * A contact's encryption identity is not the one seen before. They may have
+ * reinstalled the app, or someone may be impersonating them. Ask the user, and call
+ * `ChatSDK.trustNewIdentity()` only if they accept.
+ */
+export class IdentityChangedError extends SDKError {
+  constructor(userId: string) {
+    super("This contact's encryption identity has changed", 'IDENTITY_CHANGED', false, { userId });
+  }
+}
+
+/**
  * Transport-related errors
  */
 export class TransportError extends SDKError {

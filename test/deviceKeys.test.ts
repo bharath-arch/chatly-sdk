@@ -269,6 +269,7 @@ describe('ChatSDK.publishKeys', () => {
     const sdk = new ChatSDK({
       userStore: new InMemoryUserStore(),
       keyStore: new InMemoryKeyStore(),
+      keyDirectory: new InMemoryKeyDirectory(),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
       logLevel: LogLevel.NONE,
@@ -284,13 +285,29 @@ describe('ChatSDK.publishKeys', () => {
     const alice = await sdk.createUser('alice');
     await sdk.setCurrentUser(alice);
 
-    expect(await sdk.publishKeys()).toBe(FULL);
+    expect(await keyDirectory.countOneTimeKeys(alice.id)).toBe(FULL); // createUser() published them
+    await keyDirectory.claimKeys(alice.id);
+    expect(await sdk.publishKeys()).toBe(1);
     expect((await keyDirectory.getDeviceKeys(alice.id))!.userId).toBe(alice.id);
   });
 
-  it('needs a key directory, a current user, and that user on this device', async () => {
-    await expect(sdkWith().publishKeys()).rejects.toThrow(ConfigError);
+  it('refuses to start without a key directory', () => {
+    // @ts-expect-error keyDirectory is required
+    expect(() => sdkWith({ keyDirectory: undefined })).toThrow(ConfigError);
+  });
 
+  it('creates the user even if publishing fails, and can retry', async () => {
+    const keyDirectory = new InMemoryKeyDirectory();
+    const sdk = sdkWith({ keyDirectory });
+    jest.spyOn(keyDirectory, 'putDeviceKeys').mockRejectedValueOnce(new Error('offline'));
+    const alice = await sdk.createUser('alice');
+    expect(await keyDirectory.getDeviceKeys(alice.id)).toBeUndefined();
+
+    await sdk.setCurrentUser(alice);
+    expect(await sdk.publishKeys()).toBe(FULL);
+  });
+
+  it('needs a current user, and that user on this device', async () => {
     const keyDirectory = new InMemoryKeyDirectory();
     const sdk = sdkWith({ keyDirectory });
     await expect(sdk.publishKeys()).rejects.toThrow(SessionError);
