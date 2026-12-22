@@ -55,9 +55,10 @@ window.ready = true;
 const web = createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost');
   // As strict as an app can be: only this origin, and compiling WebAssembly
-  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws://127.0.0.1:*");
+  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws://127.0.0.1:*; img-src 'self'");
   const file = {
     '/': ['text/html', '<!doctype html><script type="module" src="/page.js"></script>'],
+    '/favicon.ico': ['image/x-icon', ''], // Browsers ask for it by themselves
     '/page.js': ['text/javascript', PAGE],
     '/chatly.browser.js': ['text/javascript', readFileSync(join(root, 'dist/chatly.browser.js'))],
   }[pathname];
