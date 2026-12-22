@@ -52,6 +52,12 @@ export interface TransportAdapter {
   onError?(handler: (error: Error) => void): void;
 
   /**
+   * Register a handler for when the user should upload more one-time keys. `ChatSDK` then
+   * calls `publishKeys()`.
+   */
+  onKeysLow?(handler: () => void): void;
+
+  /**
    * Get the current connection state
    */
   getConnectionState(): ConnectionState;

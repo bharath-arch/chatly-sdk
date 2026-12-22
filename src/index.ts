@@ -114,6 +114,11 @@ export class ChatSDK extends EventEmitter {
       });
     }
 
+    // The server is running out of keys for this user, or has none yet
+    this.config.transport.onKeysLow?.(() => {
+      this.publishKeys().catch(() => {}); // Already logged and emitted
+    });
+
     // Handle transport errors
     if (this.config.transport.onError) {
       this.config.transport.onError((error: Error) => {
@@ -194,7 +199,7 @@ export class ChatSDK extends EventEmitter {
       try {
         await new DeviceKeyManager(this.config.keyStore, this.config.keyDirectory).publish(user.id);
       } catch (error) {
-        logger.error('Could not publish encryption keys; call publishKeys() to retry', {
+        logger.warn('Encryption keys not published yet; publishKeys() does it once connected', {
           userId: user.id,
           errorType: error instanceof Error ? error.name : typeof error,
         });
@@ -888,6 +893,7 @@ export * from "./keystore/indexedDBKeyStore.js";
 export * from "./transport/adapters.js";
 export * from "./transport/memoryTransport.js";
 export * from "./transport/websocketClient.js";
+export * from "./transport/serverKeyDirectory.js";
 export * from "./models/user.js";
 export * from "./models/deviceKeys.js";
 export type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
