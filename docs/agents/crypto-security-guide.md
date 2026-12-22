@@ -10,6 +10,7 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | :--- | :--- | :--- |
 | 1:1 key agreement + AES-GCM | [`src/crypto/e2e.ts`](../../src/crypto/e2e.ts) | ECDH P-256, currently PBKDF2 on the shared secret (#6) and a legacy raw-secret path (#7). |
 | Group keys | [`src/crypto/group.ts`](../../src/crypto/group.ts), [`src/crypto/groupKeys.ts`](../../src/crypto/groupKeys.ts) | Currently derived from the group ID (#4); `groupKeys.ts` is currently empty. |
+| Olm / Megolm | [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts) | The only file that may import `generated/`. Not used by sessions yet (#4, #8). |
 | Identity keys | [`src/crypto/keys.ts`](../../src/crypto/keys.ts) | |
 | Sessions | [`src/chat/ChatSession.ts`](../../src/chat/ChatSession.ts), [`src/chat/GroupSession.ts`](../../src/chat/GroupSession.ts) | Encrypt/decrypt text and media. |
 | User model | [`src/models/user.ts`](../../src/models/user.ts) | `UserProfile` is public; `LocalIdentity` holds the private key. |
@@ -29,6 +30,8 @@ The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/b
 - **Keys come from a CSPRNG or a key agreement.** Never derive a key from an ID, username, timestamp, or any value the server or other users can know.
 - **Separate keys per purpose.** Encrypt each media file with a fresh CSPRNG 256-bit key and 96-bit IV (transmitted inside the encrypted message payload), and use HKDF with distinct `info` strings whenever deriving multiple keys from a shared secret or master key.
 - **Group keys rotate proactively.** Megolm does not provide post-compromise security within a single session, so rotate group sessions on member join/leave **and** after configured message-count/age limits (or suspected compromise).
+
+- **vodozemac state is secret and must stay current.** `exportSecretState()` returns unencrypted private keys: pass it only to something that encrypts it on the device. Save the new state after every encrypt or decrypt, before sending or displaying; restoring an old state reuses message keys.
 
 ### B. Key derivation
 - Use **HKDF (RFC 5869)** to derive symmetric keys from an ECDH shared secret. PBKDF2/scrypt/Argon2 are only for passwords.

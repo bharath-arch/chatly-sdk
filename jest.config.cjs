@@ -5,14 +5,16 @@ module.exports = {
   testMatch: ['**/*.test.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   transform: {
-    '^.+\\.ts$': ['ts-jest', {
+    // The generated WebAssembly bindings are ES module JavaScript
+    '^.+\\.ts$|/vodozemac/generated/.+\\.js$': ['ts-jest', {
       tsconfig: 'tsconfig.test.json',
     }],
   },
   collectCoverageFrom: [
     'src/**/*.ts',
     '!src/**/*.d.ts',
-    '!src/**/index.ts',
+    '!src/index.ts',
+    '!src/crypto/vodozemac/generated/**',
   ],
   coverageThreshold: {
     global: {
