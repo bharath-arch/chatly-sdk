@@ -1,4 +1,8 @@
-/** `@chatly/server/redis`: run several servers, connected through Redis 7 or newer. */
+/**
+ * Run several servers, connected through Redis 7 or newer.
+ *
+ * @module chatly-server/redis
+ */
 import { createHash, randomUUID } from "node:crypto";
 import type { Cluster } from "./cluster.js";
 import type { RelayMessage } from "./protocol.js";
