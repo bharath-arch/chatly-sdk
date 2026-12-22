@@ -26,6 +26,19 @@ export function generateIdentityKeyPair(): KeyPair {
 }
 
 /**
+ * Check that a private key belongs to a public key
+ */
+export function isMatchingKeyPair(keyPair: KeyPair): boolean {
+  try {
+    const ecdh = createECDH(SUPPORTED_CURVE);
+    ecdh.setPrivateKey(base64ToBuffer(keyPair.privateKey));
+    return ecdh.getPublicKey().equals(base64ToBuffer(keyPair.publicKey));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Generate an ephemeral key pair for a session
  */
 export function generateEphemeralKeyPair(): KeyPair {

@@ -1,8 +1,8 @@
-import type { User } from "./user.js";
+import type { UserProfile } from "./user.js";
 
 export interface Group {
   id: string;
   name: string;
-  members: User[];
+  members: UserProfile[];
   createdAt: number;
 }

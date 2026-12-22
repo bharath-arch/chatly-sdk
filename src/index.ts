@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
-import type { User, StoredUser } from "./models/user.js";
+import { toUserProfile } from "./models/user.js";
+import type { LocalIdentity, StoredUser, UserProfile } from "./models/user.js";
 import type { Message } from "./models/message.js";
 import type { Group } from "./models/group.js";
 import type { MediaAttachment } from "./models/mediaTypes.js";
@@ -12,16 +13,20 @@ import type { TransportAdapter } from "./transport/adapters.js";
 import type { StorageProvider } from "./storage/adapters.js";
 import { ChatSession } from "./chat/ChatSession.js";
 import { GroupSession } from "./chat/GroupSession.js";
-import { generateIdentityKeyPair } from "./crypto/keys.js";
+import type { KeyStore } from "./keystore/adapters.js";
+import { generateIdentityKeyPair, isMatchingKeyPair } from "./crypto/keys.js";
 import { generateUUID } from "./crypto/uuid.js";
 import { logger, LogLevel } from "./utils/logger.js";
 import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
-import { SessionError, StorageError, TransportError } from "./utils/errors.js";
+import { ConfigError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
 import { MessageQueue } from "./utils/messageQueue.js";
 import { EVENTS, ConnectionState } from "./constants.js";
 
 export interface ChatSDKConfig {
+  /** Public user profiles; usually backed by your server */
   userStore: UserStoreAdapter;
+  /** Private identities; must stay on the user's device */
+  keyStore: KeyStore;
   messageStore: MessageStoreAdapter;
   groupStore: GroupStoreAdapter;
   storageProvider?: StorageProvider;
@@ -45,11 +50,14 @@ export interface ChatSDKConfig {
  */
 export class ChatSDK extends EventEmitter {
   private config: ChatSDKConfig;
-  private currentUser: User | null = null;
+  private currentUser: UserProfile | null = null;
   private messageQueue: MessageQueue;
 
   constructor(config: ChatSDKConfig) {
     super();
+    if (!config.keyStore) {
+      throw new ConfigError("ChatSDK needs a keyStore to hold private keys on this device");
+    }
     this.config = config;
     this.messageQueue = new MessageQueue();
 
@@ -125,22 +133,34 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
-   * Create a new user with generated identity keys
+   * Create a new user with generated identity keys. The private key goes to the
+   * key store; only the public profile is stored, emitted and returned.
    */
-  async createUser(username: string): Promise<User> {
+  async createUser(username: string): Promise<UserProfile> {
     validateUsername(username);
 
     const keyPair = generateIdentityKeyPair();
-    const user: User = {
+    const user: UserProfile = {
       id: generateUUID(),
       username,
       identityKey: keyPair.publicKey,
       publicKey: keyPair.publicKey,
-      privateKey: keyPair.privateKey,
     };
 
     try {
-      await this.config.userStore.create(user);
+      // Private key first: a published public key without one is unusable.
+      await this.config.keyStore.save({ userId: user.id, ...keyPair });
+      try {
+        await this.config.userStore.create(user);
+      } catch (error) {
+        await this.config.keyStore.delete(user.id).catch((cleanupError) => {
+          logger.warn('Could not remove unused identity', {
+            userId: user.id,
+            errorType: cleanupError instanceof Error ? cleanupError.name : typeof cleanupError,
+          });
+        });
+        throw error;
+      }
       logger.info('User created', { userId: user.id, username: user.username });
       this.emit(EVENTS.USER_CREATED, user);
       return user;
@@ -157,13 +177,36 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
-   * Import an existing user from stored data
+   * Import an existing user. Pass `identity` when the user belongs to this device,
+   * so that it can be used to encrypt and decrypt.
+   *
+   * To import a 2.x user, separate the private key first with `splitLegacyUser()`.
    */
-  async importUser(userData: StoredUser): Promise<User> {
+  async importUser(userData: StoredUser, identity?: LocalIdentity): Promise<UserProfile> {
+    if ('privateKey' in userData) {
+      // Dropping the key silently would lose it, so make the caller decide.
+      throw new ValidationError(
+        'importUser() takes a public profile. Use splitLegacyUser() to separate the private key.',
+        { userId: userData.id }
+      );
+    }
+    if (
+      identity &&
+      (identity.userId !== userData.id ||
+        identity.publicKey !== userData.publicKey ||
+        !isMatchingKeyPair(identity))
+    ) {
+      throw new ValidationError('Identity does not match the user profile', { userId: userData.id });
+    }
+
+    const profile = toUserProfile(userData);
     try {
-      await this.config.userStore.save(userData);
-      logger.info('User imported', { userId: userData.id });
-      return userData;
+      if (identity) {
+        await this.config.keyStore.save(identity);
+      }
+      await this.config.userStore.save({ ...profile, createdAt: userData.createdAt });
+      logger.info('User imported', { userId: profile.id });
+      return profile;
     } catch (error) {
       const storageError = new StorageError(
         'Failed to import user',
@@ -179,8 +222,8 @@ export class ChatSDK extends EventEmitter {
   /**
    * Set the current active user
    */
-  async setCurrentUser(user: User): Promise<void> {
-    this.currentUser = user;
+  async setCurrentUser(user: UserProfile): Promise<void> {
+    this.currentUser = toUserProfile(user);
     logger.info('Current user set', { userId: user.id, username: user.username });
 
     if (this.config.transport) {
@@ -202,20 +245,20 @@ export class ChatSDK extends EventEmitter {
   /**
    * Get the current active user
    */
-  getCurrentUser(): User | null {
+  getCurrentUser(): UserProfile | null {
     return this.currentUser;
   }
 
   /**
    * Start a 1:1 chat session between two users
    */
-  async startSession(userA: User, userB: User): Promise<ChatSession> {
+  async startSession(userA: UserProfile, userB: UserProfile): Promise<ChatSession> {
     // Create consistent session ID regardless of user order
     const ids = [userA.id, userB.id].sort();
     const sessionId = `${ids[0]}-${ids[1]}`;
     
     try {
-      const session = new ChatSession(sessionId, userA, userB, this.config.storageProvider);
+      const session = new ChatSession(sessionId, toUserProfile(userA), toUserProfile(userB), this.config.keyStore, this.config.storageProvider);
       await session.initialize();
       logger.info('Chat session created', { sessionId, users: [userA.id, userB.id] });
       this.emit(EVENTS.SESSION_CREATED, session);
@@ -234,14 +277,14 @@ export class ChatSDK extends EventEmitter {
   /**
    * Create a new group with members
    */
-  async createGroup(name: string, members: User[]): Promise<GroupSession> {
+  async createGroup(name: string, members: UserProfile[]): Promise<GroupSession> {
     validateGroupName(name);
     validateGroupMembers(members.length);
 
     const group: Group = {
       id: generateUUID(),
       name,
-      members,
+      members: members.map(toUserProfile),
       createdAt: Date.now(),
     };
 
@@ -412,7 +455,7 @@ export class ChatSDK extends EventEmitter {
   /**
    * Decrypt a message
    */
-  async decryptMessage(message: Message, user: User): Promise<string> {
+  async decryptMessage(message: Message, user: UserProfile): Promise<string> {
     try {
       if (message.groupId) {
         // Group message
@@ -439,7 +482,7 @@ export class ChatSDK extends EventEmitter {
         // Create consistent session ID
         const ids = [user.id, otherUser.id].sort();
         const sessionId = `${ids[0]}-${ids[1]}`;
-        const session = new ChatSession(sessionId, user, otherUser, this.config.storageProvider);
+        const session = new ChatSession(sessionId, user, otherUser, this.config.keyStore, this.config.storageProvider);
         await session.initializeForUser(user);
         return await session.decrypt(message, user);
       }
@@ -456,7 +499,7 @@ export class ChatSDK extends EventEmitter {
    */
   async decryptMediaMessage(
     message: Message,
-    user: User
+    user: UserProfile
   ): Promise<{ text: string; media: MediaAttachment }> {
     if (!message.media) {
       throw new SessionError("Message does not contain media");
@@ -488,7 +531,7 @@ export class ChatSDK extends EventEmitter {
         // Create consistent session ID
         const ids = [user.id, otherUser.id].sort();
         const sessionId = `${ids[0]}-${ids[1]}`;
-        const session = new ChatSession(sessionId, user, otherUser, this.config.storageProvider);
+        const session = new ChatSession(sessionId, user, otherUser, this.config.keyStore, this.config.storageProvider);
         await session.initializeForUser(user);
         return await session.decryptMedia(message, user);
       }
@@ -548,7 +591,7 @@ export class ChatSDK extends EventEmitter {
   /**
    * Get all users
    */
-  async listUsers(): Promise<User[]> {
+  async listUsers(): Promise<UserProfile[]> {
     try {
       return await this.config.userStore.list();
     } catch (error) {
@@ -566,7 +609,7 @@ export class ChatSDK extends EventEmitter {
   /**
    * Get user by ID
    */
-  async getUserById(userId: string): Promise<User | undefined> {
+  async getUserById(userId: string): Promise<UserProfile | undefined> {
     try {
       return await this.config.userStore.findById(userId);
     } catch (error) {
@@ -660,6 +703,10 @@ export * from "./stores/adapters.js";
 export * from "./stores/memory/userStore.js";
 export * from "./stores/memory/messageStore.js";
 export * from "./stores/memory/groupStore.js";
+export * from "./keystore/adapters.js";
+export * from "./keystore/memoryKeyStore.js";
+export * from "./keystore/encryptedFileKeyStore.js";
+export * from "./keystore/indexedDBKeyStore.js";
 export * from "./transport/adapters.js";
 export * from "./transport/memoryTransport.js";
 export * from "./transport/websocketClient.js";

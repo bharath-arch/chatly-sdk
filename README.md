@@ -5,7 +5,7 @@ Encrypted chat SDK (beta) with WhatsApp-style features, event-driven architectur
 > [!WARNING]
 > **Beta: not yet safe for sensitive data.** Chatly 2.x is under active development and has known security issues that are being fixed for v3.0:
 > group keys are derived from the group ID ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)),
-> private keys are persisted through the user store ([#5](https://github.com/bharath-arch/chatly-sdk/issues/5)),
+> private keys are persisted through the user store (fixed in the v3.0 code on this branch, see the [migration guide](./docs/migration-v2-to-v3.md)),
 > and there is no reference server or connection authentication yet ([#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#14](https://github.com/bharath-arch/chatly-sdk/issues/14)).
 > Until these are fixed and the crypto has had an external review, do not treat messages as end-to-end encrypted.
 > See the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24) and the [threat model](./SECURITY.md#threat-model). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
@@ -182,6 +182,7 @@ Alice                    SDK                     Bob
 import { 
   ChatSDK, 
   InMemoryUserStore, 
+  InMemoryKeyStore,
   InMemoryMessageStore, 
   InMemoryGroupStore,
   LogLevel 
@@ -190,6 +191,7 @@ import {
 // Initialize SDK
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
+  keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
   storageProvider: new LocalStorageProvider('./uploads'), // Optional: S3 or Local
@@ -566,6 +568,7 @@ const transport = new WebSocketClient('wss://your-server.com/ws');
 
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
+  keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
   transport, // Add transport
@@ -641,12 +644,12 @@ The SDK uses the **Adapter Pattern** to support any database. You can implement 
 The SDK defines three adapter interfaces:
 
 ```typescript
-// User storage
+// User storage (public profiles only, never private keys)
 interface UserStoreAdapter {
-  create(user: User): Promise<User>;
-  findById(id: string): Promise<User | undefined>;
+  create(user: UserProfile): Promise<UserProfile>;
+  findById(id: string): Promise<UserProfile | undefined>;
   save(user: StoredUser): Promise<void>;
-  list(): Promise<User[]>;
+  list(): Promise<UserProfile[]>;
 }
 
 // Message storage
@@ -676,7 +679,6 @@ CREATE TABLE users (
   id VARCHAR(255) PRIMARY KEY,
   username VARCHAR(50) NOT NULL UNIQUE,
   public_key TEXT NOT NULL,
-  private_key TEXT NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -719,24 +721,24 @@ CREATE TABLE group_members (
 ```typescript
 import { Pool } from 'pg';
 import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
-import type { User, StoredUser, Message, Group } from 'chatly-sdk';
+import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
 
 // PostgreSQL User Store
 export class PostgreSQLUserStore implements UserStoreAdapter {
   constructor(private pool: Pool) {}
 
-  async create(user: User): Promise<User> {
+  async create(user: UserProfile): Promise<UserProfile> {
     await this.pool.query(
-      `INSERT INTO users (id, username, public_key, private_key) 
-       VALUES ($1, $2, $3, $4)`,
-      [user.id, user.username, user.publicKey, user.privateKey]
+      `INSERT INTO users (id, username, public_key) 
+       VALUES ($1, $2, $3)`,
+      [user.id, user.username, user.publicKey]
     );
     return user;
   }
 
-  async findById(id: string): Promise<User | undefined> {
+  async findById(id: string): Promise<UserProfile | undefined> {
     const result = await this.pool.query(
-      'SELECT id, username, public_key as "publicKey", private_key as "privateKey" FROM users WHERE id = $1',
+      'SELECT id, username, public_key as "publicKey" FROM users WHERE id = $1',
       [id]
     );
     return result.rows[0];
@@ -751,9 +753,9 @@ export class PostgreSQLUserStore implements UserStoreAdapter {
     );
   }
 
-  async list(): Promise<User[]> {
+  async list(): Promise<UserProfile[]> {
     const result = await this.pool.query(
-      'SELECT id, username, public_key as "publicKey", private_key as "privateKey" FROM users'
+      'SELECT id, username, public_key as "publicKey" FROM users'
     );
     return result.rows;
   }
@@ -893,6 +895,7 @@ const pool = new Pool({
 
 const sdk = new ChatSDK({
   userStore: new PostgreSQLUserStore(pool),
+  keyStore, // Private keys stay on the device; see "Secure Key Storage"
   messageStore: new PostgreSQLMessageStore(pool),
   groupStore: new PostgreSQLGroupStore(pool),
 });
@@ -907,24 +910,23 @@ const sdk = new ChatSDK({
 ```typescript
 import { Collection, MongoClient } from 'mongodb';
 import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
-import type { User, StoredUser, Message, Group } from 'chatly-sdk';
+import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
 
 // MongoDB User Store
 export class MongoDBUserStore implements UserStoreAdapter {
   constructor(private collection: Collection) {}
 
-  async create(user: User): Promise<User> {
+  async create(user: UserProfile): Promise<UserProfile> {
     await this.collection.insertOne({
       _id: user.id,
       username: user.username,
       publicKey: user.publicKey,
-      privateKey: user.privateKey,
       createdAt: new Date(),
     });
     return user;
   }
 
-  async findById(id: string): Promise<User | undefined> {
+  async findById(id: string): Promise<UserProfile | undefined> {
     const doc = await this.collection.findOne({ _id: id });
     if (!doc) return undefined;
     
@@ -932,7 +934,6 @@ export class MongoDBUserStore implements UserStoreAdapter {
       id: doc._id,
       username: doc.username,
       publicKey: doc.publicKey,
-      privateKey: doc.privateKey,
     };
   }
 
@@ -949,13 +950,12 @@ export class MongoDBUserStore implements UserStoreAdapter {
     );
   }
 
-  async list(): Promise<User[]> {
+  async list(): Promise<UserProfile[]> {
     const docs = await this.collection.find({}).toArray();
     return docs.map(doc => ({
       id: doc._id,
       username: doc.username,
       publicKey: doc.publicKey,
-      privateKey: doc.privateKey,
     }));
   }
 }
@@ -1071,6 +1071,7 @@ await db.collection('users').createIndex({ username: 1 }, { unique: true });
 
 const sdk = new ChatSDK({
   userStore: new MongoDBUserStore(db.collection('users')),
+  keyStore, // Private keys stay on the device; see "Secure Key Storage"
   messageStore: new MongoDBMessageStore(db.collection('messages')),
   groupStore: new MongoDBGroupStore(db.collection('groups')),
 });
@@ -1090,7 +1091,6 @@ CREATE TABLE users (
   id VARCHAR(255) PRIMARY KEY,
   username VARCHAR(50) NOT NULL UNIQUE,
   public_key TEXT NOT NULL,
-  private_key TEXT NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_username (username)
@@ -1134,23 +1134,23 @@ CREATE TABLE group_members (
 ```typescript
 import mysql from 'mysql2/promise';
 import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
-import type { User, StoredUser, Message, Group } from 'chatly-sdk';
+import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
 
 // MySQL User Store (similar to PostgreSQL, with minor syntax differences)
 export class MySQLUserStore implements UserStoreAdapter {
   constructor(private pool: mysql.Pool) {}
 
-  async create(user: User): Promise<User> {
+  async create(user: UserProfile): Promise<UserProfile> {
     await this.pool.execute(
-      'INSERT INTO users (id, username, public_key, private_key) VALUES (?, ?, ?, ?)',
-      [user.id, user.username, user.publicKey, user.privateKey]
+      'INSERT INTO users (id, username, public_key) VALUES (?, ?, ?)',
+      [user.id, user.username, user.publicKey]
     );
     return user;
   }
 
-  async findById(id: string): Promise<User | undefined> {
+  async findById(id: string): Promise<UserProfile | undefined> {
     const [rows] = await this.pool.execute(
-      'SELECT id, username, public_key as publicKey, private_key as privateKey FROM users WHERE id = ?',
+      'SELECT id, username, public_key as publicKey FROM users WHERE id = ?',
       [id]
     );
     return (rows as any[])[0];
@@ -1163,11 +1163,11 @@ export class MySQLUserStore implements UserStoreAdapter {
     );
   }
 
-  async list(): Promise<User[]> {
+  async list(): Promise<UserProfile[]> {
     const [rows] = await this.pool.execute(
-      'SELECT id, username, public_key as publicKey, private_key as privateKey FROM users'
+      'SELECT id, username, public_key as publicKey FROM users'
     );
-    return rows as User[];
+    return rows as UserProfile[];
   }
 }
 
@@ -1186,6 +1186,7 @@ const pool = mysql.createPool({
 
 const sdk = new ChatSDK({
   userStore: new MySQLUserStore(pool),
+  keyStore, // Private keys stay on the device; see "Secure Key Storage"
   messageStore: new MySQLMessageStore(pool),
   groupStore: new MySQLGroupStore(pool),
 });
@@ -1200,7 +1201,7 @@ Use Redis as a caching layer on top of your primary database:
 ```typescript
 import { createClient } from 'redis';
 import { UserStoreAdapter } from 'chatly-sdk';
-import type { User, StoredUser } from 'chatly-sdk';
+import type { UserProfile, StoredUser } from 'chatly-sdk';
 
 export class CachedUserStore implements UserStoreAdapter {
   private redis: ReturnType<typeof createClient>;
@@ -1212,7 +1213,7 @@ export class CachedUserStore implements UserStoreAdapter {
     this.redis = redisClient;
   }
 
-  async create(user: User): Promise<User> {
+  async create(user: UserProfile): Promise<UserProfile> {
     const result = await this.primaryStore.create(user);
     // Cache the user
     await this.redis.setEx(
@@ -1223,7 +1224,7 @@ export class CachedUserStore implements UserStoreAdapter {
     return result;
   }
 
-  async findById(id: string): Promise<User | undefined> {
+  async findById(id: string): Promise<UserProfile | undefined> {
     // Try cache first
     const cached = await this.redis.get(`user:${id}`);
     if (cached) {
@@ -1248,7 +1249,7 @@ export class CachedUserStore implements UserStoreAdapter {
     await this.redis.del(`user:${user.id}`);
   }
 
-  async list(): Promise<User[]> {
+  async list(): Promise<UserProfile[]> {
     return this.primaryStore.list();
   }
 }
@@ -1261,6 +1262,7 @@ await redis.connect();
 
 const sdk = new ChatSDK({
   userStore: new CachedUserStore(new PostgreSQLUserStore(pool), redis),
+  keyStore, // Private keys stay on the device; see "Secure Key Storage"
   messageStore: new PostgreSQLMessageStore(pool),
   groupStore: new PostgreSQLGroupStore(pool),
 });
@@ -1285,7 +1287,7 @@ await client.connect();
 
 ```typescript
 export class PostgreSQLUserStore implements UserStoreAdapter {
-  async create(user: User): Promise<User> {
+  async create(user: UserProfile): Promise<UserProfile> {
     try {
       await this.pool.query(/* ... */);
       return user;
@@ -1351,13 +1353,13 @@ for (const user of users) {
 ```typescript
 // contexts/SDKContext.tsx
 import { createContext, useContext, useState, useEffect } from 'react';
-import { ChatSDK, User, EVENTS, ConnectionState } from 'chatly-sdk';
+import { ChatSDK, UserProfile, EVENTS, ConnectionState } from 'chatly-sdk';
 
 interface SDKContextType {
   sdk: ChatSDK;
-  currentUser: User | null;
+  currentUser: UserProfile | null;
   connectionState: ConnectionState;
-  setCurrentUser: (user: User) => Promise<void>;
+  setCurrentUser: (user: UserProfile) => Promise<void>;
 }
 
 const SDKContext = createContext<SDKContextType | undefined>(undefined);
@@ -1365,12 +1367,13 @@ const SDKContext = createContext<SDKContextType | undefined>(undefined);
 export function SDKProvider({ children }: { children: React.ReactNode }) {
   const [sdk] = useState(() => new ChatSDK({
     userStore: new InMemoryUserStore(),
+    keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     transport: new WebSocketClient('wss://your-server.com/ws'),
   }));
   
-  const [currentUser, setCurrentUserState] = useState<User | null>(null);
+  const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>(
     ConnectionState.DISCONNECTED
   );
@@ -1384,7 +1387,7 @@ export function SDKProvider({ children }: { children: React.ReactNode }) {
     };
   }, [sdk]);
   
-  const setCurrentUser = async (user: User) => {
+  const setCurrentUser = async (user: UserProfile) => {
     setCurrentUserState(user);
     await sdk.setCurrentUser(user);
   };
@@ -1555,7 +1558,8 @@ new ChatSDK(config: ChatSDKConfig)
 ```
 
 **Config Options:**
-- `userStore: UserStoreAdapter` - User storage adapter
+- `userStore: UserStoreAdapter` - Public user profile storage adapter
+- `keyStore: KeyStore` - Private key storage on the user's device
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
 - `transport?: TransportAdapter` - Optional transport layer
@@ -1565,10 +1569,10 @@ new ChatSDK(config: ChatSDKConfig)
 
 | Method | Description | Returns |
 |--------|-------------|---------|
-| `createUser(username)` | Create a new user | `Promise<User>` |
-| `importUser(userData)` | Import existing user | `Promise<User>` |
+| `createUser(username)` | Create a new user | `Promise<UserProfile>` |
+| `importUser(profile, identity?)` | Import existing user, with their private identity if they belong to this device | `Promise<UserProfile>` |
 | `setCurrentUser(user)` | Set active user | `Promise<void>` |
-| `getCurrentUser()` | Get active user | `User \| null` |
+| `getCurrentUser()` | Get active user | `UserProfile \| null` |
 | `startSession(userA, userB)` | Start 1:1 chat | `Promise<ChatSession>` |
 | `createGroup(name, members)` | Create group | `Promise<GroupSession>` |
 | `loadGroup(id)` | Load existing group | `Promise<GroupSession>` |
@@ -1576,8 +1580,8 @@ new ChatSDK(config: ChatSDKConfig)
 | `decryptMessage(message, user)` | Decrypt message | `Promise<string>` |
 | `getMessagesForUser(userId)` | Get user messages | `Promise<Message[]>` |
 | `getMessagesForGroup(groupId)` | Get group messages | `Promise<Message[]>` |
-| `listUsers()` | Get all users | `Promise<User[]>` |
-| `getUserById(id)` | Get user by ID | `Promise<User \| undefined>` |
+| `listUsers()` | Get all users | `Promise<UserProfile[]>` |
+| `getUserById(id)` | Get user by ID | `Promise<UserProfile \| undefined>` |
 | `listGroups()` | Get all groups | `Promise<Group[]>` |
 | `getConnectionState()` | Get connection state | `ConnectionState` |
 | `isConnected()` | Check if connected | `boolean` |
@@ -1595,7 +1599,7 @@ new ChatSDK(config: ChatSDKConfig)
 | `connection:state` | `ConnectionState` | Connection state changed |
 | `session:created` | `ChatSession` | Chat session created |
 | `group:created` | `GroupSession` | Group created |
-| `user:created` | `User` | User created |
+| `user:created` | `UserProfile` | User created |
 | `error` | `Error` | SDK error occurred |
 
 ---
@@ -1604,15 +1608,24 @@ new ChatSDK(config: ChatSDKConfig)
 
 ### 1. Secure Key Storage
 
-```typescript
-// ❌ DON'T: Store private keys in plaintext
-localStorage.setItem('privateKey', user.privateKey);
+`createUser()` saves the private key in the `keyStore` and returns only the public profile. Run the SDK on the user's device: if it runs on your server, the key store is on your server too.
 
-// ✅ DO: Encrypt private keys with user password
-import { encryptWithPassword } from './crypto';
-const encrypted = await encryptWithPassword(user.privateKey, userPassword);
-localStorage.setItem('encryptedKey', encrypted);
+| Key store | Use it for | Protection |
+|---|---|---|
+| `IndexedDBKeyStore` | Browsers (the rest of the SDK does not run in browsers yet, see [#11](https://github.com/bharath-arch/chatly-sdk/issues/11)) | AES-256-GCM under a non-extractable WebCrypto key |
+| `EncryptedFileKeyStore` | Node.js | AES-256-GCM under a key derived from a passphrase with scrypt |
+| `InMemoryKeyStore` | Tests and demos | None; keys are lost on exit |
+
+```typescript
+import { EncryptedFileKeyStore } from 'chatly-sdk';
+
+const keyStore = new EncryptedFileKeyStore({
+  directory: '/path/on/this/device',
+  passphrase, // From the user or a secret manager. It cannot be recovered.
+});
 ```
+
+For React Native, implement the `KeyStore` interface (`save`, `load`, `delete`) on top of the iOS Keychain or Android Keystore.
 
 ### 2. Use HTTPS/WSS
 
@@ -1665,12 +1678,13 @@ npm run test:coverage
 ### Example Test
 
 ```typescript
-import { ChatSDK, InMemoryUserStore } from 'chatly-sdk';
+import { ChatSDK, InMemoryUserStore, InMemoryKeyStore } from 'chatly-sdk';
 
 describe('ChatSDK', () => {
   it('should create and decrypt messages', async () => {
     const sdk = new ChatSDK({
       userStore: new InMemoryUserStore(),
+      keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
     });

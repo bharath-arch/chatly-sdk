@@ -5,16 +5,16 @@ export class PostgreSQLUserStore {
 
   async create(user) {
     await this.pool.query(
-      `INSERT INTO users (id, username, public_key, private_key) 
-       VALUES ($1, $2, $3, $4)`,
-      [user.id, user.username, user.publicKey, user.privateKey]
+      `INSERT INTO users (id, username, public_key) 
+       VALUES ($1, $2, $3)`,
+      [user.id, user.username, user.publicKey]
     );
     return user;
   }
 
   async findById(id) {
     const result = await this.pool.query(
-      `SELECT id, username, public_key as "publicKey", private_key as "privateKey" 
+      `SELECT id, username, public_key as "publicKey" 
        FROM users WHERE id = $1`,
       [id]
     );
@@ -32,7 +32,7 @@ export class PostgreSQLUserStore {
 
   async list() {
     const result = await this.pool.query(
-      `SELECT id, username, public_key as "publicKey", private_key as "privateKey" 
+      `SELECT id, username, public_key as "publicKey" 
        FROM users`
     );
     return result.rows;
