@@ -80,7 +80,7 @@ export class MessageQueue {
       logger.warn('Message failed', {
         messageId,
         attempts: queued.attempts,
-        error: error.message,
+        errorType: error.name,
       });
 
       // Remove if max retries exceeded
