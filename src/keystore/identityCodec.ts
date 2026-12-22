@@ -6,6 +6,11 @@ export function identityAad(userId: string): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(JSON.stringify(["chatly-keystore", 1, userId]));
 }
 
+/** Associated data that ties an encrypted secret to its owner, name and format. */
+export function secretAad(userId: string, name: string): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(JSON.stringify(["chatly-keystore-secret", 1, userId, name]));
+}
+
 export function encodeIdentity(identity: LocalIdentity): Uint8Array<ArrayBuffer> {
   const { userId, publicKey, privateKey } = identity;
   return new TextEncoder().encode(JSON.stringify({ userId, publicKey, privateKey }));

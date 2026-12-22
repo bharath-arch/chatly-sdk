@@ -1,0 +1,217 @@
+import type { KeyStore } from "../keystore/adapters.js";
+import type { ClaimedKeys, DeviceKeys, SignedKey } from "../models/deviceKeys.js";
+import type { KeyDirectoryAdapter } from "../stores/adapters.js";
+import { EncryptionError, SDKError, SessionError } from "../utils/errors.js";
+import { loadVodozemac, OlmAccount, verifySignature } from "./vodozemac/index.js";
+
+const ACCOUNT_SECRET = "olm-account";
+const RECORD_VERSION = 1;
+/** The previous fallback key stays usable until the next rotation. */
+const FALLBACK_KEY_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+/** What the key store holds. `account` is private: vodozemac's state, which is JSON text. */
+interface AccountRecord {
+  version: number;
+  account: string;
+  deviceKeys: DeviceKeys;
+  fallbackCreatedAt: number;
+}
+
+export interface PublishKeysOptions {
+  /**
+   * Replace an identity that another installation published. Contacts will see a new
+   * key, and messages already sent to the old one cannot be read here.
+   */
+  replaceIdentity?: boolean;
+}
+
+/** Verified keys for starting a session with a user. */
+export interface SessionKeys {
+  identityKey: string;
+  signingKey: string;
+  oneTimeKey: string;
+  /** True if the user had no one-time keys left */
+  usedFallbackKey: boolean;
+}
+
+// What each signature covers. The label keeps one kind of key from being passed off as
+// another, and the user ID and identity key keep it from being moved to someone else.
+type KeyKind = "identity" | "one-time" | "fallback";
+
+function signedContent(kind: KeyKind, userId: string, identityKey: string, key: string): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify([`chatly-${kind}-key`, 1, userId, identityKey, key])
+  );
+}
+
+const locks = new WeakMap<KeyStore, Map<string, Promise<unknown>>>();
+
+/**
+ * Run one task at a time per user, because each loads, changes and saves the same
+ * account. This does not cover other processes or browser tabs.
+ */
+function exclusively<T>(keyStore: KeyStore, userId: string, task: () => Promise<T>): Promise<T> {
+  const users = locks.get(keyStore) ?? new Map<string, Promise<unknown>>();
+  locks.set(keyStore, users);
+  const result = (users.get(userId) ?? Promise.resolve()).then(task);
+  const settled = result.catch(() => {}).then(() => {
+    if (users.get(userId) === settled) users.delete(userId);
+  });
+  users.set(userId, settled);
+  return result;
+}
+
+function sameDeviceKeys(a: DeviceKeys, b: DeviceKeys): boolean {
+  return (
+    a.identityKey === b.identityKey &&
+    a.signingKey === b.signingKey &&
+    a.signature === b.signature &&
+    a.fallbackKey?.key === b.fallbackKey.key &&
+    a.fallbackKey.signature === b.fallbackKey.signature
+  );
+}
+
+/**
+ * Publishes a user's public encryption keys, and fetches and checks other users'.
+ */
+export class DeviceKeyManager {
+  constructor(
+    private readonly keyStore: KeyStore,
+    private readonly directory: KeyDirectoryAdapter
+  ) {}
+
+  /**
+   * Create this device's encryption identity if needed, then upload whatever the
+   * directory is missing. Safe to repeat, for example on every start.
+   *
+   * Returns the number of one-time keys uploaded.
+   */
+  async publish(userId: string, options: PublishKeysOptions = {}): Promise<number> {
+    await loadVodozemac();
+    return exclusively(this.keyStore, userId, async () => {
+      const published = await this.directory.getDeviceKeys(userId);
+      const saved = await this.loadRecord(userId);
+      const isCurrent =
+        published !== undefined && published.identityKey === saved?.deviceKeys.identityKey;
+      if (published && !isCurrent && !options.replaceIdentity) {
+        throw new SessionError(
+          "Another installation already published encryption keys for this user. " +
+            "Pass replaceIdentity to replace them.",
+          { userId }
+        );
+      }
+
+      const account = saved
+        ? OlmAccount.fromSecretState(new TextEncoder().encode(saved.account))
+        : OlmAccount.create();
+      try {
+        const remaining = isCurrent ? await this.directory.countOneTimeKeys(userId) : 0;
+        const missing = Math.max(0, account.maxOneTimeKeys - remaining);
+        const oneTimeKeys = account
+          .generateOneTimeKeys(missing)
+          .map((key) => this.sign(account, "one-time", userId, key));
+
+        const rotate = !saved || Date.now() - saved.fallbackCreatedAt >= FALLBACK_KEY_MAX_AGE;
+        const deviceKeys = rotate ? this.createDeviceKeys(account, userId) : saved.deviceKeys;
+
+        if (missing > 0 || rotate) {
+          // Before uploading: a key must never be public without its private half being
+          // saved, nor be uploaded twice after a failure.
+          account.markKeysAsPublished();
+          await this.saveRecord(userId, {
+            version: RECORD_VERSION,
+            account: new TextDecoder("utf-8", { fatal: true }).decode(account.exportSecretState()),
+            deviceKeys,
+            fallbackCreatedAt: rotate ? Date.now() : saved.fallbackCreatedAt,
+          });
+        }
+
+        if (!published || !sameDeviceKeys(published, deviceKeys)) {
+          await this.directory.putDeviceKeys(deviceKeys);
+        }
+        if (oneTimeKeys.length > 0) {
+          await this.directory.addOneTimeKeys(userId, deviceKeys.identityKey, oneTimeKeys);
+        }
+        return oneTimeKeys.length;
+      } finally {
+        account.free();
+      }
+    });
+  }
+
+  /**
+   * Claim keys for starting a session with a user, and check every signature. This
+   * uses up one of their one-time keys.
+   */
+  async claim(userId: string): Promise<SessionKeys> {
+    await loadVodozemac();
+    const claimed = await this.directory.claimKeys(userId);
+    if (!claimed) {
+      throw new SessionError("This user has not published encryption keys", { userId });
+    }
+    try {
+      return verifyClaimedKeys(userId, claimed);
+    } catch (error) {
+      if (error instanceof SDKError) throw error;
+      throw new EncryptionError("The key directory returned malformed keys", { userId });
+    }
+  }
+
+  private createDeviceKeys(account: OlmAccount, userId: string): DeviceKeys {
+    const { identityKey, signingKey } = account;
+    return {
+      userId,
+      identityKey,
+      signingKey,
+      signature: account.sign(signedContent("identity", userId, identityKey, signingKey)),
+      fallbackKey: this.sign(account, "fallback", userId, account.generateFallbackKey()),
+    };
+  }
+
+  private sign(account: OlmAccount, kind: KeyKind, userId: string, key: string): SignedKey {
+    return { key, signature: account.sign(signedContent(kind, userId, account.identityKey, key)) };
+  }
+
+  private async saveRecord(userId: string, record: AccountRecord): Promise<void> {
+    const bytes = new TextEncoder().encode(JSON.stringify(record));
+    await this.keyStore.saveSecret(userId, ACCOUNT_SECRET, bytes);
+  }
+
+  private async loadRecord(userId: string): Promise<AccountRecord | undefined> {
+    const bytes = await this.keyStore.loadSecret(userId, ACCOUNT_SECRET);
+    if (!bytes) return undefined;
+    let record: AccountRecord | undefined;
+    try {
+      record = JSON.parse(new TextDecoder().decode(bytes)) as AccountRecord;
+    } catch {
+      // Reported below, without the parser's message, which can quote the input
+    }
+    if (record?.version !== RECORD_VERSION) {
+      throw new EncryptionError("The stored encryption account cannot be read", { userId });
+    }
+    return record;
+  }
+}
+
+/** The directory is not trusted, so check everything it returns. */
+function verifyClaimedKeys(userId: string, { deviceKeys, oneTimeKey }: ClaimedKeys): SessionKeys {
+  const { identityKey, signingKey, signature, fallbackKey } = deviceKeys;
+  if (deviceKeys.userId !== userId) {
+    throw new EncryptionError("The key directory returned another user's keys", { userId });
+  }
+  const check = (kind: KeyKind, signed: SignedKey) =>
+    verifySignature(signingKey, signedContent(kind, userId, identityKey, signed.key), signed.signature);
+
+  check("identity", { key: signingKey, signature });
+  if (oneTimeKey) {
+    check("one-time", oneTimeKey);
+  } else {
+    check("fallback", fallbackKey);
+  }
+  return {
+    identityKey,
+    signingKey,
+    oneTimeKey: (oneTimeKey ?? fallbackKey).key,
+    usedFallbackKey: !oneTimeKey,
+  };
+}

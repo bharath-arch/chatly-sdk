@@ -1,6 +1,7 @@
 import type { UserProfile, StoredUser } from "../models/user.js";
 import type { Message } from "../models/message.js";
 import type { Group } from "../models/group.js";
+import type { ClaimedKeys, DeviceKeys, SignedKey } from "../models/deviceKeys.js";
 
 /**
  * Stores public user profiles, usually on a server. Private keys never reach it;
@@ -25,4 +26,33 @@ export interface GroupStoreAdapter {
   create(group: Group): Promise<Group>;
   findById(id: string): Promise<Group | undefined>;
   list(): Promise<Group[]>;
+}
+
+/**
+ * Holds the signed public keys that let someone start an encrypted chat with a user
+ * who is offline. Usually backed by your server, and never holds private keys.
+ *
+ * The server must check who is calling: only a user may put or add their own keys.
+ * It should also rate-limit `claimKeys()`, which uses up a key on every call.
+ */
+export interface KeyDirectoryAdapter {
+  getDeviceKeys(userId: string): Promise<DeviceKeys | undefined>;
+
+  /**
+   * Store or replace a user's device keys. If `identityKey` changes, delete the
+   * user's one-time keys in the same transaction, because they belong to the old one.
+   */
+  putDeviceKeys(keys: DeviceKeys): Promise<void>;
+
+  /** Add one-time keys. Must fail if `identityKey` is not the user's current one. */
+  addOneTimeKeys(userId: string, identityKey: string, keys: SignedKey[]): Promise<void>;
+
+  countOneTimeKeys(userId: string): Promise<number>;
+
+  /**
+   * Return a user's device keys and remove one of their one-time keys. This must be
+   * atomic: two callers must never receive the same one-time key. When none are left,
+   * omit `oneTimeKey`, and the caller uses the fallback key.
+   */
+  claimKeys(userId: string): Promise<ClaimedKeys | undefined>;
 }

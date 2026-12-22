@@ -5,6 +5,7 @@ import type { Message } from "./models/message.js";
 import type { Group } from "./models/group.js";
 import type { MediaAttachment } from "./models/mediaTypes.js";
 import type {
+  KeyDirectoryAdapter,
   UserStoreAdapter,
   MessageStoreAdapter,
   GroupStoreAdapter,
@@ -15,10 +16,12 @@ import { ChatSession } from "./chat/ChatSession.js";
 import { GroupSession } from "./chat/GroupSession.js";
 import type { KeyStore } from "./keystore/adapters.js";
 import { generateIdentityKeyPair, isMatchingKeyPair } from "./crypto/keys.js";
+import { DeviceKeyManager } from "./crypto/deviceKeyManager.js";
+import type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
 import { generateUUID } from "./crypto/uuid.js";
 import { logger, LogLevel } from "./utils/logger.js";
 import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
-import { ConfigError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
+import { ConfigError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
 import { MessageQueue } from "./utils/messageQueue.js";
 import { EVENTS, ConnectionState } from "./constants.js";
 
@@ -27,6 +30,8 @@ export interface ChatSDKConfig {
   userStore: UserStoreAdapter;
   /** Private identities; must stay on the user's device */
   keyStore: KeyStore;
+  /** Signed public encryption keys; needed for `publishKeys()` */
+  keyDirectory?: KeyDirectoryAdapter;
   messageStore: MessageStoreAdapter;
   groupStore: GroupStoreAdapter;
   storageProvider?: StorageProvider;
@@ -239,6 +244,46 @@ export class ChatSDK extends EventEmitter {
         this.emit(EVENTS.ERROR, transportError);
         throw transportError;
       }
+    }
+  }
+
+  /**
+   * Publish the current user's public encryption keys, so that others can start an
+   * encrypted chat while this user is offline. Also tops up one-time keys that were
+   * used, so call it on every start and from time to time while running.
+   *
+   * Chats do not use these keys yet: 1:1 sessions move to them in issue #8.
+   *
+   * Returns the number of one-time keys uploaded.
+   */
+  async publishKeys(options: PublishKeysOptions = {}): Promise<number> {
+    const { keyDirectory, keyStore } = this.config;
+    if (!keyDirectory) {
+      throw new ConfigError('publishKeys() needs a keyDirectory in the ChatSDK config');
+    }
+    if (!this.currentUser) {
+      throw new SessionError('No current user set. Call setCurrentUser() first.');
+    }
+
+    const userId = this.currentUser.id;
+    try {
+      if (!(await keyStore.load(userId))) {
+        throw new SessionError('No private identity for this user on this device', { userId });
+      }
+      const uploaded = await new DeviceKeyManager(keyStore, keyDirectory).publish(userId, options);
+      logger.info('Encryption keys published', { userId, uploaded });
+      return uploaded;
+    } catch (error) {
+      const publishError = error instanceof SDKError
+        ? error
+        : new StorageError(
+            'Failed to publish encryption keys',
+            true,
+            { userId, error: error instanceof Error ? error.message : String(error) }
+          );
+      logger.error('Publishing encryption keys failed', publishError);
+      this.emit(EVENTS.ERROR, publishError);
+      throw publishError;
     }
   }
 
@@ -703,6 +748,7 @@ export * from "./stores/adapters.js";
 export * from "./stores/memory/userStore.js";
 export * from "./stores/memory/messageStore.js";
 export * from "./stores/memory/groupStore.js";
+export * from "./stores/memory/keyDirectory.js";
 export * from "./keystore/adapters.js";
 export * from "./keystore/memoryKeyStore.js";
 export * from "./keystore/encryptedFileKeyStore.js";
@@ -711,6 +757,8 @@ export * from "./transport/adapters.js";
 export * from "./transport/memoryTransport.js";
 export * from "./transport/websocketClient.js";
 export * from "./models/user.js";
+export * from "./models/deviceKeys.js";
+export type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
 export * from "./models/message.js";
 export * from "./models/group.js";
 export * from "./models/mediaTypes.js";

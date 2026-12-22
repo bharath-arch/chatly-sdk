@@ -102,8 +102,9 @@ export class OlmAccount {
   }
 
   /**
-   * Generate one-time keys and return every key not yet marked as published. Save
-   * the account, upload the keys, then call `markKeysAsPublished()`.
+   * Generate one-time keys and return every key not yet marked as published. Call
+   * `markKeysAsPublished()` and save the account before uploading them: if an upload
+   * fails halfway, uploading the same keys again could hand one out twice.
    */
   generateOneTimeKeys(count: number): string[] {
     return call("generate one-time keys", () => {
@@ -112,6 +113,18 @@ export class OlmAccount {
       }
       this.inner.generateOneTimeKeys(count);
       return this.inner.unpublishedOneTimeKeys();
+    });
+  }
+
+  /**
+   * Replace the key that is handed out when no one-time keys are left. Messages to
+   * the previous fallback key stay readable until the next replacement.
+   */
+  generateFallbackKey(): string {
+    return call("generate fallback key", () => {
+      const key = this.inner.generateFallbackKey();
+      if (!key) throw new Error("no fallback key was created");
+      return key;
     });
   }
 
