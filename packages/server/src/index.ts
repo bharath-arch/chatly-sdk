@@ -1,5 +1,6 @@
 export { ChatServer } from "./server.js";
 export type { Authenticated, ChatServerOptions } from "./server.js";
+export type { Cluster } from "./cluster.js";
 export type { KeyDirectory } from "./keys.js";
 export type { RateLimits } from "./limits.js";
 export { InMemoryQueue, QueueFullError } from "./queue.js";
