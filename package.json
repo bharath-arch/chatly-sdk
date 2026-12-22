@@ -6,6 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsup src/index.ts --dts --format esm",
+    "build:wasm": "node scripts/build-wasm.mjs",
     "start": "ts-node src/index.ts",
     "test": "jest",
     "test:watch": "jest --watch",
