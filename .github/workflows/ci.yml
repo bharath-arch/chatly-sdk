@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: ['2.0.0']
+    branches: [main]
   # New vulnerabilities are found in code that did not change
   schedule:
     - cron: '17 5 * * 1'

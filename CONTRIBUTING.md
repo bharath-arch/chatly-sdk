@@ -552,7 +552,7 @@ Releases are published by GitHub, not from someone's computer, so that npm can s
 ### Every release
 
 1. In a pull request, set the version in `package.json`, and rename the section in `CHANGELOG.md` to `## chatly-sdk 3.0.0`.
-2. After merging, publish a GitHub release with the tag `v3.0.0`.
+2. After merging, publish a GitHub release from `main` with the tag `v3.0.0`.
 3. The workflow checks that the tag, version and changelog agree, runs all checks, and publishes.
 
 A version such as `3.0.0-beta.1` is published under the npm tag `beta`, so that `npm install chatly-sdk` does not pick it up.
