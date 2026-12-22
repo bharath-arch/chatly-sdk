@@ -95,6 +95,21 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 npm install chatly-sdk
 ```
 
+| Import | Contents | Runs in |
+|---|---|---|
+| `chatly-sdk` | Everything except the two below | Node.js 22+, Chrome, Firefox |
+| `chatly-sdk/node` | `EncryptedFileKeyStore`, `LocalStorageProvider` | Node.js 22+ |
+| `chatly-sdk/s3` | `S3StorageProvider`; also run `npm install @aws-sdk/client-s3` | Wherever the AWS SDK does |
+| `chatly-sdk/browser` | The same as `chatly-sdk`, as one file for pages without a bundler | Chrome, Firefox |
+
+ES modules and CommonJS (`require`) both work. In browsers:
+
+- Use `IndexedDBKeyStore`. Several tabs can share it.
+- The page must be served over HTTPS, or from `localhost`, because browsers offer their cryptography only there.
+- A Content Security Policy must allow `script-src 'wasm-unsafe-eval'`, because the encryption is compiled to WebAssembly. This does not allow `eval()`.
+
+**React Native is not supported yet.** The SDK needs WebAssembly, `crypto.subtle` and `crypto.getRandomValues`, and has not been tested there. See [#11](https://github.com/bharath-arch/chatly-sdk/issues/11).
+
 ---
 
 ## 🏗️ Architecture
@@ -187,6 +202,7 @@ import {
   InMemoryGroupStore,
   LogLevel 
 } from 'chatly-sdk';
+import { LocalStorageProvider } from 'chatly-sdk/node';
 
 // Initialize SDK
 const sdk = new ChatSDK({
@@ -399,7 +415,7 @@ To prevent database bloat, large media files are automatically offloaded to a st
 Store files on the server's local filesystem:
 
 ```typescript
-import { LocalStorageProvider } from 'chatly-sdk';
+import { LocalStorageProvider } from 'chatly-sdk/node';
 
 const storage = new LocalStorageProvider('./uploads');
 const sdk = new ChatSDK({ storageProvider: storage, ... });
@@ -409,7 +425,7 @@ const sdk = new ChatSDK({ storageProvider: storage, ... });
 Store files in an S3 bucket:
 
 ```typescript
-import { S3StorageProvider } from 'chatly-sdk';
+import { S3StorageProvider } from 'chatly-sdk/s3'; // npm install @aws-sdk/client-s3
 
 const storage = new S3StorageProvider({
   region: 'us-east-1',
@@ -1657,12 +1673,12 @@ new ChatSDK(config: ChatSDKConfig)
 
 | Key store | Use it for | Protection |
 |---|---|---|
-| `IndexedDBKeyStore` | Browsers (the rest of the SDK does not run in browsers yet, see [#11](https://github.com/bharath-arch/chatly-sdk/issues/11)) | AES-256-GCM under a non-extractable WebCrypto key |
+| `IndexedDBKeyStore` | Browsers | AES-256-GCM under a non-extractable WebCrypto key |
 | `EncryptedFileKeyStore` | Node.js | AES-256-GCM under a key derived from a passphrase with scrypt |
 | `InMemoryKeyStore` | Tests and demos | None; keys are lost on exit |
 
 ```typescript
-import { EncryptedFileKeyStore } from 'chatly-sdk';
+import { EncryptedFileKeyStore } from 'chatly-sdk/node';
 
 const keyStore = new EncryptedFileKeyStore({
   directory: '/path/on/this/device',
@@ -1670,7 +1686,7 @@ const keyStore = new EncryptedFileKeyStore({
 });
 ```
 
-For React Native, implement the `KeyStore` interface on top of the iOS Keychain or Android Keystore.
+For anything else, implement the `KeyStore` interface.
 
 #### Message encryption (v3.0)
 
@@ -1702,7 +1718,7 @@ try {
 - **A contact's identity is trusted on first use.** A dishonest server can impersonate someone from the first message, unless you [verify the contact](#verify-contacts-and-group-members-v30).
 - **Receipts are encrypted messages too.** The server sees that something was sent back, but not what. Events are not repeated, so save them in your handler. A read receipt can arrive without a delivery receipt, and implies it.
 - **Sort a conversation by `timestamp`.** It is later than that of every message the sender had seen, so replies follow what they answer.
-- **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's state, which breaks sessions and can reuse message keys.
+- **Do not run two processes on the same key store.** They can overwrite each other's state, which breaks sessions and can reuse message keys. Browser tabs are fine with `IndexedDBKeyStore`; your own `KeyStore` needs a `lockName` for that.
 - **2.x messages** are refused unless you set `readLegacyMessages: true`. See the [migration guide](./docs/migration-v2-to-v3.md).
 
 #### Verify contacts and group members (v3.0)

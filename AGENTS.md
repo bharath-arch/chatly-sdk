@@ -12,9 +12,9 @@ Context and rules for AI coding agents (Claude Code, Cursor, GitHub Copilot, Cod
 
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
-- **Module format**: ESM only (`"type": "module"`, `module: nodenext`). Relative imports use the `.js` extension.
-- **Runtime**: Node.js 22 or newer. The crypto uses Node's `crypto` module (`createECDH`, `pbkdf2Sync`), and [`src/storage/localStorage.ts`](src/storage/localStorage.ts) uses `node:fs` / `node:path` (re-exported from [`src/index.ts`](src/index.ts)), so it does not run in browsers yet ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
-- **Crypto**: Olm (1:1) and Megolm (groups) via vodozemac; AES-256-GCM for media; ECDH P-256 only to read 2.x messages ([`src/crypto/`](src/crypto/))
+- **Module format**: the source is ESM (`"type": "module"`, `module: nodenext`), and is built as ESM, CommonJS and one browser file ([`tsup.config.ts`](tsup.config.ts)). Relative imports use the `.js` extension.
+- **Runtime**: Node.js 22 or newer, Chrome and Firefox. Everything reachable from [`src/index.ts`](src/index.ts) must run in browsers: use `crypto.subtle` and `Uint8Array`, not Node's `crypto` or `Buffer` (lint checks this). Node-only code belongs in [`src/node.ts`](src/node.ts), and AWS code in [`src/s3.ts`](src/s3.ts).
+- **Crypto**: Olm (1:1) and Megolm (groups) via vodozemac; AES-256-GCM for media; ECDH P-256 only to read 2.x messages (`legacy.ts`) ([`src/crypto/`](src/crypto/))
 - **Build**: `tsup` → `dist/` (ESM + `.d.ts`)
 - **Tests**: Jest + `ts-jest` ([`jest.config.cjs`](jest.config.cjs), [`tsconfig.test.json`](tsconfig.test.json)), 70% coverage threshold
 - **Runtime dependencies**: `@aws-sdk/client-s3` (media storage), `buffer`, `events`
@@ -27,9 +27,10 @@ Context and rules for AI coding agents (Claude Code, Cursor, GitHub Copilot, Cod
 chatly-sdk/
 ├── src/
 │   ├── index.ts              # ChatSDK class: the public entry point
+│   ├── node.ts, s3.ts        # Entry points for Node-only and AWS code
 │   ├── constants.ts          # Enums and defaults
-│   ├── chat/                 # ChatSession (1:1), GroupSession
-│   ├── crypto/               # e2e.ts (2.x keys, read only), group.ts, keys.ts, utils.ts, uuid.ts
+│   ├── chat/                 # ChatSession (1:1), GroupSession, outbox, receipts, group members
+│   ├── crypto/               # Messengers, keys, safety numbers, media; legacy.ts reads 2.x messages
 │   │   └── vodozemac/        # Internal boundary around Olm/Megolm (index.ts); generated/ is build output
 │   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)
 │   ├── keystore/             # KeyStore interface + memory, encrypted file, IndexedDB (private keys)
@@ -37,7 +38,7 @@ chatly-sdk/
 │   ├── storage/              # Media storage providers: S3, local
 │   ├── stores/               # Store adapter interfaces (adapters.ts) + in-memory implementations
 │   ├── transport/            # Transport interface, WebSocket client, in-memory transport
-│   └── utils/                # errors, logger, validation, messageQueue, mediaUtils
+│   └── utils/                # errors, logger, validation, mediaUtils
 ├── test/                     # Jest tests (*.test.ts)
 ├── examples/                 # Runnable examples (01-basic-chat … 08-customer-support)
 ├── docs/
@@ -45,7 +46,7 @@ chatly-sdk/
 │   └── agents/               # Guides for AI agents (see section 7)
 ├── packages/server/          # @chatly/server: the WebSocket relay server (npm workspace)
 ├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
-├── scripts/                  # build-wasm.mjs, check-packages.mjs, check-release.mjs
+├── scripts/                  # build-wasm.mjs, check-packages.mjs, check-browsers.mjs, check-release.mjs
 ├── dist/                     # Build output (not committed)
 ├── AGENTS.md                 # This file
 ├── SECURITY.md               # Vulnerability reporting + threat model
@@ -71,7 +72,7 @@ Run from the repo root.
 | `npm run build:server` | Build `packages/server/dist/` (not committed) |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed packages (`node scripts/check-packages.mjs`, after building), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed packages (`node scripts/check-packages.mjs`, after building), chats in Chrome and Firefox (`node scripts/check-browsers.mjs`), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
 
 ---
 

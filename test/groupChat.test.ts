@@ -9,8 +9,7 @@ import {
   ValidationError,
 } from '../src/index.js';
 import type { ChatSDKConfig, MediaAttachment, Message } from '../src/index.js';
-import { encryptMessage } from '../src/crypto/e2e.js';
-import { deriveGroupKey } from '../src/crypto/group.js';
+import { deriveGroupKey, encryptMessage } from './helpers/legacy2x.js';
 import { OlmMessenger } from '../src/crypto/olmMessenger.js';
 import { MegolmOutboundSession } from '../src/crypto/vodozemac/index.js';
 import { memoryStorage, newServer, newUser, reinstall } from './helpers/devices.js';
@@ -65,7 +64,7 @@ describe('group messages', () => {
     const message = await send(alice, 'TOP SECRET');
 
     await expect(read(mallory, message)).rejects.toThrow(SessionError);
-    const key = deriveGroupKey(group.id).key;
+    const key = deriveGroupKey(group.id).toString('base64');
     const stored = JSON.stringify([message, open(message), await server.messageStore.listByGroup(group.id)]);
     expect(stored).not.toContain('SECRET');
     expect(stored).not.toContain(key);
@@ -464,7 +463,7 @@ describe('group media', () => {
 describe('2.x group messages', () => {
   const legacy = (groupId: string, senderId: string): Message => ({
     id: 'old', senderId, groupId, timestamp: 1, type: 'text',
-    ...encryptMessage('old message', Buffer.from(deriveGroupKey(groupId).key, 'base64')),
+    ...encryptMessage('old message', deriveGroupKey(groupId)),
   });
 
   it('are refused by default, and readable when allowed', async () => {

@@ -22,6 +22,15 @@ export default tseslint.config(
     },
   },
   {
+    // The main package must also work in browsers
+    files: ['src/**/*.ts'],
+    ignores: ['src/node.ts', 'src/keystore/encryptedFileKeyStore.ts', 'src/storage/localStorage.ts'],
+    rules: {
+      'no-restricted-globals': ['error', 'Buffer', 'process', 'global', 'require', '__dirname'],
+      '@typescript-eslint/no-restricted-imports': ['error', { paths: ['fs', 'path', 'crypto', 'buffer'], patterns: ['node:*'] }],
+    },
+  },
+  {
     // The SDK logs through the logger, which can be turned off
     files: ['src/**/*.ts'],
     ignores: ['src/utils/logger.ts'],
@@ -37,6 +46,11 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    // Parts of it run in the page
+    files: ['scripts/check-browsers.mjs'],
+    languageOptions: { globals: { URL: 'readonly', window: 'readonly', chat: 'readonly', start: 'readonly', events: 'readonly', received: 'readonly', groupStore: 'readonly', sdk: 'readonly' } },
   },
   {
     files: ['**/*.cjs', '**/*.mjs', 'scripts/**'],

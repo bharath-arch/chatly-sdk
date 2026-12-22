@@ -1,5 +1,5 @@
 import { EncryptionError } from "../utils/errors.js";
-import { base64ToBuffer, bufferToBase64 } from "./utils.js";
+import { base64ToBytes, bytesToBase64 } from "./utils.js";
 
 /** Everything needed to decrypt a file. Secret: send it only inside an encrypted message. */
 export interface MediaKey {
@@ -24,7 +24,7 @@ function associatedData({ messageId, senderId, recipientId }: MediaContext): Uin
 }
 
 export async function sha256(data: Uint8Array<ArrayBuffer>): Promise<string> {
-  return bufferToBase64(Buffer.from(await crypto.subtle.digest("SHA-256", data)));
+  return bytesToBase64(await crypto.subtle.digest("SHA-256", data));
 }
 
 /** Encrypt a file with AES-256-GCM under a new random key that is never used again. */
@@ -43,10 +43,10 @@ export async function encryptMedia(
     )
   );
   return {
-    ciphertext: bufferToBase64(Buffer.from(ciphertext)),
+    ciphertext: bytesToBase64(ciphertext),
     mediaKey: {
-      key: bufferToBase64(Buffer.from(rawKey)),
-      iv: bufferToBase64(Buffer.from(iv)),
+      key: bytesToBase64(rawKey),
+      iv: bytesToBase64(iv),
       hash: await sha256(ciphertext),
     },
   };
@@ -58,14 +58,14 @@ export async function decryptMedia(
   context: MediaContext
 ): Promise<string> {
   try {
-    const bytes = new Uint8Array(base64ToBuffer(ciphertext));
+    const bytes = base64ToBytes(ciphertext);
     if ((await sha256(bytes)) !== mediaKey.hash) throw new Error("hash mismatch");
-    const rawKey = new Uint8Array(base64ToBuffer(mediaKey.key));
+    const rawKey = base64ToBytes(mediaKey.key);
     const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
     const plaintext = await crypto.subtle.decrypt(
       {
         name: "AES-GCM",
-        iv: new Uint8Array(base64ToBuffer(mediaKey.iv)),
+        iv: base64ToBytes(mediaKey.iv),
         additionalData: associatedData(context),
       },
       key,

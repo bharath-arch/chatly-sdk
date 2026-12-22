@@ -11,12 +11,12 @@ export interface StorageProvider {
 
   /**
    * Upload data to storage
-   * @param data Base64 encoded data or Buffer
+   * @param data Base64 encoded data, or bytes
    * @param filename Desired filename or path
    * @param mimeType MIME type of the file
    */
   upload(
-    data: string | Buffer,
+    data: string | Uint8Array,
     filename: string,
     mimeType: string
   ): Promise<StorageUploadResult>;

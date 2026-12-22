@@ -8,6 +8,12 @@ import type { LocalIdentity } from "../models/user.js";
  * nothing is stored; if something is stored but cannot be read, they must throw.
  */
 export interface KeyStore {
+  /**
+   * Set this if several browser tabs can use the same data. It names the lock that keeps
+   * them from changing it at once, so it must be the same in every tab, and different for
+   * other data. Without it, only one tab or process may use a key store at a time.
+   */
+  readonly lockName?: string;
   save(identity: LocalIdentity): Promise<void>;
   load(userId: string): Promise<LocalIdentity | undefined>;
   /** Delete the identity and every secret of a user. */

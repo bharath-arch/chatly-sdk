@@ -1,11 +1,11 @@
 import {
   ChatSDK,
-  EncryptedFileKeyStore,
   InMemoryKeyDirectory,
   InMemoryUserStore,
   InMemoryMessageStore,
   InMemoryGroupStore,
 } from "../src/index.js";
+import { EncryptedFileKeyStore } from "../src/node.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
