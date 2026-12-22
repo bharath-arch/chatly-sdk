@@ -78,7 +78,10 @@ export interface ChatServerOptions {
   /** How often to check that connections are alive, in ms. Default: 30 seconds. */
   heartbeatInterval?: number;
 
-  /** Called when one of the functions above or the queue fails. Default: `console.error`. */
+  /**
+   * Called when one of the functions above or the queue fails. Default: writes the
+   * type and location of the error, but not its text, which can contain user data.
+   */
   onError?: (error: unknown) => void;
 }
 
@@ -566,6 +569,17 @@ export class ChatServer {
 
   private report(error: unknown): void {
     if (this.options.onError) this.options.onError(error);
-    else console.error("[ChatServer]", error);
+    else console.error("[ChatServer]", describeError(error));
   }
+}
+
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error;
+  const { code } = error as { code?: unknown };
+  const locations = (error.stack ?? "")
+    .replace(error.message, "") // The first lines of a stack repeat the text
+    .split("\n")
+    .filter((line) => /^\s+at .+:\d+:\d+\)?$/.test(line));
+  const label = typeof code === "string" || typeof code === "number" ? `${error.name} (${code})` : error.name;
+  return [label, ...locations].join("\n");
 }
