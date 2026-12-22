@@ -70,7 +70,8 @@ const inboundSecret = (groupId: string, senderId: string, sessionId: string) =>
 
 /** Whether a ciphertext uses the current group format, as opposed to the 2.x one. */
 export function isMegolmCiphertext(ciphertext: string): boolean {
-  return ciphertext.startsWith(WIRE_PREFIX);
+  // Comes from the server, so it can be anything
+  return typeof ciphertext === "string" && ciphertext.startsWith(WIRE_PREFIX);
 }
 
 function toWire(message: WireMessage): string {
