@@ -7,7 +7,7 @@ The evidence-based PR description standard for AI coding agents working in **cha
 ## Core rules
 
 1. **Never fabricate evidence.** Every test count, commit SHA, command output and `git diff --stat` claim must come from commands actually run in the session. Anything not run goes under `## Not checked`.
-2. **Name the base branch** (normally the default branch, `2.0.0`) and cite short SHAs when comparing.
+2. **Name the base branch** (normally the default branch, `main`) and cite short SHAs when comparing.
 3. **Keep every section.** If a section has nothing to report (no API change, no migration), say so explicitly.
 4. **Reference exact paths and symbols**, e.g. `src/crypto/olmMessenger.ts:decrypt`.
 5. **Link the issue** with `Closes #<n>`.
