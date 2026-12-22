@@ -624,7 +624,7 @@ const server = await ChatServer.start({
 });
 ```
 
-It has no rate limits yet ([#15](https://github.com/bharath-arch/chatly-sdk/issues/15)), and keeps waiting messages in memory unless you give it a queue. [Example 04](./examples/04-live-chat) runs it with two users.
+It has [rate limits](./packages/server/README.md#rate-limits), and keeps waiting messages in memory unless you give it a queue. Behind a reverse proxy, set `clientAddress`. [Example 04](./examples/04-live-chat) runs it with two users.
 
 ---
 

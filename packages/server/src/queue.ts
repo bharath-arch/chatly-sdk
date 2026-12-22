@@ -28,14 +28,22 @@ export class InMemoryQueue implements MessageQueue {
   private readonly users = new Map<string, Map<string, RelayMessage>>();
   private readonly maxPerUser: number;
   private readonly maxTotalSize: number;
+  private readonly maxSizePerSender: number;
+  private readonly senderSizes = new Map<string, number>();
   private totalSize = 0;
   /** How many queues hold each message, because a group message is stored only once */
   private readonly references = new Map<RelayMessage, number>();
 
-  /** `maxTotalSize` is in characters of message content, over all users. */
-  constructor(options: { maxPerUser?: number; maxTotalSize?: number } = {}) {
+  /**
+   * Sizes are in characters of message content. `maxSizePerSender` keeps one sender from
+   * using up the space for everyone.
+   */
+  constructor(
+    options: { maxPerUser?: number; maxTotalSize?: number; maxSizePerSender?: number } = {}
+  ) {
     this.maxPerUser = options.maxPerUser ?? 10_000;
     this.maxTotalSize = options.maxTotalSize ?? 256 * 1024 * 1024;
+    this.maxSizePerSender = options.maxSizePerSender ?? 16 * 1024 * 1024;
   }
 
   async add(userId: string, message: RelayMessage): Promise<void> {
@@ -44,13 +52,19 @@ export class InMemoryQueue implements MessageQueue {
     if (messages.has(key)) return;
     const references = this.references.get(message) ?? 0;
     const size = references === 0 ? sizeOf(message) : 0;
-    if (messages.size >= this.maxPerUser || this.totalSize + size > this.maxTotalSize) {
+    const senderSize = this.senderSizes.get(message.senderId) ?? 0;
+    if (
+      messages.size >= this.maxPerUser ||
+      this.totalSize + size > this.maxTotalSize ||
+      senderSize + size > this.maxSizePerSender
+    ) {
       throw new QueueFullError();
     }
     messages.set(key, message);
     this.users.set(userId, messages);
     this.references.set(message, references + 1);
     this.totalSize += size;
+    this.senderSizes.set(message.senderId, senderSize + size);
   }
 
   async list(userId: string): Promise<RelayMessage[]> {
@@ -68,7 +82,11 @@ export class InMemoryQueue implements MessageQueue {
       this.references.set(message, references);
     } else {
       this.references.delete(message);
-      this.totalSize -= sizeOf(message);
+      const size = sizeOf(message);
+      this.totalSize -= size;
+      const senderSize = this.senderSizes.get(senderId)! - size;
+      if (senderSize > 0) this.senderSizes.set(senderId, senderSize);
+      else this.senderSizes.delete(senderId);
     }
     if (messages.size === 0) this.users.delete(userId);
   }
@@ -79,6 +97,6 @@ export function keyOf(senderId: string, messageId: string): string {
 }
 
 /** Includes a fixed amount for the fields, so that tiny messages count too. */
-function sizeOf(message: RelayMessage): number {
+export function sizeOf(message: RelayMessage): number {
   return 1024 + message.ciphertext.length + (message.media?.data?.length ?? 0);
 }

@@ -3,7 +3,7 @@
 A WebSocket relay server for [`chatly-sdk`](../../README.md). It delivers encrypted messages between signed-in users and keeps them until each recipient confirms them. It never has the keys to read them.
 
 > [!WARNING]
-> Beta. It has no rate limits yet ([#15](https://github.com/bharath-arch/chatly-sdk/issues/15)) and runs as a single process ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16)). Do not expose it to the internet without limits in front of it.
+> Beta. It runs as a single process ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16)), and has not had an external security review.
 
 ## Usage
 
@@ -54,11 +54,37 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
 | `queue` | Where waiting messages are kept | In memory |
+| `limits` | Rate limits, see below | See below |
+| `clientAddress(request)` | The address a connection came from. **Set this behind a proxy.** | The address of the socket |
 | `maxFrameSize` | Largest frame in bytes | 1 MiB |
 | `authTimeout`, `heartbeatInterval` | In milliseconds | 10 s, 30 s |
 | `onError(error)` | Called when one of your functions or the queue fails | `console.error` |
 
 `server.disconnectUser(userId)` closes a user's connections, for example after they sign out. `server.isOnline(userId)` and `server.close()` do what they say.
+
+## Rate limits
+
+Pass `limits` to change some of these. `Infinity` turns one off.
+
+| Limit | Default | Going over it |
+|---|---|---|
+| `messagesPerSecond`, `messageBurst` | 10, at once 100, per user | The message is refused with a time to wait. `WebSocketClient` waits and tries again by itself. |
+| `bytesPerSecond`, `byteBurst` | 512 KiB, at once 8 MiB, per user | The same |
+| `requestsPerSecond`, `requestBurst` | 50, at once 200, per connection | The connection is slowed down |
+| `connectionsPerUser` | 10 | The new connection is closed |
+| `connectsPerSecond`, `connectBurst` | 1, at once 60, per address | The new connection gets HTTP 429 |
+
+A group message counts once, however many members there are. Confirming a delivered message is free.
+
+**Behind a reverse proxy**, every connection seems to come from the proxy. The server does not limit local addresses, so that a proxy on your network does not lock everyone out, which also means there is no limit per address until you say where to find the real one:
+
+```typescript
+clientAddress: (request) => request.headers['x-real-ip'] as string,
+```
+
+Only use a header that your proxy always overwrites; otherwise a client can invent addresses. If your proxy connects from a public address, such as a CDN, this setting is required, or its users share one limit.
+
+These limits stop one user or address from overloading the server. They do not stop a distributed attack; use your hosting provider's protection for that. They count within one process.
 
 ## What the server guarantees
 
@@ -69,7 +95,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 
 ## Before production
 
-**Waiting messages are kept in memory, so a restart loses them.** Implement `MessageQueue` on your database or Redis:
+**Waiting messages are kept in memory, so a restart loses them.** Implement `MessageQueue` on your database or Redis, with a limit on how much may wait, as `InMemoryQueue` has per recipient, per sender and in total:
 
 ```typescript
 interface MessageQueue {
