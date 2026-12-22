@@ -19,7 +19,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 ## ✨ Features
 
 ### 🔐 Security
-- **Message Encryption** - ECDH (P-256) + AES-256-GCM (beta, see warning above)
+- **Message Encryption** - Olm sessions for 1:1 chats, AES-256-GCM for media and groups (beta, see warning above)
 - **Per-User Identity Keys** - Unique cryptographic identity
 - **Session-Based Encryption** - Encrypted 1:1 and group messaging
 - **Input Validation** - Protection against injection attacks
@@ -75,7 +75,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 - Support for caching layers
 
 ### 5. **Encryption (Beta)**
-- Message encryption using ECDH (P-256) + AES-256-GCM, with known issues tracked in the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24)
+- Olm sessions for 1:1 chats and AES-256-GCM for media and groups, with known issues tracked in the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24)
 - Per-user cryptographic identity keys
 - Session-based encryption for 1:1 and group chats
 - Input validation to prevent injection attacks
@@ -134,7 +134,7 @@ npm install chatly-sdk
 Alice                    SDK                     Bob
   │                       │                       │
   ├─ sendMessage() ──────▶│                       │
-  │                       ├─ encrypt(ECDH+AES) ──▶│
+  │                       ├─ encrypt (Olm) ──────▶│
   │                       ├─ store message ──────▶│
   │                       ├─ queue if offline ───▶│
   │                       ├─ send via transport ─▶│──────▶ WebSocket
@@ -144,7 +144,7 @@ Alice                    SDK                     Bob
   │                       ├─ store message ──────▶│
   │                       │                       │
   │                       │                       ├─ decryptMessage()
-  │                       │◀─ decrypt(ECDH+AES) ─┤
+  │                       │◀─ decrypt (Olm) ──────┤
   │                       │                       │
   │                       ├─ "Hello Bob!" ───────▶│
 ```
@@ -183,6 +183,7 @@ import {
   ChatSDK, 
   InMemoryUserStore, 
   InMemoryKeyStore,
+  InMemoryKeyDirectory,
   InMemoryMessageStore, 
   InMemoryGroupStore,
   LogLevel 
@@ -192,6 +193,7 @@ import {
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
   keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
+  keyDirectory: new InMemoryKeyDirectory(),
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
   storageProvider: new LocalStorageProvider('./uploads'), // Optional: S3 or Local
@@ -425,7 +427,7 @@ const sdk = new ChatSDK({ storageProvider: storage, ... });
 
 All media files are **encrypted before upload**:
 
-1. **Double Encryption**: File data and captions are encrypted separately with unique IVs.
+1. **Separate Encryption**: In 1:1 chats each file has its own random key, sent inside the encrypted message with its name, type and thumbnail. Groups use the group key and do not hide those details yet ([#10](https://github.com/bharath-arch/chatly-sdk/issues/10)).
 2. **Offloading**: Encrypted data is sent to the `StorageProvider`, leaving only a small reference in the database.
 3. **Automatic Management**: The SDK automatically downloads and decrypts media when needed.
 4. **Cleanup**: Deleting a message automatically triggers deletion of the remote file.
@@ -437,10 +439,9 @@ All media files are **encrypted before upload**:
   "type": "media",
   "media": {
     "storage": "s3",
-    "storageKey": "session_id/unique-file-name.jpg",
-    "iv": "media_specific_iv",
+    "storageKey": "session_id/random-id",
     "data": undefined, // Raw data is removed from DB
-    "metadata": { ... }
+    "metadata": { ... } // Placeholders until decrypted (1:1 chats)
   }
 }
 ```
@@ -569,6 +570,7 @@ const transport = new WebSocketClient('wss://your-server.com/ws');
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
   keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
+  keyDirectory: new InMemoryKeyDirectory(),
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
   transport, // Add transport
@@ -896,6 +898,7 @@ const pool = new Pool({
 const sdk = new ChatSDK({
   userStore: new PostgreSQLUserStore(pool),
   keyStore, // Private keys stay on the device; see "Secure Key Storage"
+  keyDirectory, // Signed public keys
   messageStore: new PostgreSQLMessageStore(pool),
   groupStore: new PostgreSQLGroupStore(pool),
 });
@@ -1072,6 +1075,7 @@ await db.collection('users').createIndex({ username: 1 }, { unique: true });
 const sdk = new ChatSDK({
   userStore: new MongoDBUserStore(db.collection('users')),
   keyStore, // Private keys stay on the device; see "Secure Key Storage"
+  keyDirectory, // Signed public keys
   messageStore: new MongoDBMessageStore(db.collection('messages')),
   groupStore: new MongoDBGroupStore(db.collection('groups')),
 });
@@ -1187,6 +1191,7 @@ const pool = mysql.createPool({
 const sdk = new ChatSDK({
   userStore: new MySQLUserStore(pool),
   keyStore, // Private keys stay on the device; see "Secure Key Storage"
+  keyDirectory, // Signed public keys
   messageStore: new MySQLMessageStore(pool),
   groupStore: new MySQLGroupStore(pool),
 });
@@ -1263,6 +1268,7 @@ await redis.connect();
 const sdk = new ChatSDK({
   userStore: new CachedUserStore(new PostgreSQLUserStore(pool), redis),
   keyStore, // Private keys stay on the device; see "Secure Key Storage"
+  keyDirectory, // Signed public keys
   messageStore: new PostgreSQLMessageStore(pool),
   groupStore: new PostgreSQLGroupStore(pool),
 });
@@ -1368,6 +1374,7 @@ export function SDKProvider({ children }: { children: React.ReactNode }) {
   const [sdk] = useState(() => new ChatSDK({
     userStore: new InMemoryUserStore(),
     keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
+    keyDirectory: new InMemoryKeyDirectory(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     transport: new WebSocketClient('wss://your-server.com/ws'),
@@ -1560,7 +1567,8 @@ new ChatSDK(config: ChatSDKConfig)
 **Config Options:**
 - `userStore: UserStoreAdapter` - Public user profile storage adapter
 - `keyStore: KeyStore` - Private key storage on the user's device
-- `keyDirectory?: KeyDirectoryAdapter` - Signed public encryption keys, needed for `publishKeys()`
+- `keyDirectory: KeyDirectoryAdapter` - Signed public encryption keys
+- `readLegacyMessages?: boolean` - Also decrypt 1:1 messages from 2.x (default: false)
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
 - `transport?: TransportAdapter` - Optional transport layer
@@ -1573,6 +1581,7 @@ new ChatSDK(config: ChatSDKConfig)
 | `createUser(username)` | Create a new user | `Promise<UserProfile>` |
 | `importUser(profile, identity?)` | Import existing user, with their private identity if they belong to this device | `Promise<UserProfile>` |
 | `publishKeys(options?)` | Publish the current user's public encryption keys and top up one-time keys | `Promise<number>` |
+| `trustNewIdentity(contactId)` | Accept a contact's new identity after an `IdentityChangedError` | `Promise<void>` |
 | `setCurrentUser(user)` | Set active user | `Promise<void>` |
 | `getCurrentUser()` | Get active user | `UserProfile \| null` |
 | `startSession(userA, userB)` | Start 1:1 chat | `Promise<ChatSession>` |
@@ -1629,20 +1638,33 @@ const keyStore = new EncryptedFileKeyStore({
 
 For React Native, implement the `KeyStore` interface on top of the iOS Keychain or Android Keystore.
 
-#### Publishing encryption keys (preparing for v3.0)
+#### 1:1 encryption (v3.0)
 
-v3.0 moves 1:1 chats to Olm sessions ([#8](https://github.com/bharath-arch/chatly-sdk/issues/8)). To start one with someone who is offline, the sender needs public keys that person published earlier. **Chats do not use these keys yet.**
+1:1 messages use Olm sessions from [vodozemac](./docs/adr/0001-crypto-foundation.md). Every message has its own key and is bound to its ID, sender, recipient and time. **Groups do not have this yet** ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)).
 
 ```typescript
-const sdk = new ChatSDK({ /* ... */ keyDirectory });
+const sdk = new ChatSDK({ /* ... */ keyStore, keyDirectory });
 
 await sdk.setCurrentUser(user);
 await sdk.publishKeys(); // On every start, and from time to time while running
+
+try {
+  const session = await sdk.startSession(user, contact);
+  await sdk.sendMessage(session, 'Hello!');
+} catch (error) {
+  if (error instanceof IdentityChangedError) {
+    // The contact reinstalled, or someone is impersonating them. Ask the user first:
+    // await sdk.trustNewIdentity(contact.id);
+  }
+}
 ```
 
 - **Your server** implements `KeyDirectoryAdapter`. It must check that users only publish their own keys, hand out each one-time key once, and rate-limit `claimKeys()`. See the [PostgreSQL adapter](./examples/06-postgresql-integration/adapters/keyDirectory.js). `InMemoryKeyDirectory` is for tests.
-- **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation.
-- **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's keys.
+- **Messages are readable only on the device that sent or received them.** Olm can decrypt each one only once, so the SDK keeps an encrypted copy in the `keyStore`. If the key store is lost, so is the history.
+- **One installation per user.** If another one already published keys, `publishKeys()` throws. `publishKeys({ replaceIdentity: true })` replaces them, for example after a reinstall. Messages sent to the old keys cannot be read on the new installation, and contacts get an `IdentityChangedError`.
+- **A contact's identity is trusted on first use.** Until key verification exists ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)), a dishonest server can impersonate someone in the first message you exchange.
+- **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's state, which breaks sessions and can reuse message keys.
+- **2.x messages** are refused unless you set `readLegacyMessages: true`. See the [migration guide](./docs/migration-v2-to-v3.md).
 
 ### 2. Use HTTPS/WSS
 
@@ -1695,13 +1717,14 @@ npm run test:coverage
 ### Example Test
 
 ```typescript
-import { ChatSDK, InMemoryUserStore, InMemoryKeyStore } from 'chatly-sdk';
+import { ChatSDK, InMemoryUserStore, InMemoryKeyStore, InMemoryKeyDirectory } from 'chatly-sdk';
 
 describe('ChatSDK', () => {
   it('should create and decrypt messages', async () => {
     const sdk = new ChatSDK({
       userStore: new InMemoryUserStore(),
       keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
+      keyDirectory: new InMemoryKeyDirectory(),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
     });

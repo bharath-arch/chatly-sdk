@@ -1,6 +1,7 @@
 import { ChatSDK } from '../src/index.js';
 import { InMemoryUserStore } from '../src/stores/memory/userStore.js';
 import { InMemoryKeyStore } from '../src/keystore/memoryKeyStore.js';
+import { InMemoryKeyDirectory } from '../src/stores/memory/keyDirectory.js';
 import { InMemoryMessageStore } from '../src/stores/memory/messageStore.js';
 import { InMemoryGroupStore } from '../src/stores/memory/groupStore.js';
 import { EVENTS } from '../src/constants.js';
@@ -13,6 +14,7 @@ describe('ChatSDK', () => {
     sdk = new ChatSDK({
       userStore: new InMemoryUserStore(),
       keyStore: new InMemoryKeyStore(),
+      keyDirectory: new InMemoryKeyDirectory(),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
     });
