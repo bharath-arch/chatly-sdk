@@ -1,12 +1,12 @@
-import { ChatServer } from '../src/index.js';
-import type { ChatServerOptions } from '../src/index.js';
-import { KeyService } from '../src/keys.js';
+import { ChatServer } from '../../src/server/index.js';
+import type { ChatServerOptions } from '../../src/server/index.js';
+import { KeyService } from '../../src/server/keys.js';
 import {
   EncryptionError, EVENTS, InMemoryGroupStore, InMemoryKeyDirectory, InMemoryMessageStore, InMemoryUserStore,
   ServerKeyDirectory, SessionError, WebSocketClient,
-} from '../../../src/index.js';
-import type { ChatSDK, Message, UserProfile } from '../../../src/index.js';
-import { newDevice, newServer } from '../../../test/helpers/devices.js';
+} from '../../src/index.js';
+import type { ChatSDK, Message, UserProfile } from '../../src/index.js';
+import { newDevice, newServer } from '../helpers/devices.js';
 
 let server: ChatServer;
 let directory: InMemoryKeyDirectory;

@@ -1,7 +1,7 @@
-import { ChatServer } from '../src/index.js';
-import { ServerKeyDirectory, EVENTS, InMemoryKeyStore, WebSocketClient } from '../../../src/index.js';
-import type { ChatSDKConfig, MediaAttachment, Message } from '../../../src/index.js';
-import { memoryStorage, newServer, newUser } from '../../../test/helpers/devices.js';
+import { ChatServer } from '../../src/server/index.js';
+import { ServerKeyDirectory, EVENTS, InMemoryKeyStore, WebSocketClient } from '../../src/index.js';
+import type { ChatSDKConfig, MediaAttachment, Message } from '../../src/index.js';
+import { memoryStorage, newServer, newUser } from '../helpers/devices.js';
 
 /**
  * Records everything that leaves the devices of three users during a full conversation, and

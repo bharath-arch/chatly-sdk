@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket as Socket } from 'ws';
-import { ChatServer, InMemoryQueue, QueueFullError } from '../src/index.js';
-import type { ChatServerOptions, RateLimits, RelayMessage } from '../src/index.js';
-import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from '../src/limits.js';
-import { WebSocketClient } from '../../../src/index.js';
-import type { Message } from '../../../src/index.js';
+import { ChatServer, InMemoryQueue, QueueFullError } from '../../src/server/index.js';
+import type { ChatServerOptions, RateLimits, RelayMessage } from '../../src/server/index.js';
+import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from '../../src/server/limits.js';
+import { WebSocketClient } from '../../src/index.js';
+import type { Message } from '../../src/index.js';
 
 let server: ChatServer | undefined;
 const sockets: Socket[] = [];

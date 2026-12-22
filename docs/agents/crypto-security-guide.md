@@ -14,7 +14,7 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | Group messages | [`src/crypto/groupMessenger.ts`](../../src/crypto/groupMessenger.ts) | Megolm: a random key per sender, shared over Olm, replaced when members change. |
 | Shared message format | [`src/crypto/messagePayload.ts`](../../src/crypto/messagePayload.ts) | The encrypted payload, and the check that it matches its envelope. |
 | Olm / Megolm | [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts) | The only file that may import `generated/`. |
-| Published encryption keys | [`src/crypto/deviceKeyManager.ts`](../../src/crypto/deviceKeyManager.ts) | Uploads signed public keys to a `KeyDirectoryAdapter`; checks every key it claims. `ServerKeyDirectory` reaches the one in `packages/server/src/keys.ts`. |
+| Published encryption keys | [`src/crypto/deviceKeyManager.ts`](../../src/crypto/deviceKeyManager.ts) | Uploads signed public keys to a `KeyDirectoryAdapter`; checks every key it claims. `ServerKeyDirectory` reaches the one in `src/server/keys.ts`. |
 | Identity keys | [`src/crypto/keys.ts`](../../src/crypto/keys.ts) | |
 | Sessions | [`src/chat/ChatSession.ts`](../../src/chat/ChatSession.ts), [`src/chat/GroupSession.ts`](../../src/chat/GroupSession.ts) | Encrypt/decrypt text and media. |
 | User model | [`src/models/user.ts`](../../src/models/user.ts) | `UserProfile` is public; `LocalIdentity` holds the private key. |
@@ -22,7 +22,7 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | Store interfaces | [`src/stores/adapters.ts`](../../src/stores/adapters.ts) | Implemented by integrators (e.g. Postgres example). |
 | Media storage | [`src/storage/`](../../src/storage/) | S3 / local; receives ciphertext. |
 | Transport | [`src/transport/`](../../src/transport/) | WebSocket client; signs in with a token in the first frame. |
-| Server | [`packages/server/`](../../packages/server/) | Relays ciphertext. Checks the token, the sender and group membership. Its protocol and the client must change together. |
+| Server | [`src/server/`](../../src/server/) | Relays ciphertext. Checks the token, the sender and group membership. Its protocol and the client must change together. |
 
 The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
 

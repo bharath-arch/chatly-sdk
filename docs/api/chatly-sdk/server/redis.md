@@ -1,4 +1,4 @@
-# chatly-server/redis
+# chatly-sdk/server/redis
 
 Run several servers, connected through Redis 7 or newer.
 
@@ -12,7 +12,7 @@ Keeps waiting messages in Redis, for one or more servers.
 
 #### Implements
 
-- [`MessageQueue`](../chatly-server.md#messagequeue)
+- [`MessageQueue`](../server.md#messagequeue)
 
 #### Constructors
 
@@ -54,7 +54,7 @@ again must change nothing. Throw `QueueFullError` to refuse it.
 | Parameter | Type |
 | ------ | ------ |
 | `userId` | `string` |
-| `message` | [`RelayMessage`](../chatly-server.md#relaymessage) |
+| `message` | [`RelayMessage`](../server.md#relaymessage) |
 
 ###### Returns
 
@@ -62,7 +62,7 @@ again must change nothing. Throw `QueueFullError` to refuse it.
 
 ###### Implementation of
 
-[`MessageQueue`](../chatly-server.md#messagequeue).[`add`](../chatly-server.md#add)
+[`MessageQueue`](../server.md#messagequeue).[`add`](../server.md#add)
 
 <a id="addtoall"></a>
 
@@ -79,7 +79,7 @@ Either everyone gets the message or nobody does.
 | Parameter | Type |
 | ------ | ------ |
 | `userIds` | `string`[] |
-| `message` | [`RelayMessage`](../chatly-server.md#relaymessage) |
+| `message` | [`RelayMessage`](../server.md#relaymessage) |
 
 ###### Returns
 
@@ -87,7 +87,7 @@ Either everyone gets the message or nobody does.
 
 ###### Implementation of
 
-[`MessageQueue`](../chatly-server.md#messagequeue).[`addToAll`](../chatly-server.md#addtoall)
+[`MessageQueue`](../server.md#messagequeue).[`addToAll`](../server.md#addtoall)
 
 <a id="list"></a>
 
@@ -107,11 +107,11 @@ A user's waiting messages, oldest first.
 
 ###### Returns
 
-`Promise`\<[`RelayMessage`](../chatly-server.md#relaymessage)[]\>
+`Promise`\<[`RelayMessage`](../server.md#relaymessage)[]\>
 
 ###### Implementation of
 
-[`MessageQueue`](../chatly-server.md#messagequeue).[`list`](../chatly-server.md#list)
+[`MessageQueue`](../server.md#messagequeue).[`list`](../server.md#list)
 
 <a id="remove"></a>
 
@@ -139,7 +139,7 @@ remove(
 
 ###### Implementation of
 
-[`MessageQueue`](../chatly-server.md#messagequeue).[`remove`](../chatly-server.md#remove)
+[`MessageQueue`](../server.md#messagequeue).[`remove`](../server.md#remove)
 
 ***
 
@@ -151,7 +151,7 @@ Lets several servers deliver to each other's users, and share who is online.
 
 #### Implements
 
-- [`Cluster`](../chatly-server.md#cluster)
+- [`Cluster`](../server.md#cluster)
 
 #### Constructors
 
@@ -198,7 +198,7 @@ Resolves once everything that is published from now on arrives
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`subscribe`](../chatly-server.md#subscribe)
+[`Cluster`](../server.md#cluster).[`subscribe`](../server.md#subscribe)
 
 <a id="unsubscribe-1"></a>
 
@@ -220,7 +220,7 @@ unsubscribe(channel): Promise<void>;
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`unsubscribe`](../chatly-server.md#unsubscribe)
+[`Cluster`](../server.md#cluster).[`unsubscribe`](../server.md#unsubscribe)
 
 <a id="publish"></a>
 
@@ -243,7 +243,7 @@ publish(channel, data): Promise<void>;
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`publish`](../chatly-server.md#publish)
+[`Cluster`](../server.md#cluster).[`publish`](../server.md#publish)
 
 <a id="join"></a>
 
@@ -269,7 +269,7 @@ Must publish "online" on the presence channel if they were not connected anywher
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`join`](../chatly-server.md#join)
+[`Cluster`](../server.md#cluster).[`join`](../server.md#join)
 
 <a id="leave"></a>
 
@@ -293,7 +293,7 @@ The opposite. Must publish "offline" if they are not connected anywhere else.
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`leave`](../chatly-server.md#leave)
+[`Cluster`](../server.md#cluster).[`leave`](../server.md#leave)
 
 <a id="isonline"></a>
 
@@ -315,7 +315,7 @@ isOnline(userId): Promise<boolean>;
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`isOnline`](../chatly-server.md#isonline)
+[`Cluster`](../server.md#cluster).[`isOnline`](../server.md#isonline)
 
 <a id="onresync"></a>
 
@@ -339,7 +339,7 @@ Called when events may have been missed, such as after losing the connection
 
 ###### Implementation of
 
-[`Cluster`](../chatly-server.md#cluster).[`onResync`](../chatly-server.md#onresync)
+[`Cluster`](../server.md#cluster).[`onResync`](../server.md#onresync)
 
 ## Interfaces
 

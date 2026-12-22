@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket as Socket } from 'ws';
-import { ChatServer, InMemoryQueue, QueueFullError } from '../src/index.js';
-import type { ChatServerOptions, RelayMessage } from '../src/index.js';
+import { ChatServer, InMemoryQueue, QueueFullError } from '../../src/server/index.js';
+import type { ChatServerOptions, RelayMessage } from '../../src/server/index.js';
 
 type Frame = Record<string, any>;
 

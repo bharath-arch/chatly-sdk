@@ -13,7 +13,7 @@ Context and rules for AI coding agents (Claude Code, Cursor, GitHub Copilot, Cod
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
 - **Module format**: the source is ESM (`"type": "module"`, `module: nodenext`), and is built as ESM, CommonJS and one browser file ([`tsup.config.ts`](tsup.config.ts)). Relative imports use the `.js` extension.
-- **Runtime**: Node.js 22 or newer, Chrome and Firefox. Everything reachable from [`src/index.ts`](src/index.ts) must run in browsers: use `crypto.subtle` and `Uint8Array`, not Node's `crypto` or `Buffer` (lint checks this). Node-only code belongs in [`src/node.ts`](src/node.ts), and AWS code in [`src/s3.ts`](src/s3.ts).
+- **Runtime**: Node.js 22 or newer, Chrome and Firefox. Everything reachable from [`src/index.ts`](src/index.ts) must run in browsers: use `crypto.subtle` and `Uint8Array`, not Node's `crypto` or `Buffer` (lint checks this). Node-only code belongs in [`src/node.ts`](src/node.ts), AWS code in [`src/s3.ts`](src/s3.ts), and the server in [`src/server/`](src/server/).
 - **Crypto**: Olm (1:1) and Megolm (groups) via vodozemac; AES-256-GCM for media; ECDH P-256 only to read 2.x messages (`legacy.ts`) ([`src/crypto/`](src/crypto/))
 - **Build**: `tsup` → `dist/` (ESM + `.d.ts`)
 - **Tests**: Jest + `ts-jest` ([`jest.config.cjs`](jest.config.cjs), [`tsconfig.test.json`](tsconfig.test.json)), 70% coverage threshold
@@ -35,6 +35,7 @@ chatly-sdk/
 │   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)
 │   ├── keystore/             # KeyStore interface + memory, encrypted file, IndexedDB (private keys)
 │   ├── models/               # UserProfile, LocalIdentity, Message, Group, MediaAttachment, ImageMessage, ReadReceipt
+│   ├── server/               # chatly-sdk/server: the WebSocket relay server (Node only), and redis.ts
 │   ├── storage/              # Media storage providers: S3, local
 │   ├── stores/               # Store adapter interfaces (adapters.ts) + in-memory implementations
 │   ├── transport/            # Transport interface, WebSocket client, in-memory transport
@@ -44,7 +45,6 @@ chatly-sdk/
 ├── docs/
 │   ├── adr/                  # Architecture Decision Records
 │   └── agents/               # Guides for AI agents (see section 7)
-├── packages/server/          # @chatly/server: the WebSocket relay server (npm workspace)
 ├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
 ├── scripts/                  # build-wasm.mjs, check-packages.mjs, check-browsers.mjs, check-release.mjs
 ├── dist/                     # Build output (not committed)
@@ -71,10 +71,9 @@ Run from the repo root.
 | `npm run docs` | Regenerate [`docs/api`](docs/api/README.md) after changing anything public |
 | `npm run docs:check` | Check that examples in the docs compile, links work and `docs/api` is current. Build first. |
 | `npm run build` | Build `dist/` with tsup |
-| `npm run build:server` | Build `packages/server/dist/` (not committed) |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed packages (`node scripts/check-packages.mjs`, after building), chats in Chrome and Firefox (`node scripts/check-browsers.mjs`), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats in Chrome and Firefox (`node scripts/check-browsers.mjs`), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
 
 ---
 
@@ -124,7 +123,6 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
-npm run build:server
 ```
 
 If a check cannot run (for example, dependencies not installed), say so; do not report it as passed.
@@ -145,7 +143,7 @@ These protect what the SDK promises. Do not weaken them to make a change pass:
 | [`test/interop.test.ts`](test/interop.test.ts) | Our encryption and libolm, written by others, understand each other |
 | [`test/vectors.test.ts`](test/vectors.test.ts) | Messages and device state recorded earlier stay readable. If the format changes on purpose, add a second recording. |
 | [`test/fuzz.test.ts`](test/fuzz.test.ts) | Broken input fails cleanly. `FUZZ_RUNS=5000 npx jest fuzz` tries more; CI does so weekly. |
-| [`packages/server/test/secrecy.test.ts`](packages/server/test/secrecy.test.ts) | No text, file detail or private key leaves a device |
+| [`test/server/secrecy.test.ts`](test/server/secrecy.test.ts) | No text, file detail or private key leaves a device |
 
 ---
 

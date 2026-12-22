@@ -1,4 +1,4 @@
-// Installs both packages the way a user would, and uses them: as ES modules, as CommonJS,
+// Installs the package the way a user would, and uses it: as ES modules, as CommonJS,
 // from TypeScript and through a browser bundler. Catches files, exports or dependencies that
 // are missing from what gets published. Build first.
 import { execFileSync } from 'node:child_process';
@@ -13,8 +13,8 @@ const npm = (args, cwd) => execFileSync('npm', args, { cwd, stdio: ['ignore', 'p
 
 const SCRIPT = `
 import * as sdk from 'chatly-sdk';
-import { ChatServer } from '@chatly/server';
-import { RedisQueue } from '@chatly/server/redis';
+import { ChatServer } from 'chatly-sdk/server';
+import { RedisQueue } from 'chatly-sdk/server/redis';
 if (typeof RedisQueue !== 'function') throw new Error('No RedisQueue');
 
 const keyDirectory = new sdk.InMemoryKeyDirectory();
@@ -46,6 +46,7 @@ await server.close();
 const COMMON_JS = `
 const sdk = require('chatly-sdk');
 const { EncryptedFileKeyStore, LocalStorageProvider } = require('chatly-sdk/node');
+if (typeof require('chatly-sdk/server').ChatServer.start !== 'function') throw new Error('No ChatServer');
 if (typeof LocalStorageProvider !== 'function') throw new Error('No LocalStorageProvider');
 try {
   new EncryptedFileKeyStore({ directory: '', passphrase: 'x' });
@@ -70,6 +71,9 @@ const TYPES = `
 import { ChatSDK, IndexedDBKeyStore } from 'chatly-sdk';
 import type { Message, StorageProvider } from 'chatly-sdk';
 import { EncryptedFileKeyStore, LocalStorageProvider } from 'chatly-sdk/node';
+import { ChatServer } from 'chatly-sdk/server';
+import { RedisQueue } from 'chatly-sdk/server/redis';
+export const start = () => ChatServer.start({ port: 1, authenticate: () => undefined, queue: new RedisQueue({ sendCommand: async () => 1 }) });
 export const storage: StorageProvider = new LocalStorageProvider('./files');
 export const stores = [new EncryptedFileKeyStore({ directory: 'x', passphrase: 'y' }), new IndexedDBKeyStore()];
 export const send = (sdk: ChatSDK, message: Message): Promise<string> => sdk.decryptMessage(message, sdk.getCurrentUser()!);
@@ -78,15 +82,14 @@ export type Missing = import('chatly-sdk').EncryptedFileKeyStore;
 `;
 
 try {
-  for (const source of [root, join(root, 'packages', 'server')]) {
-    npm(['pack', '--silent', '--pack-destination', directory], source);
-  }
-  const packages = readdirSync(directory).filter((name) => name.endsWith('.tgz'));
+  npm(['pack', '--silent', '--pack-destination', directory], root);
+  const [packed] = readdirSync(directory).filter((name) => name.endsWith('.tgz'));
   writeFileSync(join(directory, 'package.json'), '{"private":true,"type":"module"}');
-  npm(['install', '--no-audit', '--no-fund', ...packages.map((name) => `./${name}`)], directory);
-  // A copy of ws inside the server would miss security updates
-  const serverCode = readFileSync(join(directory, 'node_modules/@chatly/server/dist/index.js'), 'utf8');
-  if (!/from ["']ws["']/.test(serverCode)) throw new Error('The server was built with the wrong settings');
+  npm(['install', '--no-audit', '--no-fund', `./${packed}`], directory);
+  // The server must use the installed ws, which gets security updates, and web apps must not
+  const code = (file) => readFileSync(join(directory, 'node_modules/chatly-sdk/dist', file), 'utf8');
+  if (!/from ["']ws["']/.test(code('server/index.js'))) throw new Error('The server has its own copy of ws');
+  if (/["']ws["']/.test(code('index.js'))) throw new Error('The main package loads the server');
   writeFileSync(join(directory, 'check.mjs'), SCRIPT);
   execFileSync('node', ['check.mjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
 
@@ -105,7 +108,7 @@ try {
   });
   if (errors.length + warnings.length > 0) throw new Error('The browser bundle has problems');
 
-  console.log(`OK: ${packages.join(' and ')} work when installed`);
+  console.log(`OK: ${packed} works when installed`);
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

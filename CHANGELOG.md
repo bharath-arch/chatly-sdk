@@ -1,13 +1,8 @@
 # Changelog
 
-Changes that matter to people who use the packages. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Add an entry under "Unreleased" in the pull request that makes the change.
+Changes that matter to people who use the package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Add an entry under "Unreleased" in the pull request that makes the change.
 
 ## Unreleased
-
-### @chatly/server (0.1.0)
-
-- Runs on several servers that are connected through Redis, with `RedisQueue` and `RedisCluster` from `@chatly/server/redis`. ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16))
-- First version: signs users in, relays 1:1 and group messages, keeps them for users who are offline, exchanges encryption keys, reports presence, and limits rates.
 
 ## chatly-sdk 3.0.0-beta.1
 
@@ -29,6 +24,7 @@ The first version of 3.0 to try out. It has not been reviewed by an outside expe
 
 ### Added
 
+- A relay server, `chatly-sdk/server`: signs users in, relays 1:1 and group messages, keeps them for users who are offline, exchanges encryption keys, reports presence, and limits rates. With `chatly-sdk/server/redis`, it runs on several servers. ([#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#16](https://github.com/bharath-arch/chatly-sdk/issues/16))
 - Runs in Chrome and Firefox, and from CommonJS. `chatly-sdk/browser` is one file for pages without a bundler. ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11), [#12](https://github.com/bharath-arch/chatly-sdk/issues/12))
 - `KeyStore`, with `EncryptedFileKeyStore`, `IndexedDBKeyStore` and `InMemoryKeyStore`
 - `KeyDirectoryAdapter`, with `ServerKeyDirectory` and `InMemoryKeyDirectory`, and `publishKeys()`
