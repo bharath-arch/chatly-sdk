@@ -1,8 +1,8 @@
-import { ChatServer } from '../src/index.js';
-import type { ChatServerOptions } from '../src/index.js';
-import { AuthError, ConfigError, ConnectionState, EVENTS, InMemoryMessageStore, WebSocketClient } from '../../../src/index.js';
-import type { Message } from '../../../src/index.js';
-import { newServer, newUser } from '../../../test/helpers/devices.js';
+import { ChatServer } from '../../src/server/index.js';
+import type { ChatServerOptions } from '../../src/server/index.js';
+import { AuthError, ConfigError, ConnectionState, EVENTS, InMemoryMessageStore, WebSocketClient } from '../../src/index.js';
+import type { Message } from '../../src/index.js';
+import { newServer, newUser } from '../helpers/devices.js';
 
 /** The real SDK and client against the real server. */
 

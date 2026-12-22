@@ -1,7 +1,7 @@
 /**
  * Run several servers, connected through Redis 7 or newer.
  *
- * @module chatly-server/redis
+ * @module chatly-sdk/server/redis
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Cluster } from "./cluster.js";

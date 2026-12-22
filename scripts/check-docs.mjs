@@ -34,7 +34,7 @@ try {
   const files = tracked.split('\n').filter((file) => file && existsSync(join(root, file)));
 
   const origins = new Map();
-  for (const file of files.filter((name) => /^(README|docs\/migration.*|packages\/server\/README|SECURITY)\.md$/.test(name))) {
+  for (const file of files.filter((name) => /^(README|docs\/migration.*|docs\/server|SECURITY)\.md$/.test(name))) {
     const text = readFileSync(join(root, file), 'utf8');
     for (const match of text.matchAll(/^( *)```(?:typescript|tsx)\n(.*?)^ *```/gms)) {
       const line = text.slice(0, match.index).split('\n').length;
@@ -55,7 +55,6 @@ try {
       const getToken: () => Promise<string>;
     }
   `);
-  const server = 'packages/server/dist';
   writeFileSync(join(directory, 'package.json'), '{"type":"module"}');
   writeFileSync(join(directory, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
@@ -63,7 +62,7 @@ try {
       skipLibCheck: true, types: ['node'], lib: ['es2023', 'dom'],
       paths: {
         'chatly-sdk': [join(root, 'dist/index.d.ts')], 'chatly-sdk/*': [join(root, 'dist/*.d.ts')],
-        '@chatly/server': [join(root, server, 'index.d.ts')], '@chatly/server/*': [join(root, server, '*.d.ts')],
+        'chatly-sdk/server': [join(root, 'dist/server/index.d.ts')],
       },
     },
     include: ['*.tsx', 'globals.d.ts'],
@@ -100,9 +99,8 @@ try {
     pages(generated).every((name) => readFileSync(join(generated, name), 'utf8') === readFileSync(join(published, name), 'utf8'));
   if (!same) problems.push('docs/api does not match the code. Run: npm run docs');
 
-  mkdirSync(join(directory, 'node_modules/@chatly'), { recursive: true });
+  mkdirSync(join(directory, 'node_modules'), { recursive: true });
   symlinkSync(root, join(directory, 'node_modules/chatly-sdk'), 'dir');
-  symlinkSync(join(root, 'packages/server'), join(directory, 'node_modules/@chatly/server'), 'dir');
   const programs = readdirSync(join(root, 'examples')).filter((name) => existsSync(join(root, 'examples', name, 'index.js')));
   let ran = 0;
   for (const name of programs) {

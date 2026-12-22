@@ -67,7 +67,7 @@ export interface ChatServerOptions {
 
   /**
    * Connects this server to others that run at the same time, such as `RedisCluster` from
-   * `@chatly/server/redis`. They must share the `queue` and `keyDirectory`.
+   * `chatly-sdk/server/redis`. They must share the `queue` and `keyDirectory`.
    */
   cluster?: Cluster;
 

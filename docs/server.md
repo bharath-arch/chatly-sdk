@@ -1,14 +1,14 @@
-# @chatly/server
+# The chat server
 
-A WebSocket relay server for [`chatly-sdk`](../../README.md). It delivers encrypted messages between signed-in users and keeps them until each recipient confirms them. It never has the keys to read them.
+A WebSocket relay server for Node.js. It comes with [`chatly-sdk`](../README.md), as `chatly-sdk/server`. It delivers encrypted messages between signed-in users and keeps them until each recipient confirms them. It never has the keys to read them.
 
 > [!WARNING]
-> Beta. It runs as a single process ([#16](https://github.com/bharath-arch/chatly-sdk/issues/16)), and has not had an external security review.
+> Beta. It has not had an external security review.
 
 ## Usage
 
 ```typescript
-import { ChatServer } from '@chatly/server';
+import { ChatServer } from 'chatly-sdk/server';
 import { createRemoteJWKSet, jwtVerify } from 'jose'; // Or any other way to check a token
 
 const jwks = createRemoteJWKSet(new URL('https://auth.example.com/.well-known/jwks.json'));
@@ -75,7 +75,7 @@ const server = await ChatServer.start({
 });
 ```
 
-[Example 06](../../examples/06-postgresql-integration/adapters/keyDirectory.js) has that PostgreSQL adapter and its schema. Any `KeyDirectoryAdapter` from chatly-sdk works, such as `InMemoryKeyDirectory` for tests. On the client, use the same connection for keys and messages:
+[Example 06](../examples/06-postgresql-integration/adapters/keyDirectory.js) has that PostgreSQL adapter and its schema. Any `KeyDirectoryAdapter` from chatly-sdk works, such as `InMemoryKeyDirectory` for tests. On the client, use the same connection for keys and messages:
 
 ```typescript
 const transport = new WebSocketClient('wss://chat.example.com', { getToken });
@@ -86,7 +86,7 @@ const sdk = new ChatSDK({ transport, keyDirectory: new ServerKeyDirectory(transp
 - When a user has few one-time keys left, or none yet, the server tells their device, and the SDK uploads more.
 - Someone who keeps claiming one person's keys gets the reusable fallback key instead, so they cannot use up the keys that others need.
 
-The server stores public keys only. It could still hand out false ones: clients check that keys belong together, but only [comparing safety numbers](../../README.md#verify-contacts-and-group-members-v30) shows who owns them.
+The server stores public keys only. It could still hand out false ones: clients check that keys belong together, but only [comparing safety numbers](../README.md#verify-contacts-and-group-members-v30) shows who owns them.
 
 ## Rate limits
 
@@ -125,8 +125,8 @@ npm install redis
 
 ```typescript
 import { createClient } from 'redis';
-import { ChatServer } from '@chatly/server';
-import { RedisCluster, RedisQueue } from '@chatly/server/redis';
+import { ChatServer } from 'chatly-sdk/server';
+import { RedisCluster, RedisQueue } from 'chatly-sdk/server/redis';
 
 const client = createClient({ url: process.env.REDIS_URL });
 const subscriber = client.duplicate(); // Redis needs a second connection for listening

@@ -8,8 +8,8 @@
     "src/index.ts",
     "src/node.ts",
     "src/s3.ts",
-    "packages/server/src/index.ts",
-    "packages/server/src/redis.ts"
+    "src/server/index.ts",
+    "src/server/redis.ts"
   ],
   "out": "docs/api",
   "outputFileStrategy": "modules",

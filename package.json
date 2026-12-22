@@ -36,6 +36,26 @@
         "default": "./dist/s3.cjs"
       }
     },
+    "./server": {
+      "import": {
+        "types": "./dist/server/index.d.ts",
+        "default": "./dist/server/index.js"
+      },
+      "require": {
+        "types": "./dist/server/index.d.cts",
+        "default": "./dist/server/index.cjs"
+      }
+    },
+    "./server/redis": {
+      "import": {
+        "types": "./dist/server/redis.d.ts",
+        "default": "./dist/server/redis.js"
+      },
+      "require": {
+        "types": "./dist/server/redis.d.cts",
+        "default": "./dist/server/redis.cjs"
+      }
+    },
     "./browser": {
       "types": "./dist/index.d.ts",
       "default": "./dist/chatly.browser.js"
@@ -43,9 +63,6 @@
     "./package.json": "./package.json"
   },
   "sideEffects": false,
-  "workspaces": [
-    "packages/*"
-  ],
   "files": [
     "dist",
     "CHANGELOG.md",
@@ -58,7 +75,6 @@
   },
   "scripts": {
     "build": "tsup",
-    "build:server": "npm run build --workspace @chatly/server",
     "build:wasm": "node scripts/build-wasm.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -87,13 +103,18 @@
   "license": "MIT",
   "description": "Encrypted chat SDK with WhatsApp-style features (beta)",
   "dependencies": {
-    "events": "^3.3.0"
+    "events": "^3.3.0",
+    "ws": "^8.23.4"
   },
   "peerDependencies": {
-    "@aws-sdk/client-s3": "^3.1074.0"
+    "@aws-sdk/client-s3": "^3.1074.0",
+    "redis": ">=5"
   },
   "peerDependenciesMeta": {
     "@aws-sdk/client-s3": {
+      "optional": true
+    },
+    "redis": {
       "optional": true
     }
   },
@@ -104,6 +125,7 @@
     "@types/jest": "^29.5.14",
     "@types/node": "^24.10.1",
     "@types/react": "^19.3.4",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "fake-indexeddb": "^6.2.9",
@@ -112,6 +134,7 @@
     "mongodb": "^8.0.0",
     "playwright": "^1.66.1",
     "react": "^19.3.1",
+    "redis": "^6.4.0",
     "ts-jest": "^29.1.0",
     "tsup": "^8.0.0",
     "typedoc": "^0.28.20",

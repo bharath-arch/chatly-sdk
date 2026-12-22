@@ -11,7 +11,7 @@
 ## The order that works
 
 1. **Prepare the server.** Nothing here disturbs 2.x apps.
-   - Run [`@chatly/server`](../packages/server/README.md), next to what you have.
+   - Run [`chatly-sdk/server`](../docs/server.md), next to what you have.
    - Add the tables for public encryption keys, and columns for the `type` and `media` of messages if you do not have them. [Example 06](../examples/06-postgresql-integration) has a schema.
    - Allow long `ciphertext` values, and rows without a `private_key`.
    - Update your adapters: [users](#code-changes), [groups](#groups-use-megolm-4).
@@ -101,7 +101,7 @@ If you still have such messages and need them, decrypt them with 2.x before upgr
 
 3.0 clients cannot exchange 1:1 messages with 2.x clients, so upgrade everyone together.
 
-1. **Give clients a `keyDirectory`.** With `@chatly/server`, pass `new ServerKeyDirectory(transport)` and set the server's `keyDirectory` option. With your own server, implement `KeyDirectoryAdapter`. The [PostgreSQL example](../examples/06-postgresql-integration) has a schema and an adapter that works for both.
+1. **Give clients a `keyDirectory`.** With `chatly-sdk/server`, pass `new ServerKeyDirectory(transport)` and set the server's `keyDirectory` option. With your own server, implement `KeyDirectoryAdapter`. The [PostgreSQL example](../examples/06-postgresql-integration) has a schema and an adapter that works for both.
 2. **Publish keys.** `createUser()` does it for new users. Existing users have none, so call `publishKeys()` after `setCurrentUser()`, on every start. Nobody can write to a user who has not published keys.
 3. **Handle `IdentityChangedError`** from `startSession()`, `sendMessage()` and `decryptMessage()`. Ask the user before calling `trustNewIdentity()`, or let them [compare safety numbers](../README.md#verify-contacts-and-group-members-v30).
 4. **Decide about old messages.** 3.0 refuses 2.x messages by default, because 2.x kept private keys on the server and whoever has one can forge such a message. To show existing history, set `readLegacyMessages: true`, and turn it off when you no longer need it. New messages never use the old format.
@@ -131,7 +131,7 @@ What changes for your data and your app:
 
 The 2.x client sent `?userId=` in the URL and nothing else, so anyone could connect as anyone. The 3.0 client speaks a new protocol and does not work with servers written for 2.x, including the sample that used to be in the README.
 
-1. **Run [`@chatly/server`](../packages/server/README.md)**, or implement the frames in its `protocol.ts` in your own server.
+1. **Run [`chatly-sdk/server`](../docs/server.md)**, or implement the frames in its `protocol.ts` in your own server.
 2. **Pass `getToken`:** `new WebSocketClient(url, { getToken })`. It runs for every connection, so return a fresh, short-lived token.
 
 What changes in behaviour:
