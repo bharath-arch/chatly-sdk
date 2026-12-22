@@ -44,6 +44,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test:coverage
+      - name: Try many more broken inputs
+        if: github.event_name == 'schedule'
+        run: npx jest fuzz
+        env:
+          FUZZ_RUNS: 20000
       - run: npm run build
       - run: npm run build:server
       - name: Check that the packages work when installed

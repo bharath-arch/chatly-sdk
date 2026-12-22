@@ -21,7 +21,7 @@ import type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
 import { OlmMessenger } from "./crypto/olmMessenger.js";
 import { generateUUID } from "./crypto/uuid.js";
 import { logger, LogLevel } from "./utils/logger.js";
-import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
+import { validateUsername, validateReceivedMessage, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
 import { GroupMembers } from "./chat/groupMembers.js";
 import type { GroupMembersChange } from "./chat/groupMembers.js";
 import { ConfigError, IdentityChangedError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
@@ -137,6 +137,12 @@ export class ChatSDK extends EventEmitter {
 
     // Handle incoming messages
     this.config.transport.onMessage(async (message: Message) => {
+      try {
+        validateReceivedMessage(message);
+      } catch (error) {
+        logger.warn('Dropped a message from the server', error);
+        return true; // Delivering it again would not help
+      }
       logger.debug('Message received via transport', { messageId: message.id });
       if (message.type === 'system') return this.receiveSystem(message);
       const key = receivedKey(message);
@@ -788,6 +794,7 @@ export class ChatSDK extends EventEmitter {
    */
   async decryptMessage(message: Message, user: UserProfile): Promise<string> {
     try {
+      validateReceivedMessage(message);
       if (message.groupId) {
         // Group message
         const group = await this.config.groupStore.findById(message.groupId);
@@ -829,11 +836,12 @@ export class ChatSDK extends EventEmitter {
     message: Message,
     user: UserProfile
   ): Promise<{ text: string; media: MediaAttachment }> {
-    if (!message.media) {
+    if (!message?.media) {
       throw new SessionError("Message does not contain media");
     }
 
     try {
+      validateReceivedMessage(message);
       if (message.groupId) {
         // Group media message
         const group = await this.config.groupStore.findById(message.groupId);

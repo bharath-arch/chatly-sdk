@@ -98,11 +98,13 @@
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1074.0",
     "@eslint/js": "^10.0.1",
+    "@matrix-org/olm": "^3.2.15",
     "@types/jest": "^29.5.14",
     "@types/node": "^24.10.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "fake-indexeddb": "^6.2.9",
+    "fast-check": "^4.11.1",
     "jest": "^29.5.0",
     "playwright": "^1.66.1",
     "ts-jest": "^29.1.0",
