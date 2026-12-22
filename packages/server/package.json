@@ -12,7 +12,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup src/index.ts --dts --format esm"
+    "build": "tsup src/index.ts --dts --format esm --no-config --clean"
   },
   "repository": {
     "type": "git",
