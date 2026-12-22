@@ -69,8 +69,7 @@ Connecting to PostgreSQL...
 Creating users in database...
 ✅ Alice saved to PostgreSQL
 ✅ Bob saved to PostgreSQL
-
-🔑 Published 50 one-time keys for Bob
+🔑 Their public encryption keys are in PostgreSQL too
 
 Sending encrypted messages...
 📤 Message 1 saved to database

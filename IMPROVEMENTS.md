@@ -168,7 +168,7 @@ interface GroupStoreAdapter {
 
 **Status**: Known issues are tracked for v3.0: group keys ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)), key derivation ([#6](https://github.com/bharath-arch/chatly-sdk/issues/6)).
 
-**Solution**: ECDH key exchange + AES-256-GCM encryption.
+**Solution**: ECDH key exchange + AES-256-GCM encryption. (3.0 replaces this with Olm sessions for 1:1 chats, see the [ADR](docs/adr/0001-crypto-foundation.md).)
 
 #### Features
 - **Message Encryption**: Messages encrypted on sender, decrypted on receiver
@@ -279,6 +279,7 @@ const sdk = new ChatSDK({
 const sdk = new ChatSDK({
   userStore: new InMemoryUserStore(),
   keyStore: new InMemoryKeyStore(),
+  keyDirectory: new InMemoryKeyDirectory(),
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
 });

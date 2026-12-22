@@ -1,7 +1,8 @@
 import { 
   ChatSDK, 
   InMemoryUserStore,
-  InMemoryKeyStore, 
+  InMemoryKeyStore,
+  InMemoryKeyDirectory, 
   InMemoryMessageStore, 
   InMemoryGroupStore,
   MemoryTransport,
@@ -21,6 +22,7 @@ async function main() {
   const sdk = new ChatSDK({
     userStore: new InMemoryUserStore(),
     keyStore: new InMemoryKeyStore(),
+    keyDirectory: new InMemoryKeyDirectory(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     transport, // Hybrid: works online AND offline

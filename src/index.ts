@@ -18,10 +18,11 @@ import type { KeyStore } from "./keystore/adapters.js";
 import { generateIdentityKeyPair, isMatchingKeyPair } from "./crypto/keys.js";
 import { DeviceKeyManager } from "./crypto/deviceKeyManager.js";
 import type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
+import { OlmMessenger } from "./crypto/olmMessenger.js";
 import { generateUUID } from "./crypto/uuid.js";
 import { logger, LogLevel } from "./utils/logger.js";
 import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
-import { ConfigError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
+import { ConfigError, IdentityChangedError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
 import { MessageQueue } from "./utils/messageQueue.js";
 import { EVENTS, ConnectionState } from "./constants.js";
 
@@ -30,11 +31,17 @@ export interface ChatSDKConfig {
   userStore: UserStoreAdapter;
   /** Private identities; must stay on the user's device */
   keyStore: KeyStore;
-  /** Signed public encryption keys; needed for `publishKeys()` */
-  keyDirectory?: KeyDirectoryAdapter;
+  /** Signed public encryption keys; usually backed by your server */
+  keyDirectory: KeyDirectoryAdapter;
   messageStore: MessageStoreAdapter;
   groupStore: GroupStoreAdapter;
   storageProvider?: StorageProvider;
+  /**
+   * Also decrypt 1:1 messages in the 2.x format. Off by default: 2.x kept private keys
+   * on the server, so whoever has one can forge such a message. Turn it on only if you
+   * have 2.x history to show. New messages never use that format.
+   */
+  readLegacyMessages?: boolean;
   transport?: TransportAdapter;
   logLevel?: LogLevel;
 }
@@ -62,6 +69,9 @@ export class ChatSDK extends EventEmitter {
     super();
     if (!config.keyStore) {
       throw new ConfigError("ChatSDK needs a keyStore to hold private keys on this device");
+    }
+    if (!config.keyDirectory) {
+      throw new ConfigError("ChatSDK needs a keyDirectory to exchange public encryption keys");
     }
     this.config = config;
     this.messageQueue = new MessageQueue();
@@ -166,6 +176,16 @@ export class ChatSDK extends EventEmitter {
         });
         throw error;
       }
+      // The user exists from here on, so a failure must not make creation fail. Sending
+      // reports missing keys, and publishKeys() retries.
+      try {
+        await new DeviceKeyManager(this.config.keyStore, this.config.keyDirectory).publish(user.id);
+      } catch (error) {
+        logger.error('Could not publish encryption keys; call publishKeys() to retry', {
+          userId: user.id,
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+      }
       logger.info('User created', { userId: user.id, username: user.username });
       this.emit(EVENTS.USER_CREATED, user);
       return user;
@@ -249,18 +269,13 @@ export class ChatSDK extends EventEmitter {
 
   /**
    * Publish the current user's public encryption keys, so that others can start an
-   * encrypted chat while this user is offline. Also tops up one-time keys that were
-   * used, so call it on every start and from time to time while running.
-   *
-   * Chats do not use these keys yet: 1:1 sessions move to them in issue #8.
+   * encrypted chat while this user is offline. `createUser()` does this once; call it
+   * again on every start and from time to time while running, to replace used keys.
    *
    * Returns the number of one-time keys uploaded.
    */
   async publishKeys(options: PublishKeysOptions = {}): Promise<number> {
     const { keyDirectory, keyStore } = this.config;
-    if (!keyDirectory) {
-      throw new ConfigError('publishKeys() needs a keyDirectory in the ChatSDK config');
-    }
     if (!this.currentUser) {
       throw new SessionError('No current user set. Call setCurrentUser() first.');
     }
@@ -288,6 +303,33 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
+   * Accept a contact's new encryption identity after an `IdentityChangedError`. Do this
+   * only when the user confirms it, ideally after checking with the contact another way.
+   */
+  async trustNewIdentity(contactId: string): Promise<void> {
+    if (!this.currentUser) {
+      throw new SessionError('No current user set. Call setCurrentUser() first.');
+    }
+    await new OlmMessenger(this.config.keyStore, this.config.keyDirectory).trustIdentity(
+      this.currentUser.id,
+      contactId
+    );
+    logger.info('New identity accepted', { contactId });
+  }
+
+  private createChatSession(userA: UserProfile, userB: UserProfile): ChatSession {
+    // The same ID regardless of user order
+    const [first, second] = [userA.id, userB.id].sort();
+    const { keyStore, keyDirectory, storageProvider, readLegacyMessages } = this.config;
+    return new ChatSession(`${first}-${second}`, toUserProfile(userA), toUserProfile(userB), {
+      keyStore,
+      keyDirectory,
+      storageProvider,
+      readLegacyMessages,
+    });
+  }
+
+  /**
    * Get the current active user
    */
   getCurrentUser(): UserProfile | null {
@@ -298,17 +340,19 @@ export class ChatSDK extends EventEmitter {
    * Start a 1:1 chat session between two users
    */
   async startSession(userA: UserProfile, userB: UserProfile): Promise<ChatSession> {
-    // Create consistent session ID regardless of user order
-    const ids = [userA.id, userB.id].sort();
-    const sessionId = `${ids[0]}-${ids[1]}`;
-    
+    const session = this.createChatSession(userA, userB);
+    const sessionId = session.id;
+
     try {
-      const session = new ChatSession(sessionId, toUserProfile(userA), toUserProfile(userB), this.config.keyStore, this.config.storageProvider);
       await session.initialize();
       logger.info('Chat session created', { sessionId, users: [userA.id, userB.id] });
       this.emit(EVENTS.SESSION_CREATED, session);
       return session;
     } catch (error) {
+      if (error instanceof IdentityChangedError) {
+        this.emit(EVENTS.ERROR, error);
+        throw error;
+      }
       const sessionError = new SessionError(
         'Failed to create chat session',
         { sessionId, error: error instanceof Error ? error.message : String(error) }
@@ -524,12 +568,7 @@ export class ChatSDK extends EventEmitter {
           throw new SessionError(`User not found: ${otherUserId}`, { userId: otherUserId });
         }
 
-        // Create consistent session ID
-        const ids = [user.id, otherUser.id].sort();
-        const sessionId = `${ids[0]}-${ids[1]}`;
-        const session = new ChatSession(sessionId, user, otherUser, this.config.keyStore, this.config.storageProvider);
-        await session.initializeForUser(user);
-        return await session.decrypt(message, user);
+        return await this.createChatSession(user, otherUser).decrypt(message, user);
       }
     } catch (error) {
       const decryptError = error instanceof Error ? error : new Error(String(error));
@@ -573,12 +612,7 @@ export class ChatSDK extends EventEmitter {
           throw new SessionError(`User not found: ${otherUserId}`, { userId: otherUserId });
         }
 
-        // Create consistent session ID
-        const ids = [user.id, otherUser.id].sort();
-        const sessionId = `${ids[0]}-${ids[1]}`;
-        const session = new ChatSession(sessionId, user, otherUser, this.config.keyStore, this.config.storageProvider);
-        await session.initializeForUser(user);
-        return await session.decryptMedia(message, user);
+        return await this.createChatSession(user, otherUser).decryptMedia(message, user);
       }
     } catch (error) {
       const decryptError = error instanceof Error ? error : new Error(String(error));

@@ -4,6 +4,7 @@ import {
   ConfigError,
   EVENTS,
   InMemoryGroupStore,
+  InMemoryKeyDirectory,
   InMemoryKeyStore,
   InMemoryMessageStore,
   InMemoryTransport,
@@ -31,19 +32,23 @@ function recording<T extends object>(target: T, seen: unknown[]): T {
   });
 }
 
-function setup(userStore: UserStoreAdapter = new InMemoryUserStore()) {
+function setup(
+  userStore: UserStoreAdapter = new InMemoryUserStore(),
+  keyDirectory = new InMemoryKeyDirectory()
+) {
   const serverSaw: unknown[] = [];
   const keyStore = new InMemoryKeyStore();
   const sdk = new ChatSDK({
     userStore: recording(userStore, serverSaw),
     keyStore,
+    keyDirectory: recording(keyDirectory, serverSaw),
     messageStore: recording(new InMemoryMessageStore(), serverSaw),
     groupStore: recording(new InMemoryGroupStore(), serverSaw),
     transport: recording(new InMemoryTransport(), serverSaw),
     logLevel: LogLevel.NONE,
   });
   sdk.on(EVENTS.ERROR, () => {});
-  return { sdk, keyStore, serverSaw };
+  return { sdk, keyStore, keyDirectory, serverSaw };
 }
 
 function legacyUser(username: string): LegacyUser {
@@ -82,8 +87,9 @@ describe('Private keys stay on the device', () => {
 
   it('lets two devices talk when each holds only its own private key', async () => {
     const server = new InMemoryUserStore();
-    const aliceDevice = setup(server);
-    const bobDevice = setup(server);
+    const directory = new InMemoryKeyDirectory();
+    const aliceDevice = setup(server, directory);
+    const bobDevice = setup(server, directory);
     const alice = await aliceDevice.sdk.createUser('alice');
     const bob = await bobDevice.sdk.createUser('bob');
 
@@ -100,8 +106,9 @@ describe('Private keys stay on the device', () => {
 
   it('fails when the private key is not on this device', async () => {
     const server = new InMemoryUserStore();
-    const aliceDevice = setup(server);
-    const bobDevice = setup(server);
+    const directory = new InMemoryKeyDirectory();
+    const aliceDevice = setup(server, directory);
+    const bobDevice = setup(server, directory);
     const alice = await aliceDevice.sdk.createUser('alice');
     const bob = await bobDevice.sdk.createUser('bob');
     await aliceDevice.sdk.setCurrentUser(alice);
@@ -110,17 +117,17 @@ describe('Private keys stay on the device', () => {
       'secret'
     );
 
-    const stranger = setup(server).sdk;
+    const stranger = setup(server, directory).sdk;
     await expect(stranger.decryptMessage(message, bob)).rejects.toThrow(SessionError);
     await expect(stranger.startSession(alice, bob)).rejects.toThrow(SessionError);
   });
 
   it('does not decrypt for a user outside the session', async () => {
-    const { sdk, keyStore } = setup();
+    const { sdk, keyStore, keyDirectory } = setup();
     const alice = await sdk.createUser('alice');
     const bob = await sdk.createUser('bob');
     const mallory = await sdk.createUser('mallory');
-    const session = new ChatSession('s', alice, bob, keyStore);
+    const session = new ChatSession('s', alice, bob, { keyStore, keyDirectory });
     const message = await session.encrypt('secret', alice.id);
 
     expect(await session.decrypt(message, bob)).toBe('secret');
@@ -165,6 +172,7 @@ describe('Importing users', () => {
     const alice = await sdk.importUser({ ...profile, createdAt: 1 }, identity);
     const bob = await sdk.createUser('bob');
     await sdk.setCurrentUser(alice);
+    await sdk.publishKeys();
     const message = await sdk.sendMessage(await sdk.startSession(alice, bob), 'migrated');
 
     expect(await sdk.decryptMessage(message, bob)).toBe('migrated');

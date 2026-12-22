@@ -2,6 +2,7 @@ import { ChatSDK } from "../src/index.js";
 import {
   InMemoryUserStore,
   InMemoryKeyStore,
+  InMemoryKeyDirectory,
   InMemoryMessageStore,
   InMemoryGroupStore,
 } from "../src/index.js";
@@ -15,6 +16,7 @@ async function main() {
   const sdk = new ChatSDK({
     userStore: new InMemoryUserStore(),
     keyStore: new InMemoryKeyStore(),
+    keyDirectory: new InMemoryKeyDirectory(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     transport: new InMemoryTransport(),
