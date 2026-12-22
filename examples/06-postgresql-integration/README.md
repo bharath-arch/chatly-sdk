@@ -82,6 +82,9 @@ Retrieving messages from database...
 📨 Decrypted: Messages are persisted
 📨 Decrypted: Even after restart!
 
+👥 Bob reads: Hello team!
+👥 Bob reads: Carol cannot read this
+
 ✅ PostgreSQL integration works!
 ```
 

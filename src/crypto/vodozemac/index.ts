@@ -294,7 +294,7 @@ export class MegolmInboundSession {
 
   /**
    * Megolm does not detect replays: the same message decrypts again. Callers must
-   * remember which `messageIndex` values they have seen for this session.
+   * bind something unique, such as the message ID, inside the plaintext and check it.
    */
   decrypt(ciphertext: Bytes): { plaintext: Bytes; messageIndex: number } {
     return call("decrypt group message", () => {

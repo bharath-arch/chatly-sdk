@@ -37,9 +37,9 @@ export interface ChatSDKConfig {
   groupStore: GroupStoreAdapter;
   storageProvider?: StorageProvider;
   /**
-   * Also decrypt 1:1 messages in the 2.x format. Off by default: 2.x kept private keys
-   * on the server, so whoever has one can forge such a message. Turn it on only if you
-   * have 2.x history to show. New messages never use that format.
+   * Also decrypt messages in the 2.x format. Off by default, because they can be forged:
+   * 2.x kept private keys on the server, and derived group keys from the group ID. Turn
+   * it on only if you have 2.x history to show. New messages never use that format.
    */
   readLegacyMessages?: boolean;
   transport?: TransportAdapter;
@@ -57,6 +57,7 @@ export interface ChatSDKConfig {
  * - connection:state - Emitted when connection state changes
  * - session:created - Emitted when a session is created
  * - group:created - Emitted when a group is created
+ * - group:updated - Emitted when a member is added or removed
  * - user:created - Emitted when a user is created
  * - error - Emitted when an error occurs
  */
@@ -379,8 +380,7 @@ export class ChatSDK extends EventEmitter {
 
     try {
       await this.config.groupStore.create(group);
-      const session = new GroupSession(group, this.config.storageProvider);
-      await session.initialize();
+      const session = this.createGroupSession(group);
       logger.info('Group created', { groupId: group.id, name: group.name, memberCount: members.length });
       this.emit(EVENTS.GROUP_CREATED, session);
       return session;
@@ -397,6 +397,91 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
+   * Add a member to a group. They can read messages sent from now on, not earlier ones.
+   * Your server must check that the caller may do this.
+   */
+  async addGroupMember(groupId: string, user: UserProfile): Promise<GroupSession> {
+    return this.updateMembers(groupId, (members) => {
+      if (members.some(({ id }) => id === user.id)) {
+        throw new ValidationError('User is already a member of this group', { groupId, userId: user.id });
+      }
+      validateGroupMembers(members.length + 1);
+      return [...members, toUserProfile(user)];
+    });
+  }
+
+  /**
+   * Remove a member from a group. They keep what they already received, but get no key
+   * for messages sent from now on. Your server must check that the caller may do this.
+   */
+  async removeGroupMember(groupId: string, userId: string): Promise<GroupSession> {
+    return this.updateMembers(groupId, (members) => {
+      const remaining = members.filter(({ id }) => id !== userId);
+      if (remaining.length === members.length) {
+        throw new ValidationError('User is not a member of this group', { groupId, userId });
+      }
+      return remaining;
+    });
+  }
+
+  private async updateMembers(
+    groupId: string,
+    change: (members: UserProfile[]) => UserProfile[]
+  ): Promise<GroupSession> {
+    try {
+      const group = await this.config.groupStore.findById(groupId);
+      if (!group) {
+        throw new SessionError(`Group not found: ${groupId}`, { groupId });
+      }
+      const updated: Group = { ...group, members: change(group.members) };
+      await this.config.groupStore.save(updated);
+      const session = this.createGroupSession(updated);
+      logger.info('Group members changed', { groupId, memberCount: updated.members.length });
+      this.emit(EVENTS.GROUP_UPDATED, session);
+      return session;
+    } catch (error) {
+      const updateError = error instanceof SDKError
+        ? error
+        : new StorageError(
+            'Failed to update group',
+            true,
+            { groupId, error: error instanceof Error ? error.message : String(error) }
+          );
+      logger.error('Group update failed', updateError);
+      this.emit(EVENTS.ERROR, updateError);
+      throw updateError;
+    }
+  }
+
+  private createGroupSession(group: Group): GroupSession {
+    const { keyStore, keyDirectory, storageProvider, readLegacyMessages } = this.config;
+    return new GroupSession(group, {
+      keyStore,
+      keyDirectory,
+      storageProvider,
+      readLegacyMessages,
+      findGroup: (id) => this.config.groupStore.findById(id),
+      findMessage: (id) => this.config.messageStore.findById(id),
+    });
+  }
+
+  /**
+   * Tell a group session that its message is on its way. A failure is harmless: later
+   * messages just stay larger.
+   */
+  private async confirmSent(session: ChatSession | GroupSession, message: Message): Promise<void> {
+    if (!(session instanceof GroupSession)) return;
+    try {
+      await session.confirmSent(message);
+    } catch (error) {
+      logger.warn('Could not record a sent group message', {
+        messageId: message.id,
+        errorType: error instanceof Error ? error.name : typeof error,
+      });
+    }
+  }
+
+  /**
    * Load an existing group by ID
    */
   async loadGroup(id: string): Promise<GroupSession> {
@@ -406,8 +491,7 @@ export class ChatSDK extends EventEmitter {
         throw new SessionError(`Group not found: ${id}`, { groupId: id });
       }
 
-      const session = new GroupSession(group, this.config.storageProvider);
-      await session.initialize();
+      const session = this.createGroupSession(group);
       logger.debug('Group loaded', { groupId: id });
       return session;
     } catch (error) {
@@ -457,6 +541,7 @@ export class ChatSDK extends EventEmitter {
           try {
             await this.config.transport.send(message);
             logger.debug('Message sent via transport', { messageId: message.id });
+            await this.confirmSent(session, message);
             this.emit(EVENTS.MESSAGE_SENT, message);
           } catch (error) {
             // Queue message for retry
@@ -473,6 +558,8 @@ export class ChatSDK extends EventEmitter {
           this.messageQueue.enqueue(message);
           logger.info('Message queued (offline)', { messageId: message.id });
         }
+      } else {
+        await this.confirmSent(session, message);
       }
 
       return message;
@@ -514,6 +601,7 @@ export class ChatSDK extends EventEmitter {
           try {
             await this.config.transport.send(message);
             logger.debug('Media message sent via transport', { messageId: message.id });
+            await this.confirmSent(session, message);
             this.emit(EVENTS.MESSAGE_SENT, message);
           } catch (error) {
             // Queue message for retry
@@ -530,6 +618,8 @@ export class ChatSDK extends EventEmitter {
           this.messageQueue.enqueue(message);
           logger.info('Media message queued (offline)', { messageId: message.id });
         }
+      } else {
+        await this.confirmSent(session, message);
       }
 
       return message;
@@ -552,9 +642,7 @@ export class ChatSDK extends EventEmitter {
         if (!group) {
           throw new SessionError(`Group not found: ${message.groupId}`, { groupId: message.groupId });
         }
-        const session = new GroupSession(group);
-        await session.initialize();
-        return await session.decrypt(message);
+        return await this.createGroupSession(group).decrypt(message, user);
       } else {
         // 1:1 message - need to find the session
         const otherUserId =
@@ -596,9 +684,7 @@ export class ChatSDK extends EventEmitter {
         if (!group) {
           throw new SessionError(`Group not found: ${message.groupId}`, { groupId: message.groupId });
         }
-        const session = new GroupSession(group, this.config.storageProvider);
-        await session.initialize();
-        return await session.decryptMedia(message);
+        return await this.createGroupSession(group).decryptMedia(message, user);
       } else {
         // 1:1 media message
         const otherUserId =

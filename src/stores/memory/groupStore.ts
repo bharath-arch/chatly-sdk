@@ -13,6 +13,10 @@ export class InMemoryGroupStore implements GroupStoreAdapter {
     return this.groups.get(id);
   }
 
+  async save(group: Group): Promise<void> {
+    this.groups.set(group.id, group);
+  }
+
   async list(): Promise<Group[]> {
     return Array.from(this.groups.values());
   }

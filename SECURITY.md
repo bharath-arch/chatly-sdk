@@ -61,15 +61,16 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 
 | Gap | Effect | Tracked in |
 |---|---|---|
-| Group keys are derived from the group ID. | Anyone who knows a group ID, including the server, can read that group's messages. | [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
+| On 2.x, group keys are derived from the group ID. The v3.0 code uses a random Megolm key per sender, and replaces it when members change. | Anyone who knows a group ID, including the server, can read that group's 2.x messages. | [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
 | In released 2.x versions, `createUser()` saves the private key through the user store, and the Postgres example stored it in a `private_key` column. The v3.0 code keeps it in a `KeyStore` on the device. | On 2.x, the server operator can read every 1:1 message. Keys already stored on a server stay exposed after upgrading. | [#5](https://github.com/bharath-arch/chatly-sdk/issues/5), [migration](docs/migration-v2-to-v3.md) |
 | WebSocket connections send only `?userId=` with no authentication. | Anyone can connect as any user. | [#14](https://github.com/bharath-arch/chatly-sdk/issues/14) |
 | No reference server is included. | Authentication, authorisation and rate limits are left to each integrator. | [#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#15](https://github.com/bharath-arch/chatly-sdk/issues/15) |
 | The 1:1 key is derived with PBKDF2. Released 2.x versions also accept messages encrypted with the raw ECDH secret (removed in the v3.0 code). | A weaker key schedule and, on 2.x, a possible downgrade. | [#6](https://github.com/bharath-arch/chatly-sdk/issues/6), [#7](https://github.com/bharath-arch/chatly-sdk/issues/7) |
 | On 2.x, each 1:1 conversation uses one static key with no ratchet. The v3.0 code uses Olm sessions, with a new key for every message. | No forward secrecy: a leaked key exposes past and future messages. | [#8](https://github.com/bharath-arch/chatly-sdk/issues/8) |
-| Sender, recipient and message ID are not bound to the ciphertext. Fixed for 1:1 messages in the v3.0 code; groups still have the gap. | A message can be replayed or redirected without detection. | [#8](https://github.com/bharath-arch/chatly-sdk/issues/8), [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
-| Media filename, MIME type and thumbnail are not encrypted, and the filename is part of the storage path. Fixed for 1:1 media in the v3.0 code; groups still have the gap. | Storage and the server can see what kind of file was sent, its name and a preview. | [#10](https://github.com/bharath-arch/chatly-sdk/issues/10) |
+| Sender, recipient and message ID are not bound to the ciphertext. Fixed in the v3.0 code. | A message can be replayed or redirected without detection. | [#8](https://github.com/bharath-arch/chatly-sdk/issues/8), [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
+| Media filename, MIME type and thumbnail are not encrypted, and the filename is part of the storage path. Fixed in the v3.0 code. | Storage and the server can see what kind of file was sent, its name and a preview. | [#10](https://github.com/bharath-arch/chatly-sdk/issues/10) |
 | No way to verify a contact's key. The v3.0 code remembers it and reports a change, but trusts the first one it sees. | A server that substitutes keys can read messages without users noticing. | [#9](https://github.com/bharath-arch/chatly-sdk/issues/9) |
+| The server decides who is in a group, and clients cannot check it. | A dishonest server can add someone, who then gets the key for new messages. | Not tracked yet |
 
 Until these are fixed and the crypto has had an [external review](https://github.com/bharath-arch/chatly-sdk/issues/22), **do not use Chatly where message confidentiality matters.**
 
@@ -80,6 +81,7 @@ Until these are fixed and the crypto has had an [external review](https://github
 - `IndexedDBKeyStore` does not protect against script running on your own origin (XSS), which can use the stored keys.
 - Put authentication and per-user authorisation in front of your WebSocket server; the SDK does not provide them yet.
 - Let users publish only their own keys to a `KeyDirectoryAdapter`, and rate-limit `claimKeys()`. Signatures stop a server from mixing keys of different users, but not from publishing a whole false identity until key verification exists ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)).
-- The `keyStore` also holds a readable copy of every 1:1 message, because Olm can decrypt each only once. Forward secrecy protects messages captured on the way, not a device whose key store is opened.
-- Leave `readLegacyMessages` off unless you have 2.x history. Whoever obtained a 2.x private key can forge messages in that format.
+- The `keyStore` also holds a copy of every 1:1 message, because Olm can decrypt each only once, and the keys of every group message. Forward secrecy protects messages captured on the way, not a device whose key store is opened.
+- Leave `readLegacyMessages` off unless you have 2.x history. Whoever obtained a 2.x private key, or knows a group ID, can forge messages in that format.
+- Check on your server who may add and remove group members, and that a sender is a member before relaying a group message.
 - Do not log decrypted message content or key material.

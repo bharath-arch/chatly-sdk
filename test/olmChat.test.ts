@@ -1,51 +1,19 @@
 import {
-  ChatSDK,
   ChatSession,
   EncryptionError,
-  EVENTS,
   IdentityChangedError,
-  InMemoryGroupStore,
-  InMemoryKeyDirectory,
-  InMemoryKeyStore,
-  InMemoryMessageStore,
-  InMemoryUserStore,
-  LogLevel,
   MediaType,
   SessionError,
   StorageError,
 } from '../src/index.js';
-import type { MediaAttachment, Message, StorageProvider, UserProfile } from '../src/index.js';
+import type { MediaAttachment, Message, StorageProvider } from '../src/index.js';
 import { decryptMedia, encryptMedia } from '../src/crypto/mediaCipher.js';
-
-/** What the server holds: shared by every device in a test. */
-function newServer() {
-  return {
-    userStore: new InMemoryUserStore(),
-    keyDirectory: new InMemoryKeyDirectory(),
-    messageStore: new InMemoryMessageStore(),
-    groupStore: new InMemoryGroupStore(),
-  };
-}
-
-function newDevice(server: ReturnType<typeof newServer>, storageProvider?: StorageProvider) {
-  const keyStore = new InMemoryKeyStore();
-  const start = () => {
-    const sdk = new ChatSDK({
-      ...server,
-      keyStore,
-      logLevel: LogLevel.NONE,
-      ...(storageProvider && { storageProvider }),
-    });
-    sdk.on(EVENTS.ERROR, () => {});
-    return sdk;
-  };
-  return { sdk: start(), keyStore, restart: start };
-}
+import { memoryStorage, newDevice, newServer, reinstall } from './helpers/devices.js';
 
 async function twoDevices(storageProvider?: StorageProvider) {
   const server = newServer();
-  const a = newDevice(server, storageProvider);
-  const b = newDevice(server, storageProvider);
+  const a = newDevice(server, storageProvider && { storageProvider });
+  const b = newDevice(server, storageProvider && { storageProvider });
   const alice = await a.sdk.createUser('alice');
   const bob = await b.sdk.createUser('bob');
   await a.sdk.setCurrentUser(alice);
@@ -55,15 +23,6 @@ async function twoDevices(storageProvider?: StorageProvider) {
   const fromBob = async (text: string) =>
     b.sdk.sendMessage(await b.sdk.startSession(bob, alice), text);
   return { server, a, b, alice, bob, fromAlice, fromBob };
-}
-
-/** Bob loses his device and sets up a new one with the same account. */
-async function reinstall(server: ReturnType<typeof newServer>, user: UserProfile, old: InMemoryKeyStore) {
-  const device = newDevice(server);
-  await device.keyStore.save((await old.load(user.id))!);
-  await device.sdk.setCurrentUser(user);
-  await device.sdk.publishKeys({ replaceIdentity: true });
-  return device;
 }
 
 function flip(message: Message, index = 0): Message {
@@ -329,20 +288,6 @@ describe('missing keys and failures', () => {
 });
 
 describe('1:1 media', () => {
-  function memoryStorage() {
-    const files = new Map<string, { data: string; mimeType: string }>();
-    const provider: StorageProvider = {
-      name: 'local',
-      upload: async (data, filename, mimeType) => {
-        files.set(filename, { data: String(data), mimeType });
-        return { storageKey: filename, url: `memory://${filename}` };
-      },
-      download: async (key) => files.get(key)!.data,
-      delete: async (key) => void files.delete(key),
-    };
-    return { files, provider };
-  }
-
   it.each([['inline', false], ['stored remotely', true]])('round-trips %s', async (_name, remote) => {
     const storage = memoryStorage();
     const { a, b, alice, bob } = await twoDevices(remote ? storage.provider : undefined);
@@ -380,10 +325,10 @@ describe('1:1 media', () => {
   });
 
   it('ties a file to its message', async () => {
-    const context = { messageId: 'm', senderId: 'a', receiverId: 'b' };
+    const context = { messageId: 'm', senderId: 'a', recipientId: 'b' };
     const { ciphertext, mediaKey } = await encryptMedia('file', context);
     expect(await decryptMedia(ciphertext, mediaKey, context)).toBe('file');
-    for (const change of [{ messageId: 'x' }, { senderId: 'x' }, { receiverId: 'x' }]) {
+    for (const change of [{ messageId: 'x' }, { senderId: 'x' }, { recipientId: 'x' }]) {
       await expect(decryptMedia(ciphertext, mediaKey, { ...context, ...change })).rejects.toThrow(EncryptionError);
     }
   });

@@ -13,12 +13,13 @@ export interface MediaKey {
 export interface MediaContext {
   messageId: string;
   senderId: string;
-  receiverId: string;
+  /** The receiver of a 1:1 message, or the group */
+  recipientId: string;
 }
 
-function associatedData({ messageId, senderId, receiverId }: MediaContext): Uint8Array<ArrayBuffer> {
+function associatedData({ messageId, senderId, recipientId }: MediaContext): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(
-    JSON.stringify(["chatly-media", 1, messageId, senderId, receiverId])
+    JSON.stringify(["chatly-media", 1, messageId, senderId, recipientId])
   );
 }
 
