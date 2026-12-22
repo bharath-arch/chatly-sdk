@@ -42,7 +42,11 @@ function committed(tx: IDBTransaction): Promise<void> {
 export class IndexedDBKeyStore implements KeyStore {
   private database: Promise<IDBDatabase> | undefined;
 
-  constructor(private readonly databaseName: string = "chatly-keystore") {}
+  readonly lockName: string;
+
+  constructor(private readonly databaseName: string = "chatly-keystore") {
+    this.lockName = `chatly-sdk:${databaseName}`;
+  }
 
   async save(identity: LocalIdentity): Promise<void> {
     const { userId } = identity;

@@ -117,7 +117,7 @@ e2e-chat-sdk/
 │   │   ├── chatSession.ts
 │   │   └── groupSession.ts
 │   ├── crypto/            # Cryptography implementations
-│   │   ├── e2e.ts         # End-to-end encryption
+│   │   ├── legacy.ts      # Reads 2.x messages
 │   │   └── keys.ts        # Key generation
 │   ├── models/            # Data models
 │   │   ├── user.ts
