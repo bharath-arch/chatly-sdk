@@ -50,3 +50,9 @@ Do these in order. **Dropping the column before devices have their keys makes ol
    ```
 
 4. Remove the other copies: caches (for example, a Redis user cache), backups, and group records. 2.x put full `User` objects, private keys included, in `Group.members`, so custom group stores that saved them as JSON hold keys too.
+
+## Legacy 1:1 messages are rejected ([#7](https://github.com/bharath-arch/chatly-sdk/issues/7))
+
+Early versions encrypted 1:1 messages with the raw ECDH secret, and 2.x still decrypted them as a fallback. 3.0 does not: `decryptMessage()` and `decryptMediaMessage()` throw an `EncryptionError` for them. Messages carry no version, so the error cannot tell a legacy message from an altered one.
+
+If you still have such messages and need them, decrypt them with 2.x before upgrading. 1:1 decryption failures were plain `Error`s from Node.js before; they are now always `EncryptionError`.
