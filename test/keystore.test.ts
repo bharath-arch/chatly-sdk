@@ -1,3 +1,4 @@
+import nodeCrypto from 'node:crypto';
 import 'fake-indexeddb/auto';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
@@ -145,13 +146,15 @@ describe('EncryptedFileKeyStore at rest', () => {
     }
   });
 
-  it('saves secrets quickly after the first one', async () => {
-    const store = create();
-    await store.saveSecret('alice', 'a', new Uint8Array(1)); // Derives the key
-    const start = performance.now();
-    for (let i = 0; i < 20; i++) await store.saveSecret(`user-${i}`, 'a', new Uint8Array(1));
-    // Deriving a key each time would take several seconds
-    expect(performance.now() - start).toBeLessThan(1000);
+  it('derives the slow key once, not for every secret', async () => {
+    const scrypt = jest.spyOn(nodeCrypto, 'scrypt');
+    try {
+      const store = create();
+      for (let i = 0; i < 20; i++) await store.saveSecret(`user-${i}`, 'x', new Uint8Array([i]));
+      expect(scrypt).toHaveBeenCalledTimes(1);
+    } finally {
+      scrypt.mockRestore();
+    }
   });
 
   it('encrypts secrets and rejects one moved to another name or user', async () => {
