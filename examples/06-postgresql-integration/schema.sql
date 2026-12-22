@@ -1,11 +1,10 @@
 -- Chatly SDK PostgreSQL Schema
 
--- Users table
+-- Users table (public data only; private keys stay on the user's device)
 CREATE TABLE IF NOT EXISTS users (
   id VARCHAR(255) PRIMARY KEY,
   username VARCHAR(50) NOT NULL UNIQUE,
   public_key TEXT NOT NULL,
-  private_key TEXT NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

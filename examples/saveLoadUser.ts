@@ -1,61 +1,49 @@
-import { ChatSDK } from "../src/index.js";
 import {
+  ChatSDK,
+  EncryptedFileKeyStore,
   InMemoryUserStore,
   InMemoryMessageStore,
   InMemoryGroupStore,
 } from "../src/index.js";
-import type { StoredUser } from "../src/index.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
- * Example: Save and load user data
+ * Example: Keep a user's private key on the device across restarts
+ *
+ * The public profile goes to the user store (usually your server). The private
+ * key goes to an encrypted file on this device.
  */
 async function main() {
-  // Initialize SDK
-  const sdk = new ChatSDK({
-    userStore: new InMemoryUserStore(),
-    messageStore: new InMemoryMessageStore(),
-    groupStore: new InMemoryGroupStore(),
-  });
-
-  // Create a user
-  console.log("Creating user...");
-  const user = await sdk.createUser("john_doe");
-  console.log(`User created: ${user.username} (${user.id})`);
-  console.log(`Public key: ${user.publicKey.substring(0, 20)}...`);
-
-  // Simulate saving user data (in real app, this would be to a database)
+  const directory = await mkdtemp(join(tmpdir(), "chatly-keys-"));
+  const passphrase = "example only: ask the user, or read it from a secret manager";
   const userStore = new InMemoryUserStore();
-  const storedUser: StoredUser = {
-    ...user,
-    createdAt: Date.now(),
-  };
 
-  // Save user
-  await userStore.save(storedUser);
-  console.log("\nUser saved to store");
-
-  // Simulate loading user from storage
-  console.log("\nLoading user from store...");
-  const loadedUser = await userStore.findById(user.id);
-  if (loadedUser) {
-    console.log(`User loaded: ${loadedUser.username} (${loadedUser.id})`);
-    console.log(`Keys match: ${loadedUser.publicKey === user.publicKey}`);
-
-    // Import the user into a new SDK instance
-    const sdk2 = new ChatSDK({
-      userStore: new InMemoryUserStore(),
+  const createSdk = () =>
+    new ChatSDK({
+      userStore,
+      keyStore: new EncryptedFileKeyStore({ directory, passphrase }),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
     });
 
-    const importedUser = await sdk2.importUser(loadedUser as StoredUser);
-    console.log(`\nUser imported into new SDK instance: ${importedUser.username}`);
-    sdk2.setCurrentUser(importedUser);
-    console.log("User is now active in SDK2");
-  } else {
-    console.error("Failed to load user");
+  try {
+    console.log("Creating users...");
+    const sdk = createSdk();
+    const john = await sdk.createUser("john_doe");
+    const jane = await sdk.createUser("jane_doe");
+    console.log(`User store holds: ${Object.keys((await userStore.findById(john.id))!).join(", ")}`);
+
+    await sdk.setCurrentUser(john);
+    const message = await sdk.sendMessage(await sdk.startSession(john, jane), "Still readable?");
+
+    console.log("\nRestarting with a new SDK instance...");
+    const restarted = createSdk();
+    console.log(`Decrypted: "${await restarted.decryptMessage(message, jane)}"`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
 main().catch(console.error);
-

@@ -1,6 +1,7 @@
 import { 
   ChatSDK, 
-  InMemoryUserStore, 
+  InMemoryUserStore,
+  InMemoryKeyStore, 
   InMemoryMessageStore, 
   InMemoryGroupStore,
   MemoryTransport,
@@ -19,6 +20,7 @@ async function main() {
   console.log('Initializing hybrid SDK...');
   const sdk = new ChatSDK({
     userStore: new InMemoryUserStore(),
+    keyStore: new InMemoryKeyStore(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     transport, // Hybrid: works online AND offline

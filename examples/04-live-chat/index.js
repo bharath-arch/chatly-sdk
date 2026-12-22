@@ -1,6 +1,7 @@
 import { 
   ChatSDK, 
-  InMemoryUserStore, 
+  InMemoryUserStore,
+  InMemoryKeyStore, 
   InMemoryMessageStore, 
   InMemoryGroupStore,
   WebSocketClient,
@@ -20,6 +21,7 @@ async function main() {
   // Initialize SDK with WebSocket transport
   const sdk = new ChatSDK({
     userStore: new InMemoryUserStore(),
+    keyStore: new InMemoryKeyStore(),
     messageStore: new InMemoryMessageStore(),
     groupStore: new InMemoryGroupStore(),
     transport, // Add WebSocket for real-time

@@ -1,10 +1,12 @@
-import type { User } from "../models/user.js";
+import type { LocalIdentity, UserProfile } from "../models/user.js";
 import type { Message } from "../models/message.js";
 import type { MediaAttachment } from "../models/mediaTypes.js";
 import { deriveSharedSecret, deriveLegacySharedSecret, encryptMessage, decryptMessage } from "../crypto/e2e.js";
 import type { KeyPair } from "../crypto/keys.js";
 import { generateUUID } from "../crypto/uuid.js";
 import type { StorageProvider } from "../storage/adapters.js";
+import type { KeyStore } from "../keystore/adapters.js";
+import { SessionError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
 export class ChatSession {
@@ -13,45 +15,53 @@ export class ChatSession {
 
   constructor(
     public readonly id: string,
-    public readonly userA: User,
-    public readonly userB: User,
+    public readonly userA: UserProfile,
+    public readonly userB: UserProfile,
+    private readonly keyStore: KeyStore,
     private storageProvider?: StorageProvider
   ) {}
 
   /**
-   * Initialize the session by deriving the shared secret
-   * ECDH is commutative, so we can use either user's keys
+   * Initialize the session by deriving the shared secret from whichever
+   * participant's private identity is on this device (ECDH gives both sides the
+   * same secret).
    */
   async initialize(): Promise<void> {
-    // For 1:1 chat, derive shared secret from identity keys
-    // Use userA's private key and userB's public key
-    // (ECDH is commutative, so userB could also use their private key and userA's public key)
-    const localKeyPair: KeyPair = {
-      publicKey: this.userA.publicKey,
-      privateKey: this.userA.privateKey,
-    };
-    
-    this.sharedSecret = deriveSharedSecret(localKeyPair, this.userB.publicKey);
+    const identityA = await this.keyStore.load(this.userA.id);
+    if (identityA) {
+      this.sharedSecret = deriveSharedSecret(identityA, this.userB.publicKey);
+      return;
+    }
+    await this.initializeForUser(this.userB);
   }
 
   /**
    * Initialize from a specific user's perspective (useful when decrypting)
    */
-  async initializeForUser(user: User): Promise<void> {
-    const otherUser = user.id === this.userA.id ? this.userB : this.userA;
-    const localKeyPair: KeyPair = {
-      publicKey: user.publicKey,
-      privateKey: user.privateKey,
-    };
-    
-    logger.debug(`[ChatSession] Initializing for user ${user.id}`, {
-      hasLocalPriv: !!user.privateKey,
-      privType: typeof user.privateKey,
-      hasRemotePub: !!otherUser.publicKey,
-      pubType: typeof otherUser.publicKey
+  async initializeForUser(user: UserProfile): Promise<void> {
+    const remote = this.otherParticipant(user);
+    const identity = await this.loadIdentity(user);
+    this.sharedSecret = deriveSharedSecret(identity, remote.publicKey);
+  }
+
+  private otherParticipant(user: UserProfile): UserProfile {
+    if (user.id === this.userA.id) return this.userB;
+    if (user.id === this.userB.id) return this.userA;
+    throw new SessionError("User is not a participant in this session", {
+      sessionId: this.id,
+      userId: user.id,
     });
-    
-    this.sharedSecret = deriveSharedSecret(localKeyPair, otherUser.publicKey);
+  }
+
+  private async loadIdentity(user: UserProfile): Promise<LocalIdentity> {
+    const identity = await this.keyStore.load(user.id);
+    if (!identity) {
+      throw new SessionError("No private identity for this user on this device", {
+        sessionId: this.id,
+        userId: user.id,
+      });
+    }
+    return identity;
   }
 
   /**
@@ -141,11 +151,9 @@ export class ChatSession {
   /**
    * Decrypt a message in this session
    */
-  async decrypt(message: Message, user: User): Promise<string> {
-    // Re-initialize from the decrypting user's perspective if needed
-    // (though ECDH is commutative, this ensures we're using the right keys)
-    if (!this.sharedSecret || 
-        (user.id !== this.userA.id && user.id !== this.userB.id)) {
+  async decrypt(message: Message, user: UserProfile): Promise<string> {
+    this.otherParticipant(user); // Rejects users outside this session
+    if (!this.sharedSecret) {
       await this.initializeForUser(user);
     }
 
@@ -157,7 +165,7 @@ export class ChatSession {
       return decryptMessage(message.ciphertext, message.iv, this.sharedSecret);
     } catch (error) {
       // Fallback for legacy messages (before salt logic)
-      const legacySecret = this.deriveLegacySecret(user);
+      const legacySecret = await this.deriveLegacySecret(user);
       try {
         return decryptMessage(message.ciphertext, message.iv, legacySecret);
       } catch (innerError) {
@@ -166,31 +174,22 @@ export class ChatSession {
     }
   }
 
-  private deriveLegacySecret(user: User): Buffer {
-    const otherUser = user.id === this.userA.id ? this.userB : this.userA;
-    logger.debug(`[ChatSession] Deriving legacy secret for user ${user.id}`, {
-      hasPriv: !!user.privateKey,
-      privType: typeof user.privateKey,
-      remotePubType: typeof otherUser.publicKey
-    });
-    const localKeyPair: KeyPair = {
-      publicKey: user.publicKey,
-      privateKey: user.privateKey,
-    };
-    return deriveLegacySharedSecret(localKeyPair, otherUser.publicKey);
+  private async deriveLegacySecret(user: UserProfile): Promise<Buffer> {
+    logger.debug(`[ChatSession] Deriving legacy secret for user ${user.id}`);
+    const remote = this.otherParticipant(user);
+    return deriveLegacySharedSecret(await this.loadIdentity(user), remote.publicKey);
   }
 
   /**
    * Decrypt a media message in this session
    */
-  async decryptMedia(message: Message, user: User): Promise<{ text: string; media: MediaAttachment }> {
+  async decryptMedia(message: Message, user: UserProfile): Promise<{ text: string; media: MediaAttachment }> {
     if (!message.media) {
       throw new Error("Message does not contain media");
     }
 
-    // Re-initialize if needed
-    if (!this.sharedSecret || 
-        (user.id !== this.userA.id && user.id !== this.userB.id)) {
+    this.otherParticipant(user); // Rejects users outside this session
+    if (!this.sharedSecret) {
       await this.initializeForUser(user);
     }
 
@@ -222,7 +221,7 @@ export class ChatSession {
       );
     } catch (error) {
       // Fallback for legacy media
-      const legacySecret = this.deriveLegacySecret(user);
+      const legacySecret = await this.deriveLegacySecret(user);
       try {
         decryptedMediaData = decryptMessage(
           encryptedMediaData || "",
