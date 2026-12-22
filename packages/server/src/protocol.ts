@@ -14,7 +14,8 @@ export interface RelayMessage {
   ciphertext: string;
   iv: string;
   timestamp: number;
-  type: "text" | "media";
+  /** "system" is between two devices, such as a delivery receipt, and not shown to users */
+  type: "text" | "media" | "system";
   media?: RelayMedia;
 }
 
@@ -224,7 +225,7 @@ function parseMessage(value: unknown): RelayMessage {
   check(typeof ciphertext === "string" && CIPHERTEXT.test(ciphertext), "ciphertext");
   check(iv === "", "iv");
   check(typeof timestamp === "number" && Number.isSafeInteger(timestamp), "timestamp");
-  check(type === "text" || type === "media", "type");
+  check(type === "text" || type === "media" || (type === "system" && isDirect), "type");
   check((type === "media") === (media != null), "media");
 
   return {

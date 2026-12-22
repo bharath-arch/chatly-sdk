@@ -17,9 +17,9 @@ This document outlines the major improvements and features in Chatly SDK 2.x.
 
 #### Features
 - **Offline Support**: Messages are queued when connection is unavailable
-- **Automatic Retry**: Failed messages retry up to 3 times (configurable)
-- **Exponential Backoff**: Retry delays increase exponentially (1s, 2s, 4s)
-- **Queue Management**: Maximum 1000 messages (configurable)
+- **Automatic Retry**: Failed messages are tried until they arrive or are refused for good
+- **Exponential Backoff**: Retry delays increase from 2 seconds to 1 minute
+- **Queue Management**: Maximum 1000 messages; further ones are refused
 - **Status Tracking**: Track message status (pending, sent, failed)
 
 #### Implementation
@@ -30,10 +30,10 @@ const message = await sdk.sendMessage(session, 'Hello!');
 
 // Check queue status
 const status = sdk.getQueueStatus();
-console.log(`Pending: ${status.pending}, Failed: ${status.failed}`);
+console.log(`Pending: ${status.pending}, Waiting to retry: ${status.retryable}`);
 ```
 
-**Location**: [`src/utils/messageQueue.ts`](./src/utils/messageQueue.ts)
+**Location**: [`src/chat/outbox.ts`](./src/chat/outbox.ts)
 
 ---
 
@@ -80,7 +80,7 @@ sdk.on(EVENTS.ERROR, (error) => { /* ... */ });
 
 #### Features
 - **WebSocket Support**: Real-time bidirectional communication
-- **Automatic Reconnection**: Up to 5 attempts with exponential backoff
+- **Automatic Reconnection**: Exponential backoff until it works
 - **Heartbeat Monitoring**: Ping/pong every 30 seconds
 - **Connection States**: Comprehensive state tracking
 - **Graceful Degradation**: Queue messages when offline
@@ -260,7 +260,7 @@ const sdk = new ChatSDK({
 | Feature | Before | After |
 |---------|--------|-------|
 | **Offline Support** | ❌ Messages lost | ✅ Queued with retry |
-| **Reconnection** | ❌ Manual | ✅ Automatic (5 attempts) |
+| **Reconnection** | ❌ Manual | ✅ Automatic |
 | **Events** | ❌ None | ✅ Comprehensive event system |
 | **Database** | ❌ Hard-coded | ✅ Pluggable adapters |
 | **Error Handling** | ❌ Generic errors | ✅ Typed error classes |
@@ -317,7 +317,6 @@ for (const user of users) {
 ### Message Queue
 - **Before**: Messages lost when offline
 - **After**: 1000 message queue with automatic retry
-- **Impact**: 100% message delivery in offline scenarios
 
 ### Connection Management
 - **Before**: Manual reconnection required
@@ -332,15 +331,6 @@ for (const user of users) {
 ---
 
 ## 🔧 Configuration Options
-
-### Message Queue
-```typescript
-const queue = new MessageQueue(
-  1000,  // maxSize: Maximum queue size
-  3,     // maxRetries: Retry attempts
-  1000   // retryDelay: Delay between retries (ms)
-);
-```
 
 ### WebSocket Client
 ```typescript
@@ -388,7 +378,7 @@ npm run test:coverage # Coverage report
 - **CONTRIBUTING.md** - Development guidelines
 - **examples/** - Sample implementations
 - **src/stores/adapters.ts** - Storage adapter interfaces
-- **src/utils/messageQueue.ts** - Message queue implementation
+- **src/chat/outbox.ts** - Message queue implementation
 - **src/transport/websocketClient.ts** - WebSocket client
 
 ---

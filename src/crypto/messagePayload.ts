@@ -22,10 +22,22 @@ export type MessageContent = { type: "text"; text: string } | MediaContent;
 /** Lets a member read one sender's group messages. Only ever sent inside a 1:1 message. */
 export interface GroupKeyContent {
   type: "system";
+  kind: "group-key";
   groupId: string;
   sessionId: string;
   sessionKey: string;
 }
+
+/** Tells a sender what happened to their messages. */
+export interface ReceiptContent {
+  type: "system";
+  kind: "receipt";
+  status: "delivered" | "read";
+  messageIds: string[];
+}
+
+/** Handled inside the SDK, and never shown as a message. */
+export type SystemContent = GroupKeyContent | ReceiptContent;
 
 /** The unencrypted fields of a message. */
 interface BaseEnvelope {
@@ -42,7 +54,7 @@ type Envelope = BaseEnvelope & { receiverId?: string; groupId?: string };
 export interface Payload {
   version: number;
   envelope: Envelope;
-  content: MessageContent | GroupKeyContent;
+  content: MessageContent | SystemContent;
 }
 
 export function createPayload(envelope: Envelope, content: Payload["content"]): Payload {
@@ -84,7 +96,7 @@ export function parsePayload(plaintext: Uint8Array, envelope: Envelope): Payload
   }
 }
 
-/** Group keys are handled inside the SDK, and must never be shown as a message. */
+/** System messages are handled inside the SDK, and must never be shown as a message. */
 export function userContent({ content, envelope }: Payload): MessageContent {
   if (content.type === "system") {
     throw new EncryptionError("This is not a user message", { messageId: envelope.id });
