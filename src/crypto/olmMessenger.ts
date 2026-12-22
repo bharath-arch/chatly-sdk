@@ -54,7 +54,8 @@ const messageSecret = ({ senderId, id }: DirectEnvelope) => JSON.stringify(["mes
 
 /** Whether a ciphertext uses the current format, as opposed to the 2.x one. */
 export function isOlmCiphertext(ciphertext: string): boolean {
-  return ciphertext.startsWith("chatly3.");
+  // Comes from the server, so it can be anything
+  return typeof ciphertext === "string" && ciphertext.startsWith("chatly3.");
 }
 
 function toWire(message: OlmMessage): string {

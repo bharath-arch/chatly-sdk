@@ -16,6 +16,7 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - Every 1:1 message has its own key, and is bound to its ID, sender, recipient, time and type. ([#8](https://github.com/bharath-arch/chatly-sdk/issues/8))
 - Files have their own keys, and the server no longer sees their name, MIME type or thumbnail. ([#10](https://github.com/bharath-arch/chatly-sdk/issues/10))
 - The WebSocket client signs in with a token instead of a user ID in the URL. ([#14](https://github.com/bharath-arch/chatly-sdk/issues/14))
+- Malformed messages from a server are dropped, and fail with a `ValidationError` when decrypted. ([#19](https://github.com/bharath-arch/chatly-sdk/issues/19))
 - Logs no longer contain usernames, group names or the text of errors from adapters. ([#21](https://github.com/bharath-arch/chatly-sdk/issues/21))
 - `@aws-sdk/client-s3` no longer brings in a vulnerable XML parser.
 
