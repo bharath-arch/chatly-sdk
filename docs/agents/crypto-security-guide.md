@@ -57,6 +57,8 @@ The `#n` references are GitHub issues; the roadmap is [#24](https://github.com/b
 - Log IDs, lengths, booleans, and error types only.
 - Never log: private or shared keys, derived keys, plaintext, decrypted captions, media data, auth tokens.
 - Use [`src/utils/logger.ts`](../../src/utils/logger.ts); no `console.*` in `src/`.
+- The logger only writes numbers, booleans, and text under names it knows to be harmless (`SAFE_TEXT`, or ending in `Id` or `Ids`); the rest becomes `[redacted]`. Do not add a name there, or put a value under such a name, unless it can never hold user data. The text of a log call is fixed; lint checks this.
+- Names of users and groups are user data too.
 
 ### F. Transport and server
 - Auth tokens go in the first frame or the WebSocket subprotocol header, **never in the URL** (URLs end up in logs).

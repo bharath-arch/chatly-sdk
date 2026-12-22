@@ -204,7 +204,7 @@ export class ChatSDK extends EventEmitter {
           errorType: error instanceof Error ? error.name : typeof error,
         });
       }
-      logger.info('User created', { userId: user.id, username: user.username });
+      logger.info('User created', { userId: user.id });
       this.emit(EVENTS.USER_CREATED, user);
       return user;
     } catch (error) {
@@ -267,7 +267,7 @@ export class ChatSDK extends EventEmitter {
    */
   async setCurrentUser(user: UserProfile): Promise<void> {
     this.currentUser = toUserProfile(user);
-    logger.info('Current user set', { userId: user.id, username: user.username });
+    logger.info('Current user set', { userId: user.id });
 
     if (this.config.transport) {
       try {
@@ -363,7 +363,7 @@ export class ChatSDK extends EventEmitter {
 
     try {
       await session.initialize();
-      logger.info('Chat session created', { sessionId, users: [userA.id, userB.id] });
+      logger.info('Chat session created', { sessionId, userIds: [userA.id, userB.id] });
       this.emit(EVENTS.SESSION_CREATED, session);
       return session;
     } catch (error) {
@@ -398,7 +398,7 @@ export class ChatSDK extends EventEmitter {
     try {
       await this.config.groupStore.create(group);
       const session = this.createGroupSession(group);
-      logger.info('Group created', { groupId: group.id, name: group.name, memberCount: members.length });
+      logger.info('Group created', { groupId: group.id, memberCount: members.length });
       this.emit(EVENTS.GROUP_CREATED, session);
       return session;
     } catch (error) {

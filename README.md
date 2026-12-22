@@ -197,7 +197,7 @@ const sdk = new ChatSDK({
   messageStore: new InMemoryMessageStore(),
   groupStore: new InMemoryGroupStore(),
   storageProvider: new LocalStorageProvider('./uploads'), // Optional: S3 or Local
-  logLevel: LogLevel.INFO, // Optional: DEBUG, INFO, WARN, ERROR, NONE
+  logLevel: LogLevel.WARN, // Optional: DEBUG, INFO, WARN (default), ERROR, NONE
 });
 
 // Create a user
@@ -1587,7 +1587,7 @@ new ChatSDK(config: ChatSDKConfig)
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
 - `transport?: TransportAdapter` - Optional transport layer
-- `logLevel?: LogLevel` - Optional log level (DEBUG, INFO, WARN, ERROR, NONE)
+- `logLevel?: LogLevel` - DEBUG, INFO, WARN (default), ERROR or NONE. Logs contain IDs, numbers and states, at every level. Messages, names, keys and the text of errors from your adapters are left out; use the `error` event for the full error.
 
 #### Methods
 

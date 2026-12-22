@@ -86,4 +86,4 @@ Until these are fixed and the crypto has had an [external review](https://github
 - The `keyStore` also holds a copy of every 1:1 message, because Olm can decrypt each only once, and the keys of every group message. Forward secrecy protects messages captured on the way, not a device whose key store is opened.
 - Leave `readLegacyMessages` off unless you have 2.x history. Whoever obtained a 2.x private key, or knows a group ID, can forge messages in that format.
 - Check on your server who may add and remove group members, and that a sender is a member before relaying a group message.
-- Do not log decrypted message content or key material.
+- Do not log decrypted message content or key material. The SDK's own log leaves both out, but the errors it throws and emits can contain text from your adapters.

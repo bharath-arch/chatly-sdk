@@ -474,3 +474,28 @@ describe('running the server', () => {
     await expect(ChatServer.start({ port: 0 } as never)).rejects.toThrow(TypeError);
   });
 });
+
+test('the default error log does not contain the text of errors', async () => {
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const own = await ChatServer.start({
+      port: 0,
+      host: '127.0.0.1',
+      authenticate: (token) => {
+        throw Object.assign(new TypeError(`cannot read ${token}`), { code: 'EBAD' });
+      },
+    });
+    const client = new Client(new Socket(`ws://127.0.0.1:${own.port}`));
+    await new Promise((resolve) => client.socket.once('open', resolve));
+    client.send({ type: 'auth', token: 'secret-token' });
+    await client.close();
+    await own.close();
+
+    const output = log.mock.calls.flat().join('\n');
+    expect(output).toContain('TypeError (EBAD)');
+    expect(output).toContain('server.test.ts');
+    expect(output).not.toContain('secret-token');
+  } finally {
+    log.mockRestore();
+  }
+});
