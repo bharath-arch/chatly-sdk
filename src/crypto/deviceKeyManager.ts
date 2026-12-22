@@ -72,7 +72,17 @@ export function exclusively<T>(keyStore: KeyStore, userId: string, task: () => P
 async function acrossTabs<T>(keyStore: KeyStore, userId: string, task: () => Promise<T>): Promise<T> {
   const manager = (globalThis as { navigator?: { locks?: LockManager } }).navigator?.locks;
   if (keyStore.lockName === undefined || !manager) return task();
-  return manager.request(JSON.stringify([keyStore.lockName, userId]), task) as Promise<T>;
+  // The task must not reject inside the lock: Firefox then reports it as unhandled, too
+  let finish!: () => Promise<T>;
+  await manager.request(JSON.stringify([keyStore.lockName, userId]), async () => {
+    try {
+      const result = await task();
+      finish = async () => result;
+    } catch (error) {
+      finish = () => Promise.reject(error);
+    }
+  });
+  return finish();
 }
 
 function sameDeviceKeys(a: DeviceKeys, b: DeviceKeys): boolean {

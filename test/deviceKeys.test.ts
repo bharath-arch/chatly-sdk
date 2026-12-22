@@ -13,7 +13,7 @@ import {
   StorageError,
 } from '../src/index.js';
 import type { ClaimedKeys, DeviceKeys, SignedKey } from '../src/index.js';
-import { DeviceKeyManager } from '../src/crypto/deviceKeyManager.js';
+import { DeviceKeyManager, exclusively } from '../src/crypto/deviceKeyManager.js';
 import { loadVodozemac, OlmAccount } from '../src/crypto/vodozemac/index.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -325,5 +325,31 @@ describe('ChatSDK.publishKeys', () => {
     jest.spyOn(keyDirectory, 'getDeviceKeys').mockRejectedValueOnce(new Error('offline'));
 
     await expect(sdk.publishKeys()).rejects.toMatchObject({ name: 'StorageError', retryable: true });
+  });
+});
+
+describe('a key store that several browser tabs share', () => {
+  // Node.js 22 has no navigator.locks
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  afterEach(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  });
+
+  it('runs tasks inside a lock with its name, and passes on results and failures', async () => {
+    const names: string[] = [];
+    const insideLock: string[] = [];
+    const request = async (name: string, task: () => Promise<unknown>) => {
+      names.push(name);
+      await task().then(() => insideLock.push('ok'), () => insideLock.push('rejected'));
+    };
+    Object.defineProperty(globalThis, 'navigator', { value: { locks: { request } }, configurable: true });
+    const shared = Object.assign(new InMemoryKeyStore(), { lockName: 'store' });
+
+    expect(await exclusively(shared, 'alice', async () => 1)).toBe(1);
+    await expect(exclusively(shared, 'alice', async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    expect(await exclusively(new InMemoryKeyStore(), 'alice', async () => 2)).toBe(2); // Not shared
+    expect(names).toEqual(['["store","alice"]', '["store","alice"]']);
+    expect(insideLock).toEqual(['ok', 'ok']); // Firefox reports a rejection in here as unhandled
   });
 });
