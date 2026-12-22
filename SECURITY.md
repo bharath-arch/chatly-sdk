@@ -69,8 +69,8 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 | On 2.x, each 1:1 conversation uses one static key with no ratchet. The v3.0 code uses Olm sessions, with a new key for every message. | No forward secrecy: a leaked key exposes past and future messages. | [#8](https://github.com/bharath-arch/chatly-sdk/issues/8) |
 | Sender, recipient and message ID are not bound to the ciphertext. Fixed in the v3.0 code. | A message can be replayed or redirected without detection. | [#8](https://github.com/bharath-arch/chatly-sdk/issues/8), [#4](https://github.com/bharath-arch/chatly-sdk/issues/4) |
 | Media filename, MIME type and thumbnail are not encrypted, and the filename is part of the storage path. Fixed in the v3.0 code. | Storage and the server can see what kind of file was sent, its name and a preview. | [#10](https://github.com/bharath-arch/chatly-sdk/issues/10) |
-| No way to verify a contact's key. The v3.0 code remembers it and reports a change, but trusts the first one it sees. | A server that substitutes keys can read messages without users noticing. | [#9](https://github.com/bharath-arch/chatly-sdk/issues/9) |
-| The server decides who is in a group, and clients cannot check it. | A dishonest server can add someone, who then gets the key for new messages. | Not tracked yet |
+| On 2.x, there is no way to verify a contact's key. The v3.0 code trusts the first one it sees, reports a change, and lets users compare safety numbers. | A server that substitutes keys can read messages without users noticing. On 3.0, this holds for contacts who were not verified. | [#9](https://github.com/bharath-arch/chatly-sdk/issues/9) |
+| The server decides who is in a group. The v3.0 code reports changes, and `confirmNewMembers` can refuse new members, but clients cannot check who made a change. | A dishonest server can add someone, who then gets the key for new messages, unless the user refuses. | [#33](https://github.com/bharath-arch/chatly-sdk/issues/33) |
 
 Until these are fixed and the crypto has had an [external review](https://github.com/bharath-arch/chatly-sdk/issues/22), **do not use Chatly where message confidentiality matters.**
 
@@ -82,8 +82,9 @@ Until these are fixed and the crypto has had an [external review](https://github
 - Use `@chatly/server`, or check in your own server that a connection has a valid token, that users only send as themselves, and that a sender is a member of the group. Never accept a user ID or token from the URL.
 - Set `clientAddress` when `@chatly/server` runs behind a proxy; without it, connections are not limited per address.
 - Put rate limits and authorisation on your user and group endpoints.
-- Exchange keys through `@chatly/server`, or let users publish only their own keys to your `KeyDirectoryAdapter`, and rate-limit `claimKeys()`. Signatures stop a server from mixing keys of different users, but not from publishing a whole false identity until key verification exists ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)).
+- Exchange keys through `@chatly/server`, or let users publish only their own keys to your `KeyDirectoryAdapter`, and rate-limit `claimKeys()`. Signatures stop a server from mixing keys of different users, but not from publishing a whole false identity. Only comparing safety numbers reveals that, so offer it in your app, and show which contacts are verified.
 - The `keyStore` also holds a copy of every 1:1 message, because Olm can decrypt each only once, and the keys of every group message. Forward secrecy protects messages captured on the way, not a device whose key store is opened.
 - Leave `readLegacyMessages` off unless you have 2.x history. Whoever obtained a 2.x private key, or knows a group ID, can forge messages in that format.
+- Set `confirmNewMembers`, or at least show `group:members-changed`, so that users notice when the server adds someone to a group.
 - Check on your server who may add and remove group members, and that a sender is a member before relaying a group message.
 - Do not log decrypted message content or key material. The SDK's own log leaves both out, but the errors it throws and emits can contain text from your adapters.
