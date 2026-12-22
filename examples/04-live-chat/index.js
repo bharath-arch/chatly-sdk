@@ -1,118 +1,93 @@
-import { 
-  ChatSDK, 
-  InMemoryUserStore,
-  InMemoryKeyStore,
-  InMemoryKeyDirectory, 
-  InMemoryMessageStore, 
-  InMemoryGroupStore,
-  WebSocketClient,
-  EVENTS,
+import {
+  ChatSDK,
   ConnectionState,
-  LogLevel 
+  EVENTS,
+  InMemoryGroupStore,
+  InMemoryKeyDirectory,
+  InMemoryKeyStore,
+  InMemoryMessageStore,
+  InMemoryUserStore,
+  LogLevel,
+  WebSocketClient,
 } from 'chatly-sdk';
+import { ChatServer } from '@chatly/server';
+import { randomUUID } from 'node:crypto';
 
-async function main() {
-  console.log('💬 Chatly SDK - Live Chat Example');
-  console.log('=================================\n');
+// Two users on separate "devices", chatting through a real server. Everything runs in
+// one process to keep the demo simple.
 
-  // Create WebSocket transport for real-time communication
-  console.log('Connecting to WebSocket server...');
-  const transport = new WebSocketClient('ws://localhost:8080');
+const userStore = new InMemoryUserStore();
+const keyDirectory = new InMemoryKeyDirectory();
+const tokens = new Map(); // Token -> user ID. A real backend would sign short-lived JWTs.
 
-  // Initialize SDK with WebSocket transport
-  const sdk = new ChatSDK({
-    userStore: new InMemoryUserStore(),
-    keyStore: new InMemoryKeyStore(),
-    keyDirectory: new InMemoryKeyDirectory(),
-    messageStore: new InMemoryMessageStore(),
-    groupStore: new InMemoryGroupStore(),
-    transport, // Add WebSocket for real-time
-    logLevel: LogLevel.NONE,
+async function startServer() {
+  return ChatServer.start({
+    port: 0,
+    host: '127.0.0.1',
+    authenticate: (token) => (tokens.has(token) ? { userId: tokens.get(token) } : undefined),
   });
-
-  // Listen for connection state changes
-  sdk.on(EVENTS.CONNECTION_STATE_CHANGED, (state) => {
-    switch (state) {
-      case ConnectionState.CONNECTED:
-        console.log('🟢 Connected to WebSocket server');
-        break;
-      case ConnectionState.CONNECTING:
-        console.log('🟡 Connecting...');
-        break;
-      case ConnectionState.DISCONNECTED:
-        console.log('🔴 Disconnected');
-        break;
-      case ConnectionState.RECONNECTING:
-        console.log('🟡 Reconnecting...');
-        break;
-    }
-  });
-
-  // Create users
-  console.log('\nCreating users...');
-  const alice = await sdk.createUser('alice');
-  const bob = await sdk.createUser('bob');
-  console.log('✅ Alice created');
-  console.log('✅ Bob created\n');
-
-  // Start session
-  const session = await sdk.startSession(alice, bob);
-
-  // Set up event listeners for real-time updates
-  console.log('Setting up event listeners...');
-  
-  sdk.on(EVENTS.MESSAGE_SENT, (message) => {
-    console.log(`✅ Message sent (ID: ${message.id.substring(0, 8)}...)`);
-  });
-
-  sdk.on(EVENTS.MESSAGE_RECEIVED, async (message) => {
-    const currentUser = sdk.getCurrentUser();
-    if (currentUser) {
-      const plaintext = await sdk.decryptMessage(message, currentUser);
-      console.log(`📨 ${currentUser.username} received instantly: ${plaintext}`);
-    }
-  });
-
-  sdk.on(EVENTS.MESSAGE_FAILED, (message, error) => {
-    console.error(`❌ Message failed: ${error.message}`);
-  });
-
-  console.log('✅ Event listeners ready\n');
-
-  // Wait for connection
-  await new Promise(resolve => setTimeout(resolve, 1000));
-
-  // Alice sends real-time messages
-  console.log('Alice sends real-time messages...');
-  sdk.setCurrentUser(alice);
-
-  const messages = [
-    'Hi Bob! (sent instantly)',
-    'How\'s it going?',
-    'This is real-time!',
-  ];
-
-  for (const text of messages) {
-    await sdk.sendMessage(session, text);
-    console.log(`📤 Alice: ${text}`);
-    await new Promise(resolve => setTimeout(resolve, 500)); // Small delay for demo
-  }
-
-  console.log();
-
-  // Wait a bit for all messages to be received
-  await new Promise(resolve => setTimeout(resolve, 1000));
-
-  console.log('✅ All messages delivered in real-time!');
-  console.log('\n💡 Key Features:');
-  console.log('   - Instant delivery via WebSocket');
-  console.log('   - Real-time events for UI updates');
-  console.log('   - Automatic reconnection');
-  console.log('   - Message queue for offline scenarios');
-
-  // Disconnect
-  await sdk.disconnect();
-  console.log('\n🔌 Disconnected from server');
 }
 
-main().catch(console.error);
+async function createDevice(username, url) {
+  const transport = new WebSocketClient(url, {
+    // A real app would ask its backend, which knows who is signed in
+    getToken: (userId) => {
+      const token = randomUUID();
+      tokens.set(token, userId);
+      return token;
+    },
+  });
+  const sdk = new ChatSDK({
+    userStore,
+    keyDirectory,
+    keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
+    messageStore: new InMemoryMessageStore(),
+    groupStore: new InMemoryGroupStore(),
+    transport,
+    logLevel: LogLevel.NONE,
+  });
+  const user = await sdk.createUser(username);
+
+  sdk.on(EVENTS.CONNECTION_STATE_CHANGED, (state) => {
+    if (state === ConnectionState.CONNECTED) console.log(`🟢 ${username} connected`);
+    if (state === ConnectionState.DISCONNECTED) console.log(`🔴 ${username} disconnected`);
+  });
+  sdk.on(EVENTS.MESSAGE_RECEIVED, async (message) => {
+    console.log(`📨 ${username} received: ${await sdk.decryptMessage(message, user)}`);
+  });
+  await sdk.setCurrentUser(user); // Connects
+  return { sdk, user };
+}
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 200));
+
+async function main() {
+  console.log('💬 Chatly SDK - Live Chat Example\n');
+  const server = await startServer();
+  const url = `ws://127.0.0.1:${server.port}`;
+  const alice = await createDevice('alice', url);
+  const bob = await createDevice('bob', url);
+
+  const toBob = await alice.sdk.startSession(alice.user, bob.user);
+  await alice.sdk.sendMessage(toBob, 'Hi Bob!');
+  await pause();
+  const toAlice = await bob.sdk.startSession(bob.user, alice.user);
+  await bob.sdk.sendMessage(toAlice, 'Hi Alice!');
+  await pause();
+
+  await bob.sdk.disconnect();
+  await alice.sdk.sendMessage(toBob, 'Sent while you were offline');
+  console.log('📤 alice sent a message; the server keeps it for bob');
+  await bob.sdk.reconnect();
+  await pause();
+
+  await alice.sdk.disconnect();
+  await bob.sdk.disconnect();
+  await server.close();
+  console.log('\n✅ Done');
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,5 +1,5 @@
-import { Message } from "../models/message.js";
-import { TransportAdapter } from "./adapters.js";
+import type { Message } from "../models/message.js";
+import type { MessageHandler, TransportAdapter } from "./adapters.js";
 import {
   ConnectionState,
   RECONNECT_MAX_ATTEMPTS,
@@ -8,238 +8,136 @@ import {
   HEARTBEAT_INTERVAL,
   CONNECTION_TIMEOUT,
 } from "../constants.js";
-import { NetworkError, TransportError } from "../utils/errors.js";
+import { AuthError, ConfigError, NetworkError, TransportError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
+export interface WebSocketClientOptions {
+  /**
+   * Get a token that proves who the user is, for example a short-lived JWT from your
+   * backend. Called for every connection, so it can return a fresh one.
+   */
+  getToken: (userId: string) => string | Promise<string>;
+  /** How long to wait for the server, in ms. Default: 10 seconds. */
+  timeout?: number;
+  /** How often to check that the connection is alive, in ms. Default: 30 seconds. */
+  heartbeatInterval?: number;
+}
+
+/** Sent by `@chatly/server`; see `protocol.ts` there. */
+type ServerFrame =
+  | { type: "ready"; userId: string }
+  | { type: "message"; message: Message }
+  | { type: "sent"; id: string }
+  | { type: "presence"; userId: string; online: boolean }
+  | { type: "error"; code: string; message: string; id?: string }
+  | { type: "pong" };
+
+interface PendingSend {
+  promise: Promise<void>;
+  settle: (error?: Error) => void;
+}
+
+const CLOSE_UNAUTHORIZED = 4001;
+
+/**
+ * Connects to a `@chatly/server`. Signs in with a token in the first frame, never in the
+ * URL, because URLs end up in logs.
+ */
 export class WebSocketClient implements TransportAdapter {
-  private ws: WebSocket | null = null;
-  private url: string;
-  private messageHandler: ((message: Message) => void) | null = null;
+  private socket: WebSocket | null = null;
+  private connecting: Promise<void> | null = null;
+  private userId: string | null = null;
+  private state: ConnectionState = ConnectionState.DISCONNECTED;
+  private reconnectAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private attempt: object | null = null;
+  /** Whether anything arrived since the last heartbeat */
+  private alive = true;
+  private readonly pending = new Map<string, PendingSend>();
+  private watched: string[] = [];
+
+  private messageHandler: MessageHandler | null = null;
   private stateHandler: ((state: ConnectionState) => void) | null = null;
   private errorHandler: ((error: Error) => void) | null = null;
-  private connectionState: ConnectionState = ConnectionState.DISCONNECTED;
-  private reconnectAttempts: number = 0;
-  private reconnectTimer: NodeJS.Timeout | null = null;
-  private heartbeatTimer: NodeJS.Timeout | null = null;
-  private currentUserId: string | null = null;
-  private shouldReconnect: boolean = true;
+  private presenceHandler: ((userId: string, online: boolean) => void) | null = null;
 
-  constructor(url: string) {
-    this.url = url;
+  constructor(
+    private readonly url: string,
+    private readonly options: WebSocketClientOptions
+  ) {
+    if (typeof options?.getToken !== "function") {
+      throw new ConfigError("WebSocketClient needs a getToken function to sign in");
+    }
+    const { protocol, hostname } = new URL(url);
+    if (protocol === "ws:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
+      logger.warn("Connecting without TLS: anyone on the network can steal the token. Use wss://");
+    }
   }
 
   async connect(userId: string): Promise<void> {
-    this.currentUserId = userId;
-    this.shouldReconnect = true;
-    return this.doConnect();
-  }
-
-  private async doConnect(): Promise<void> {
-    if (this.connectionState === ConnectionState.CONNECTING) {
-      logger.warn('Already connecting, skipping duplicate connect attempt');
-      return;
+    if (this.userId === userId) {
+      if (this.isConnected()) return;
+      if (this.connecting) return this.connecting;
     }
-
-    this.updateState(ConnectionState.CONNECTING);
-    logger.info('Connecting to WebSocket', { url: this.url, userId: this.currentUserId });
-
-    return new Promise((resolve, reject) => {
-      try {
-        const wsUrl = this.currentUserId 
-          ? `${this.url}?userId=${this.currentUserId}`
-          : this.url;
-        
-        this.ws = new WebSocket(wsUrl);
-
-        const connectionTimeout = setTimeout(() => {
-          if (this.connectionState === ConnectionState.CONNECTING) {
-            this.ws?.close();
-            const error = new NetworkError('Connection timeout');
-            this.handleError(error);
-            reject(error);
-          }
-        }, CONNECTION_TIMEOUT);
-
-        this.ws.onopen = () => {
-          clearTimeout(connectionTimeout);
-          this.reconnectAttempts = 0;
-          this.updateState(ConnectionState.CONNECTED);
-          logger.info('WebSocket connected');
-          this.startHeartbeat();
-          resolve();
-        };
-
-        this.ws.onmessage = (event) => {
-          try {
-            const message = JSON.parse(event.data);
-            
-            // Handle pong response
-            if (message.type === 'pong') {
-              logger.debug('Received pong');
-              return;
-            }
-
-            if (this.messageHandler) {
-              this.messageHandler(message);
-            }
-          } catch (error) {
-            const parseError = new TransportError(
-              'Failed to parse message',
-              false,
-              { error: error instanceof Error ? error.message : String(error) }
-            );
-            logger.error('Message parse error', parseError);
-            this.handleError(parseError);
-          }
-        };
-
-        this.ws.onerror = (event) => {
-          clearTimeout(connectionTimeout);
-          const error = new NetworkError('WebSocket error', {
-            event: event.type,
-          });
-          logger.error('WebSocket error', error);
-          this.handleError(error);
-          reject(error);
-        };
-
-        this.ws.onclose = (event) => {
-          clearTimeout(connectionTimeout);
-          this.stopHeartbeat();
-          logger.info('WebSocket closed', {
-            code: event.code,
-            reason: event.reason,
-            wasClean: event.wasClean,
-          });
-
-          if (this.connectionState !== ConnectionState.DISCONNECTED) {
-            this.updateState(ConnectionState.DISCONNECTED);
-            
-            // Attempt reconnection if not manually disconnected
-            if (this.shouldReconnect && this.reconnectAttempts < RECONNECT_MAX_ATTEMPTS) {
-              this.scheduleReconnect();
-            } else if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
-              this.updateState(ConnectionState.FAILED);
-              const error = new NetworkError('Max reconnection attempts exceeded');
-              this.handleError(error);
-            }
-          }
-        };
-      } catch (error) {
-        const connectError = new NetworkError(
-          'Failed to create WebSocket connection',
-          { error: error instanceof Error ? error.message : String(error) }
-        );
-        logger.error('Connection error', connectError);
-        this.handleError(connectError);
-        reject(connectError);
-      }
-    });
+    this.close();
+    this.userId = userId;
+    this.reconnectAttempts = 0;
+    return this.open();
   }
 
   async disconnect(): Promise<void> {
-    logger.info('Disconnecting WebSocket');
-    this.shouldReconnect = false;
-    this.clearReconnectTimer();
-    this.stopHeartbeat();
-
-    if (this.ws) {
-      this.ws.close(1000, 'Client disconnect');
-      this.ws = null;
-    }
-
+    logger.info("Disconnecting WebSocket");
+    this.close();
     this.updateState(ConnectionState.DISCONNECTED);
   }
 
   async reconnect(): Promise<void> {
-    logger.info('Manual reconnect requested');
+    if (!this.userId) {
+      throw new TransportError("Cannot reconnect: no user ID set");
+    }
+    logger.info("Manual reconnect requested");
+    this.close();
+    this.updateState(ConnectionState.DISCONNECTED);
     this.reconnectAttempts = 0;
-    this.shouldReconnect = true;
-    await this.disconnect();
-    
-    if (this.currentUserId) {
-      await this.doConnect();
-    } else {
-      throw new TransportError('Cannot reconnect: no user ID set');
-    }
+    return this.open();
   }
 
-  private scheduleReconnect(): void {
-    this.clearReconnectTimer();
-    this.reconnectAttempts++;
-    
-    // Exponential backoff with jitter
-    const delay = Math.min(
-      RECONNECT_BASE_DELAY * Math.pow(2, this.reconnectAttempts - 1),
-      RECONNECT_MAX_DELAY
-    );
-    const jitter = Math.random() * 1000;
-    const totalDelay = delay + jitter;
-
-    logger.info('Scheduling reconnect', {
-      attempt: this.reconnectAttempts,
-      delay: totalDelay,
-    });
-
-    this.updateState(ConnectionState.RECONNECTING);
-
-    this.reconnectTimer = setTimeout(async () => {
-      try {
-        await this.doConnect();
-      } catch (error) {
-        logger.error('Reconnect failed', error);
-      }
-    }, totalDelay);
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-  }
-
-  private startHeartbeat(): void {
-    this.stopHeartbeat();
-    
-    this.heartbeatTimer = setInterval(() => {
-      if (this.isConnected()) {
-        try {
-          this.ws?.send(JSON.stringify({ type: 'ping' }));
-          logger.debug('Sent ping');
-        } catch (error) {
-          logger.error('Failed to send heartbeat', error);
-        }
-      }
-    }, HEARTBEAT_INTERVAL);
-  }
-
-  private stopHeartbeat(): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-  }
-
+  /**
+   * Send a message. Resolves once the server has it safely queued for the recipients, and
+   * rejects if it refuses, does not answer in time, or the connection drops. After a
+   * rejection the message may still have arrived; sending it again is safe.
+   */
   async send(message: Message): Promise<void> {
-    if (!this.isConnected() || !this.ws) {
-      throw new NetworkError('WebSocket not connected');
+    const waiting = this.pending.get(message.id);
+    if (waiting) return waiting.promise;
+    if (!this.isConnected()) {
+      throw new NetworkError("WebSocket not connected");
     }
 
-    try {
-      this.ws.send(JSON.stringify(message));
-      logger.debug('Message sent', { messageId: message.id });
-    } catch (error) {
-      const sendError = new NetworkError(
-        'Failed to send message',
-        { error: error instanceof Error ? error.message : String(error) }
+    let settle!: PendingSend["settle"];
+    const promise = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => settle(new NetworkError("The server did not confirm the message", { messageId: message.id })),
+        this.timeout
       );
-      logger.error('Send error', sendError);
-      throw sendError;
-    }
+      settle = (error) => {
+        clearTimeout(timer);
+        this.pending.delete(message.id);
+        if (error) reject(error);
+        else resolve();
+      };
+    });
+    this.pending.set(message.id, { promise, settle });
+    this.write({ type: "message", message });
+    return promise;
   }
 
-  onMessage(handler: (message: Message) => void): void {
+  /**
+   * Handle incoming messages, one at a time. The server keeps a message, and sends it
+   * again after the next connect, until the handler is done and did not return `false`.
+   */
+  onMessage(handler: MessageHandler): void {
     this.messageHandler = handler;
   }
 
@@ -251,35 +149,246 @@ export class WebSocketClient implements TransportAdapter {
     this.errorHandler = handler;
   }
 
+  /**
+   * Follow whether users are online. Replaces the previous list. The server decides whose
+   * presence this user may see; others always look offline.
+   */
+  watchPresence(userIds: string[], handler: (userId: string, online: boolean) => void): void {
+    this.watched = [...userIds];
+    this.presenceHandler = handler;
+    if (this.isConnected()) this.write({ type: "watch", userIds: this.watched });
+  }
+
   getConnectionState(): ConnectionState {
-    return this.connectionState;
+    return this.state;
   }
 
   isConnected(): boolean {
-    return (
-      this.connectionState === ConnectionState.CONNECTED &&
-      this.ws?.readyState === WebSocket.OPEN
-    );
+    return this.state === ConnectionState.CONNECTED && this.socket?.readyState === WebSocket.OPEN;
   }
 
-  private updateState(newState: ConnectionState): void {
-    if (this.connectionState !== newState) {
-      const oldState = this.connectionState;
-      this.connectionState = newState;
-      logger.info('Connection state changed', {
-        from: oldState,
-        to: newState,
+  private get timeout(): number {
+    return this.options.timeout ?? CONNECTION_TIMEOUT;
+  }
+
+  private open(): Promise<void> {
+    const attempt = this.openSocket(this.userId!).finally(() => {
+      if (this.connecting === attempt) this.connecting = null;
+    });
+    this.connecting = attempt;
+    return attempt;
+  }
+
+  private async openSocket(userId: string): Promise<void> {
+    this.updateState(ConnectionState.CONNECTING);
+    logger.info("Connecting to WebSocket", { userId });
+
+    // Lets a later connect() or disconnect() cancel this attempt while it waits
+    const started = {};
+    this.attempt = started;
+    const isCurrent = () => this.attempt === started;
+
+    let token: string;
+    try {
+      token = await this.options.getToken(userId);
+    } catch (error) {
+      if (!isCurrent()) throw new NetworkError("Connection attempt cancelled");
+      const tokenError = new NetworkError("Could not get a sign-in token", {
+        reason: error instanceof Error ? error.message : String(error),
       });
-      
-      if (this.stateHandler) {
-        this.stateHandler(newState);
-      }
+      this.handleError(tokenError);
+      this.scheduleReconnect();
+      throw tokenError;
     }
+    if (!isCurrent()) throw new NetworkError("Connection attempt cancelled");
+
+    await new Promise<void>((resolve, reject) => {
+      const socket = new WebSocket(this.url);
+      this.socket = socket;
+      let ready = false;
+      let failure: Error | undefined;
+      let work = Promise.resolve();
+
+      const timer = setTimeout(() => {
+        failure = new NetworkError("Connection timeout");
+        socket.close();
+        closed(); // A dead connection may take long to report that it closed
+      }, this.timeout);
+
+      let isClosed = false;
+      const closed = (event?: CloseEvent) => {
+        if (isClosed) return;
+        isClosed = true;
+        clearTimeout(timer);
+        const refused = !ready && event?.code === CLOSE_UNAUTHORIZED;
+        const error =
+          failure ??
+          (refused
+            ? new AuthError("The server refused the sign-in token", { userId })
+            : new NetworkError("WebSocket closed", { code: event?.code }));
+        reject(error); // Has no effect once connected
+
+        if (this.socket !== socket) return; // Closed by us
+        logger.info("WebSocket closed", { code: event?.code });
+        this.socket = null;
+        this.stopHeartbeat();
+        this.failPending();
+        if (error instanceof AuthError) {
+          // Trying again with the same credentials would not help
+          this.updateState(ConnectionState.FAILED);
+          this.handleError(error);
+        } else {
+          if (!ready) this.handleError(error);
+          this.scheduleReconnect();
+        }
+      };
+
+      socket.onopen = () => this.write({ type: "auth", token }, socket);
+      socket.onclose = closed;
+      socket.onerror = () => {}; // Always followed by onclose
+      socket.onmessage = (event) => {
+        if (this.socket !== socket) return;
+        this.alive = true;
+        let frame: ServerFrame;
+        try {
+          frame = JSON.parse(String(event.data)) as ServerFrame;
+        } catch {
+          this.handleError(new TransportError("The server sent an invalid frame", false));
+          return;
+        }
+
+        if (!ready) {
+          if (frame.type !== "ready") return;
+          if (frame.userId !== userId) {
+            failure = new AuthError("The token belongs to another user", { userId });
+            socket.close();
+            closed();
+            return;
+          }
+          ready = true;
+          clearTimeout(timer);
+          this.reconnectAttempts = 0;
+          this.startHeartbeat(socket, closed);
+          if (this.watched.length > 0) this.write({ type: "watch", userIds: this.watched });
+          this.updateState(ConnectionState.CONNECTED);
+          resolve();
+          return;
+        }
+        if (frame.type === "message") {
+          const { message } = frame;
+          work = work.then(() => this.receive(message, socket));
+        } else {
+          this.handleFrame(frame);
+        }
+      };
+    });
+  }
+
+  private handleFrame(frame: Exclude<ServerFrame, { type: "message" }>): void {
+    switch (frame.type) {
+      case "sent":
+        this.pending.get(frame.id)?.settle();
+        break;
+      case "error": {
+        const retryable = frame.code === "internal" || frame.code === "queue-full";
+        const error = new TransportError(`The server refused: ${frame.message}`, retryable, {
+          code: frame.code,
+          ...(frame.id !== undefined && { messageId: frame.id }),
+        });
+        const waiting = frame.id === undefined ? undefined : this.pending.get(frame.id);
+        if (waiting) waiting.settle(error);
+        else this.handleError(error);
+        break;
+      }
+      case "presence":
+        this.presenceHandler?.(frame.userId, frame.online);
+        break;
+    }
+  }
+
+  private async receive(message: Message, socket: WebSocket): Promise<void> {
+    if (!this.messageHandler) return;
+    try {
+      if ((await this.messageHandler(message)) === false) return;
+    } catch (error) {
+      logger.error("Message handler failed", { messageId: message?.id });
+      this.handleError(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    if (socket.readyState === WebSocket.OPEN) {
+      this.write({ type: "received", id: message.id, senderId: message.senderId }, socket);
+    }
+  }
+
+  private write(frame: object, socket: WebSocket | null = this.socket): void {
+    socket?.send(JSON.stringify(frame));
+  }
+
+  /** Close without reconnecting. */
+  private close(): void {
+    this.attempt = null;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.stopHeartbeat();
+    const { socket } = this;
+    this.socket = null; // First, so that its events are ignored
+    socket?.close(1000, "Client disconnect");
+    this.failPending();
+  }
+
+  private failPending(): void {
+    for (const { settle } of [...this.pending.values()]) {
+      settle(new NetworkError("The connection closed before the server confirmed the message"));
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+      logger.error("Giving up on reconnecting", { attempts: this.reconnectAttempts });
+      this.updateState(ConnectionState.FAILED);
+      return;
+    }
+    this.reconnectAttempts++;
+    // Exponential backoff with jitter
+    const delay =
+      Math.min(RECONNECT_BASE_DELAY * 2 ** (this.reconnectAttempts - 1), RECONNECT_MAX_DELAY) +
+      Math.random() * 1000;
+    logger.info("Scheduling reconnect", { attempt: this.reconnectAttempts, delay });
+    this.updateState(ConnectionState.RECONNECTING);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.open().catch(() => {}); // Already reported, and scheduled again
+    }, delay);
+  }
+
+  private startHeartbeat(socket: WebSocket, closed: () => void): void {
+    this.stopHeartbeat();
+    this.alive = true;
+    this.heartbeatTimer = setInterval(() => {
+      if (!this.alive) {
+        logger.warn("The server stopped answering");
+        socket.close();
+        closed();
+        return;
+      }
+      this.alive = false;
+      this.write({ type: "ping" }, socket);
+    }, this.options.heartbeatInterval ?? HEARTBEAT_INTERVAL);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
+  private updateState(state: ConnectionState): void {
+    if (this.state === state) return;
+    logger.info("Connection state changed", { from: this.state, to: state });
+    this.state = state;
+    this.stateHandler?.(state);
   }
 
   private handleError(error: Error): void {
-    if (this.errorHandler) {
-      this.errorHandler(error);
-    }
+    this.errorHandler?.(error);
   }
 }
