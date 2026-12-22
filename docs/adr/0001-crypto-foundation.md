@@ -79,3 +79,12 @@ Adopt **[`vodozemac`](https://github.com/matrix-org/vodozemac)** (Matrix's pure-
 - **Breaking change:** v3.0 wire format and client state are incompatible with v2.x static keys; requires a v2 → v3 migration note ([#23](https://github.com/bharath-arch/chatly-sdk/issues/23)).
 - **Build & bundler complexity:** Shipping WASM cleanly across Node ESM/CJS and browser bundlers ([#12](https://github.com/bharath-arch/chatly-sdk/issues/12)) requires explicit async initialization and careful bundler configuration.
 - **Mobile overhead:** React Native support will require a native Rust bridge or Wasm runtime rather than pure JS execution.
+
+---
+
+## Implementation notes
+
+- **2026-12-22:** The `wasm-bindgen` wrapper is in [`crates/chatly-crypto-wasm`](../../crates/chatly-crypto-wasm/), behind [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts).
+  - **Protocol version 1** for Olm and Megolm. It truncates message MACs to 8 bytes; version 2 does not, but vodozemac still marks it experimental.
+  - **vodozemac's encrypted pickles are not used.** They derive the IV from the pickle key, so saving twice under one key repeats it, and they truncate the MAC. State is exported unencrypted for the on-device key store to encrypt with AES-256-GCM and a fresh IV.
+  - **The binary is embedded as base64** and committed, so bundlers need no configuration and contributors need no Rust toolchain. It adds about 220 KB gzipped once sessions import it.

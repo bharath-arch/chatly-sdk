@@ -1,0 +1,2 @@
+# Build output
+src/crypto/vodozemac/generated/** linguist-generated=true -diff

@@ -30,6 +30,7 @@ chatly-sdk/
 │   ├── constants.ts          # Enums and defaults
 │   ├── chat/                 # ChatSession (1:1), GroupSession
 │   ├── crypto/               # e2e.ts (1:1 keys + AES-GCM), group.ts, keys.ts, utils.ts, uuid.ts
+│   │   └── vodozemac/        # Internal boundary around Olm/Megolm (index.ts); generated/ is build output
 │   │                         #   groupKeys.ts is currently an empty placeholder
 │   ├── features/             # groups.ts, imageSharing.ts, readReceipts.ts (empty placeholders)
 │   ├── keystore/             # KeyStore interface + memory, encrypted file, IndexedDB (private keys)
@@ -44,6 +45,8 @@ chatly-sdk/
 ├── docs/
 │   ├── adr/                  # Architecture Decision Records
 │   └── agents/               # Guides for AI agents (see section 7)
+├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
+├── scripts/                  # build-wasm.mjs
 ├── dist/                     # Build output (generated; do not edit)
 ├── AGENTS.md                 # This file
 ├── SECURITY.md               # Vulnerability reporting + threat model
@@ -64,6 +67,7 @@ Run from the repo root.
 | `npm test` | Run the Jest suite |
 | `npm run test:coverage` | Run tests with coverage (70% threshold on all metrics) |
 | `npm run build` | Build `dist/` with tsup |
+| `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
 
 There is no lint or format script and no CI workflow yet ([#20](https://github.com/bharath-arch/chatly-sdk/issues/20)). Do not claim lint passed.
 
