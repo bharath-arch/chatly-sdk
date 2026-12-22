@@ -55,6 +55,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
 | `queue` | Where waiting messages are kept | In memory |
+| `cluster` | Connects several servers, see [below](#several-servers) | One server |
 | `limits` | Rate limits, see below | See below |
 | `clientAddress(request)` | The address a connection came from. **Set this behind a proxy.** | The address of the socket |
 | `maxFrameSize` | Largest frame in bytes | 1 MiB |
@@ -85,7 +86,7 @@ const sdk = new ChatSDK({ transport, keyDirectory: new ServerKeyDirectory(transp
 - When a user has few one-time keys left, or none yet, the server tells their device, and the SDK uploads more.
 - Someone who keeps claiming one person's keys gets the reusable fallback key instead, so they cannot use up the keys that others need.
 
-The server stores public keys only. It could still hand out false ones: clients check that keys belong together, but not yet who owns them ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9)).
+The server stores public keys only. It could still hand out false ones: clients check that keys belong together, but only [comparing safety numbers](../../README.md#verify-contacts-and-group-members-v30) shows who owns them.
 
 ## Rate limits
 
@@ -110,7 +111,46 @@ clientAddress: (request) => request.headers['x-real-ip'] as string,
 
 Only use a header that your proxy always overwrites; otherwise a client can invent addresses. If your proxy connects from a public address, such as a CDN, this setting is required, or its users share one limit.
 
-These limits stop one user or address from overloading the server. They do not stop a distributed attack; use your hosting provider's protection for that. They count within one process.
+These limits stop one user or address from overloading the server. They do not stop a distributed attack; use your hosting provider's protection for that. They count within one server.
+
+## Several servers
+
+Run as many servers as you need behind a load balancer, connected through Redis 7 or newer:
+
+```bash
+npm install redis
+```
+
+```typescript
+import { createClient } from 'redis';
+import { ChatServer } from '@chatly/server';
+import { RedisCluster, RedisQueue } from '@chatly/server/redis';
+
+const client = createClient({ url: process.env.REDIS_URL });
+const subscriber = client.duplicate(); // Redis needs a second connection for listening
+for (const connection of [client, subscriber]) {
+  connection.on('error', reportError); // Without this, a lost connection ends the process
+  await connection.connect();
+}
+
+const server = await ChatServer.start({
+  // ... the same options on every server
+  queue: new RedisQueue(client),
+  cluster: new RedisCluster({ client, subscriber }),
+});
+```
+
+- Users can connect to any server. The load balancer does not have to send them to the same one each time.
+- If a server stops, its users reconnect to another one, and find their waiting messages there. If it crashes, they look online for up to three heartbeats (90 seconds) longer, unless they reconnect.
+- The `keyDirectory` must be shared as well, such as the PostgreSQL one.
+- `RedisQueue` takes `maxPerUser`, `maxTotalSize` (default: 256 MiB) and `maxSizePerSender`.
+- `prefix` separates several apps in one Redis. Give the queue and the cluster the same one.
+
+**Set up Redis so that it does not forget messages:** `maxmemory-policy noeviction`, and `appendonly yes`. With the default `appendfsync everysec`, a crash of Redis itself can lose the last second.
+
+**Protect Redis like your database.** It holds encrypted messages, but also who writes to whom. Whoever can write to it can disconnect users.
+
+**Rate limits and `connectionsPerUser` count per server**, so someone who connects to all of them gets that many times as much. `server.isOnline()` is about one server; ask `cluster.isOnline(userId)` about all. Redis Cluster (sharding) is not supported; one Redis with replicas is.
 
 ## What the server guarantees
 
@@ -121,7 +161,7 @@ These limits stop one user or address from overloading the server. They do not s
 
 ## Before production
 
-**Waiting messages are kept in memory, so a restart loses them.** Implement `MessageQueue` on your database or Redis, with a limit on how much may wait, as `InMemoryQueue` has per recipient, per sender and in total:
+**Waiting messages are kept in memory, so a restart loses them.** Use `RedisQueue` (see [Several servers](#several-servers); it works for one server too), or implement `MessageQueue` on your database, with a limit on how much may wait, as `InMemoryQueue` has per recipient, per sender and in total:
 
 ```typescript
 interface MessageQueue {
