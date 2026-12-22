@@ -28,8 +28,8 @@ describe('End-to-End Encryption', () => {
       const aliceKeys = generateIdentityKeyPair();
       const bobKeys = generateIdentityKeyPair();
       
-      const aliceShared = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
-      const bobShared = await deriveSharedSecret(bobKeys, aliceKeys.publicKey);
+      const aliceShared = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const bobShared = deriveSharedSecret(bobKeys, aliceKeys.publicKey);
       
       expect(aliceShared).toEqual(bobShared);
     });
@@ -39,8 +39,8 @@ describe('End-to-End Encryption', () => {
       const bobKeys = generateIdentityKeyPair();
       const charlieKeys = generateIdentityKeyPair();
       
-      const aliceBobSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
-      const aliceCharlieSecret = await deriveSharedSecret(aliceKeys, charlieKeys.publicKey);
+      const aliceBobSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const aliceCharlieSecret = deriveSharedSecret(aliceKeys, charlieKeys.publicKey);
       
       expect(aliceBobSecret).not.toEqual(aliceCharlieSecret);
     });
@@ -50,28 +50,28 @@ describe('End-to-End Encryption', () => {
     it('should encrypt and decrypt a message correctly', async () => {
       const aliceKeys = generateIdentityKeyPair();
       const bobKeys = generateIdentityKeyPair();
-      const sharedSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const sharedSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
       
       const plaintext = 'Hello, Bob!';
-      const encrypted = await encryptMessage(plaintext, sharedSecret);
+      const encrypted = encryptMessage(plaintext, sharedSecret);
       
       expect(encrypted).toHaveProperty('ciphertext');
       expect(encrypted).toHaveProperty('iv');
       expect(typeof encrypted.ciphertext).toBe('string');
       expect(typeof encrypted.iv).toBe('string');
       
-      const decrypted = await decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
+      const decrypted = decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
       expect(decrypted).toBe(plaintext);
     });
 
     it('should produce different ciphertexts for the same plaintext', async () => {
       const aliceKeys = generateIdentityKeyPair();
       const bobKeys = generateIdentityKeyPair();
-      const sharedSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const sharedSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
       
       const plaintext = 'Hello, Bob!';
-      const encrypted1 = await encryptMessage(plaintext, sharedSecret);
-      const encrypted2 = await encryptMessage(plaintext, sharedSecret);
+      const encrypted1 = encryptMessage(plaintext, sharedSecret);
+      const encrypted2 = encryptMessage(plaintext, sharedSecret);
       
       expect(encrypted1.ciphertext).not.toBe(encrypted2.ciphertext);
       expect(encrypted1.iv).not.toBe(encrypted2.iv);
@@ -82,11 +82,11 @@ describe('End-to-End Encryption', () => {
       const bobKeys = generateIdentityKeyPair();
       const charlieKeys = generateIdentityKeyPair();
       
-      const aliceBobSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
-      const aliceCharlieSecret = await deriveSharedSecret(aliceKeys, charlieKeys.publicKey);
+      const aliceBobSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const aliceCharlieSecret = deriveSharedSecret(aliceKeys, charlieKeys.publicKey);
       
       const plaintext = 'Secret message';
-      const encrypted = await encryptMessage(plaintext, aliceBobSecret);
+      const encrypted = encryptMessage(plaintext, aliceBobSecret);
       
       expect(() =>
         decryptMessage(encrypted.ciphertext, encrypted.iv, aliceCharlieSecret)
@@ -96,11 +96,11 @@ describe('End-to-End Encryption', () => {
     it('should handle empty messages', async () => {
       const aliceKeys = generateIdentityKeyPair();
       const bobKeys = generateIdentityKeyPair();
-      const sharedSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const sharedSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
       
       const plaintext = '';
-      const encrypted = await encryptMessage(plaintext, sharedSecret);
-      const decrypted = await decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
+      const encrypted = encryptMessage(plaintext, sharedSecret);
+      const decrypted = decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
       
       expect(decrypted).toBe(plaintext);
     });
@@ -108,11 +108,11 @@ describe('End-to-End Encryption', () => {
     it('should handle long messages', async () => {
       const aliceKeys = generateIdentityKeyPair();
       const bobKeys = generateIdentityKeyPair();
-      const sharedSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const sharedSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
       
       const plaintext = 'A'.repeat(10000);
-      const encrypted = await encryptMessage(plaintext, sharedSecret);
-      const decrypted = await decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
+      const encrypted = encryptMessage(plaintext, sharedSecret);
+      const decrypted = decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
       
       expect(decrypted).toBe(plaintext);
     });
@@ -120,11 +120,11 @@ describe('End-to-End Encryption', () => {
     it('should handle special characters and emojis', async () => {
       const aliceKeys = generateIdentityKeyPair();
       const bobKeys = generateIdentityKeyPair();
-      const sharedSecret = await deriveSharedSecret(aliceKeys, bobKeys.publicKey);
+      const sharedSecret = deriveSharedSecret(aliceKeys, bobKeys.publicKey);
       
       const plaintext = 'Hello 👋 World! 🌍 Special chars: @#$%^&*()';
-      const encrypted = await encryptMessage(plaintext, sharedSecret);
-      const decrypted = await decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
+      const encrypted = encryptMessage(plaintext, sharedSecret);
+      const decrypted = decryptMessage(encrypted.ciphertext, encrypted.iv, sharedSecret);
       
       expect(decrypted).toBe(plaintext);
     });

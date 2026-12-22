@@ -1,0 +1,47 @@
+# Publishes to npm when a GitHub release is published. See "Releasing" in CONTRIBUTING.md.
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Add required reviewers to this environment to approve every release
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # Signs in to npm and signs the provenance. There is no npm token.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: a poisoned one could end up in the published package
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag against the package version
+        id: release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: node scripts/check-release.mjs "$TAG" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:server
+      - run: node scripts/check-packages.mjs
+      # Publishing without a token needs npm 11.5.1 or newer
+      - run: npm install --global npm@12.2.3
+      - name: Publish
+        env:
+          DIRECTORY: ${{ steps.release.outputs.directory }}
+          DIST_TAG: ${{ steps.release.outputs.dist-tag }}
+        run: npm publish "./$DIRECTORY" --provenance --access public --tag "$DIST_TAG"

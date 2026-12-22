@@ -13,7 +13,7 @@ Context and rules for AI coding agents (Claude Code, Cursor, GitHub Copilot, Cod
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))
 - **Module format**: ESM only (`"type": "module"`, `module: nodenext`). Relative imports use the `.js` extension.
-- **Runtime**: Node.js. The crypto uses Node's `crypto` module (`createECDH`, `pbkdf2Sync`), and [`src/storage/localStorage.ts`](src/storage/localStorage.ts) uses `node:fs` / `node:path` (re-exported from [`src/index.ts`](src/index.ts)), so it does not run in browsers yet ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
+- **Runtime**: Node.js 22 or newer. The crypto uses Node's `crypto` module (`createECDH`, `pbkdf2Sync`), and [`src/storage/localStorage.ts`](src/storage/localStorage.ts) uses `node:fs` / `node:path` (re-exported from [`src/index.ts`](src/index.ts)), so it does not run in browsers yet ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
 - **Crypto**: Olm (1:1) and Megolm (groups) via vodozemac; AES-256-GCM for media; ECDH P-256 only to read 2.x messages ([`src/crypto/`](src/crypto/))
 - **Build**: `tsup` → `dist/` (ESM + `.d.ts`)
 - **Tests**: Jest + `ts-jest` ([`jest.config.cjs`](jest.config.cjs), [`tsconfig.test.json`](tsconfig.test.json)), 70% coverage threshold
@@ -45,10 +45,11 @@ chatly-sdk/
 │   └── agents/               # Guides for AI agents (see section 7)
 ├── packages/server/          # @chatly/server: the WebSocket relay server (npm workspace)
 ├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
-├── scripts/                  # build-wasm.mjs
-├── dist/                     # Build output (generated; do not edit)
+├── scripts/                  # build-wasm.mjs, check-packages.mjs, check-release.mjs
+├── dist/                     # Build output (not committed)
 ├── AGENTS.md                 # This file
 ├── SECURITY.md               # Vulnerability reporting + threat model
+├── CHANGELOG.md              # Update it with every change that users notice
 ├── CONTRIBUTING.md           # Human contributor guide
 └── IMPROVEMENTS.md           # 2.x feature notes
 ```
@@ -62,14 +63,15 @@ Run from the repo root.
 | Command | Purpose |
 | :--- | :--- |
 | `npm ci` | Install exact dependencies from `package-lock.json` |
-| `npx tsc --noEmit` | Type-check |
+| `npm run typecheck` | Type-check |
+| `npm run lint` | Lint with ESLint ([`eslint.config.js`](eslint.config.js)) |
 | `npm test` | Run the Jest suite |
 | `npm run test:coverage` | Run tests with coverage (70% threshold on all metrics) |
 | `npm run build` | Build `dist/` with tsup |
 | `npm run build:server` | Build `packages/server/dist/` (not committed) |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
 
-There is no lint or format script and no CI workflow yet ([#20](https://github.com/bharath-arch/chatly-sdk/issues/20)). Do not claim lint passed.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed packages (`node scripts/check-packages.mjs`, after building), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
 
 ---
 
@@ -115,7 +117,8 @@ The short version:
 Run from the repo root and get zero errors:
 
 ```bash
-npx tsc --noEmit
+npm run typecheck
+npm run lint
 npm test
 npm run build
 npm run build:server
@@ -124,7 +127,7 @@ npm run build:server
 If a check cannot run (for example, dependencies not installed), say so; do not report it as passed.
 
 ### E. Pre-push self-review (mandatory before `git push`)
-There is no reviewer in CI. The agent that did the work reviews its own branch before every push, after 5.D passes:
+CI runs the checks, but nobody reviews the code there. The agent that did the work reviews its own branch before every push, after 5.D passes:
 
 1. Diff against the base branch (`git fetch origin && git diff origin/<base>...HEAD`) and read the **full current contents** of every changed file, not just the hunks.
 2. Work through every applicable item in [`docs/agents/review-checklist.md`](docs/agents/review-checklist.md).

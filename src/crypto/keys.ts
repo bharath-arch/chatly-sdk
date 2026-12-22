@@ -1,4 +1,4 @@
-import { createECDH, randomBytes } from "crypto";
+import { createECDH } from "crypto";
 import { bufferToBase64, base64ToBuffer } from "./utils.js";
 
 export interface KeyPair {
