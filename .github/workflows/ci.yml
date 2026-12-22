@@ -57,7 +57,15 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run build:server
-      - run: npx playwright install --with-deps chromium firefox
+      # Without --with-deps: the runner has the system libraries already, and downloading them
+      # again has taken longer than the whole job may
+      - name: Install the browsers
+        run: |
+          for attempt in 1 2 3; do
+            timeout --kill-after=10 120 npx playwright install chromium firefox && exit 0
+            echo "Attempt $attempt failed"
+          done
+          exit 1
       - name: Chat between two people in each browser
         run: node scripts/check-browsers.mjs chromium firefox
 
