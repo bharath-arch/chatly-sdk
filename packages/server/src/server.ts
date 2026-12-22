@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
+import { KeyService, RequestRefused } from "./keys.js";
+import type { KeyDirectory } from "./keys.js";
 import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from "./limits.js";
 import type { RateLimits } from "./limits.js";
 import {
@@ -13,7 +15,7 @@ import {
   InvalidFrame,
   parseClientFrame,
 } from "./protocol.js";
-import type { ClientFrame, ErrorCode, RelayMessage, ServerFrame } from "./protocol.js";
+import type { ClientFrame, ErrorCode, KeyRequest, RelayMessage, ServerFrame } from "./protocol.js";
 import { InMemoryQueue, keyOf, QueueFullError, sizeOf } from "./queue.js";
 import type { MessageQueue } from "./queue.js";
 
@@ -44,6 +46,12 @@ export interface ChatServerOptions {
    * send to a group and who receives it. Without this, group messages are refused.
    */
   getGroupMembers?: (groupId: string) => Promise<string[] | undefined>;
+
+  /**
+   * Where users' public encryption keys are stored. Lets clients use `ServerKeyDirectory`.
+   * Without this, they need another way to exchange keys.
+   */
+  keyDirectory?: KeyDirectory;
 
   /** Whether someone may write to someone else, for example for block lists. Default: yes. */
   canSend?: (senderId: string, receiverId: string) => Promise<boolean> | boolean;
@@ -103,6 +111,7 @@ export class ChatServer {
   private readonly users = new Map<string, Set<Connection>>();
   private readonly watchers = new Map<string, Set<Connection>>();
   private readonly queue: MessageQueue;
+  private readonly keys: KeyService | undefined;
   private readonly heartbeat: NodeJS.Timeout;
   /** Messages and bytes per user */
   private readonly sending: Buckets<[TokenBucket, TokenBucket]>;
@@ -122,11 +131,19 @@ export class ChatServer {
       new TokenBucket(limits.connectsPerSecond, limits.connectBurst),
     ]);
     this.queue = options.queue ?? new InMemoryQueue();
+    this.keys =
+      options.keyDirectory &&
+      new KeyService(options.keyDirectory, limits, (userId) => {
+        for (const connection of this.users.get(userId) ?? []) {
+          this.send(connection, { type: "keys-low" });
+        }
+      });
     wss.on("connection", (socket) => this.accept(socket));
     this.heartbeat = setInterval(() => {
       this.checkAlive();
       this.sending.prune();
       this.connects.prune();
+      this.keys?.prune();
     }, options.heartbeatInterval ?? 30_000);
     this.heartbeat.unref();
   }
@@ -310,6 +327,8 @@ export class ChatServer {
         return;
       case "watch":
         return this.watch(connection, userId, frame.userIds);
+      case "request":
+        return this.answer(connection, userId, frame.id, frame.request);
     }
   }
 
@@ -347,6 +366,35 @@ export class ChatServer {
     this.send(connection, { type: "ready", userId });
     if (connections.size === 1) this.announce(userId, true);
     await this.flush(connection, userId);
+    try {
+      await this.keys?.check(userId);
+    } catch (error) {
+      this.report(error); // Only a hint, so the connection carries on
+    }
+  }
+
+  private async answer(
+    connection: Connection,
+    userId: string,
+    id: string,
+    request: KeyRequest
+  ): Promise<void> {
+    try {
+      if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
+      const result = await this.keys.handle(userId, request);
+      this.send(connection, { type: "response", id, result: result ?? null });
+    } catch (error) {
+      if (!(error instanceof RequestRefused)) this.report(error);
+      const { code, message, retryAfter } =
+        error instanceof RequestRefused
+          ? error
+          : { code: "internal" as const, message: "The request failed", retryAfter: undefined };
+      this.send(connection, {
+        type: "response",
+        id,
+        error: { code, message, ...(retryAfter !== undefined && { retryAfter }) },
+      });
+    }
   }
 
   private async relay(connection: Connection, userId: string, message: RelayMessage): Promise<void> {

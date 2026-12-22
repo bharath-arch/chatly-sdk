@@ -6,6 +6,7 @@ Two users chat in real time through [`@chatly/server`](../../packages/server/REA
 
 - Running the server and checking who connects
 - Signing in with a token
+- Exchanging encryption keys through the server
 - Receiving messages as events
 - What happens to messages sent while someone is offline
 
