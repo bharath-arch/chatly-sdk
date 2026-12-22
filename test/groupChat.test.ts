@@ -357,9 +357,9 @@ describe('a dishonest server or member', () => {
     // Carol holds Alice's group key, and offers it to Bob as her own
     const { sessionId } = open(real);
     const keyShare = { id: 'share', timestamp: 1 };
-    const key = await new OlmMessenger(carol.keyStore, server.keyDirectory).encryptGroupKey(
+    const key = await new OlmMessenger(carol.keyStore, server.keyDirectory).encryptSystem(
       { ...keyShare, senderId: carol.profile.id, receiverId: bob.profile.id, type: 'system' },
-      { type: 'system', groupId: real.groupId!, sessionId, sessionKey }
+      { type: 'system', kind: 'group-key', groupId: real.groupId!, sessionId, sessionKey }
     );
     const forged = close(
       { ...real, senderId: carol.profile.id },
@@ -382,9 +382,9 @@ describe('a dishonest server or member', () => {
     // Even with Alice's own help: a key that names one group, and a message from another
     const withKeyFor = async (keyGroupId: string, message: Message) => {
       const keyShare = { id: `share-${keyGroupId}`, timestamp: 1 };
-      const key = await new OlmMessenger(alice.keyStore, server.keyDirectory).encryptGroupKey(
+      const key = await new OlmMessenger(alice.keyStore, server.keyDirectory).encryptSystem(
         { ...keyShare, senderId: alice.profile.id, receiverId: bob.profile.id, type: 'system' },
-        { type: 'system', groupId: keyGroupId, sessionId: open(real).sessionId, sessionKey }
+        { type: 'system', kind: 'group-key', groupId: keyGroupId, sessionId: open(real).sessionId, sessionKey }
       );
       return close(message, { ...open(real), keyShare, keys: { [bob.profile.id]: key } });
     };

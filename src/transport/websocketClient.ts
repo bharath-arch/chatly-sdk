@@ -2,7 +2,6 @@ import type { Message } from "../models/message.js";
 import type { MessageHandler, TransportAdapter } from "./adapters.js";
 import {
   ConnectionState,
-  RECONNECT_MAX_ATTEMPTS,
   RECONNECT_BASE_DELAY,
   RECONNECT_MAX_DELAY,
   HEARTBEAT_INTERVAL,
@@ -465,12 +464,8 @@ export class WebSocketClient implements TransportAdapter {
     }
   }
 
+  /** Goes on until it works or the app disconnects, because a tunnel can be long. */
   private scheduleReconnect(): void {
-    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
-      logger.error("Giving up on reconnecting", { attempts: this.reconnectAttempts });
-      this.updateState(ConnectionState.FAILED);
-      return;
-    }
     this.reconnectAttempts++;
     // Exponential backoff with jitter
     const delay =

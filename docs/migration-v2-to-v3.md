@@ -99,7 +99,9 @@ What changes in behaviour:
 
 - `connect()` resolves once the server accepts the token. If it refuses it, `connect()` rejects with an `AuthError`, the state becomes `FAILED`, and there are no more attempts.
 - `send()` resolves once the server has queued the message for every recipient. It used to resolve as soon as the message left.
-- A received message is confirmed only after your `messageStore` saved it, and delivered again otherwise. `message:received` is now emitted after saving, and can be emitted twice for one message.
+- A received message is confirmed only after your `messageStore` saved it, and delivered again otherwise. `message:received` is now emitted after saving. It is emitted again only if saving failed, or after a restart.
 - `messageStore.findById()` is called for every received message.
 
-Custom transports keep working. `onMessage()` handlers may now return a promise, which resolves to `false` if the message was not stored.
+Unsent messages are now kept in the `keyStore`, survive a restart, and are tried until they arrive, so do not send a message again when you get `message:failed` with `willRetry: true`.
+
+Custom transports keep working, but your server must also relay 1:1 messages with the `type` `system`. They carry receipts, and are not stored in the `messageStore`. If it cannot, set `deliveryReceipts: false` and do not call `markAsRead()`. A rejection of `send()` counts as temporary unless it is an `SDKError` with `retryable: false`. `onMessage()` handlers may now return a promise, which resolves to `false` if the message was not stored.

@@ -17,7 +17,7 @@ import {
   saveRecord,
   userContent,
 } from "./messagePayload.js";
-import type { DirectEnvelope, GroupKeyContent, MessageContent, Payload } from "./messagePayload.js";
+import type { DirectEnvelope, MessageContent, Payload, SystemContent } from "./messagePayload.js";
 import { safetyNumber, sameSafetyNumber } from "./safetyNumber.js";
 import { base64ToBuffer, bufferToBase64 } from "./utils.js";
 import { loadVodozemac, OlmSession } from "./vodozemac/index.js";
@@ -90,28 +90,29 @@ export class OlmMessenger {
     );
   }
 
-  /** Encrypt a group key for one member. */
-  async encryptGroupKey(envelope: DirectEnvelope, content: GroupKeyContent): Promise<string> {
+  /** Encrypt something for the other device rather than its user. No copy is kept. */
+  async encryptSystem(envelope: DirectEnvelope, content: SystemContent): Promise<string> {
     return this.seal(envelope, content, async () => {});
   }
 
   /**
-   * Decrypt a group key from another member. This works once, so `keep` must save the
-   * key; it runs before the session moves on.
+   * Decrypt a system message of the expected kind. This works once, so `keep` must save
+   * what it needs; it runs before the session moves on.
    */
-  async receiveGroupKey(
+  async receiveSystem<Kind extends SystemContent["kind"]>(
     envelope: DirectEnvelope,
     ciphertext: string,
-    keep: (content: GroupKeyContent) => Promise<void>
+    kind: Kind,
+    keep: (content: Extract<SystemContent, { kind: Kind }>) => Promise<void>
   ): Promise<void> {
     await loadVodozemac();
     const userId = envelope.receiverId;
     await exclusively(this.keyStore, userId, () =>
       this.decryptNew(userId, envelope, ciphertext, async ({ content }) => {
-        if (content.type !== "system") {
-          throw new EncryptionError("This is not a group key", { messageId: envelope.id });
+        if (content.type !== "system" || content.kind !== kind) {
+          throw new EncryptionError("This is another kind of message", { messageId: envelope.id });
         }
-        await keep(content);
+        await keep(content as Extract<SystemContent, { kind: Kind }>);
       })
     );
   }
@@ -177,7 +178,7 @@ export class OlmMessenger {
         });
       }
       const payload = await this.decryptNew(userId, envelope, ciphertext, async (payload) => {
-        userContent(payload); // Refuses a group key before it is used up
+        userContent(payload); // Refuses a system message before it is used up
         await this.archive(userId, envelope, ciphertext, payload);
       });
       return userContent(payload);
