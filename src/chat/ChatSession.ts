@@ -12,6 +12,8 @@ import { EncryptionError, SessionError } from "../utils/errors.js";
 import { loadMedia, openMedia, sealMedia } from "./mediaMessage.js";
 
 export interface ChatSessionOptions {
+  /** The time for the next message. Default: `Date.now`. */
+  now?: () => number;
   keyStore: KeyStore;
   keyDirectory: KeyDirectoryAdapter;
   storageProvider?: StorageProvider | undefined;
@@ -132,7 +134,7 @@ export class ChatSession {
       id: generateUUID(),
       senderId,
       receiverId: this.otherParticipant(senderId).id,
-      timestamp: Date.now(),
+      timestamp: this.options.now?.() ?? Date.now(),
       type,
     };
   }

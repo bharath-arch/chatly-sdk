@@ -141,7 +141,8 @@ export class GroupSession {
   }
 
   private createEnvelope(senderId: string, type: "text" | "media"): GroupEnvelope {
-    return { id: generateUUID(), senderId, groupId: this.group.id, timestamp: Date.now(), type };
+    const timestamp = this.options.now?.() ?? Date.now();
+    return { id: generateUUID(), senderId, groupId: this.group.id, timestamp, type };
   }
 
   private envelopeOf(message: Message): GroupEnvelope {

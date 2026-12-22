@@ -51,7 +51,7 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 ### Out of scope
 
 - A compromised user device (malware, a stolen unlocked phone, a malicious browser extension).
-- Metadata: who talks to whom, when, how often, group membership, and message sizes are visible to the server.
+- Metadata: who talks to whom, when, how often, group membership, and message sizes are visible to the server. It also sees when a device sends a receipt back, though not what kind or for which message.
 - Denial of service against the server.
 - Applications built on Chatly that log or store decrypted content themselves.
 

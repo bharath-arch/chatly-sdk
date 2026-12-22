@@ -25,8 +25,22 @@ import { validateUsername, validateMessage, validateGroupName, validateGroupMemb
 import { GroupMembers } from "./chat/groupMembers.js";
 import type { GroupMembersChange } from "./chat/groupMembers.js";
 import { ConfigError, IdentityChangedError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
-import { MessageQueue } from "./utils/messageQueue.js";
+import { Outbox } from "./chat/outbox.js";
+import { openReceipt, ReceiptSender } from "./chat/receipts.js";
+import { GroupMessenger } from "./crypto/groupMessenger.js";
 import { EVENTS, ConnectionState } from "./constants.js";
+
+/** How far ahead another clock may be before its time is ignored */
+const MAX_CLOCK_DIFFERENCE = 5 * 60 * 1000;
+const MAX_REMEMBERED = 10_000;
+
+// With the sender, so that nobody can suppress someone else's message by reusing its ID
+const receivedKey = ({ senderId, id }: Message) => JSON.stringify([senderId, id]);
+
+function remember(set: Set<string>, key: string): void {
+  set.add(key);
+  if (set.size > MAX_REMEMBERED) set.delete(set.values().next().value!);
+}
 
 export interface ChatSDKConfig {
   /** Public user profiles; usually backed by your server */
@@ -48,10 +62,16 @@ export interface ChatSDKConfig {
    * Asked before a group message is encrypted for people who joined since the last one.
    * The server decides who is in a group, so a dishonest one could add someone. Return
    * false to refuse; `sendMessage()` then throws. Without this, new members are accepted,
-   * and `group:members-changed` reports them.
+   * and `group:members-changed` reports them. Do not send to the same group in here: that
+   * message would wait for this one.
    */
   confirmNewMembers?: (change: GroupMembersChange) => boolean | Promise<boolean>;
   transport?: TransportAdapter;
+  /**
+   * Tell senders when their message was decrypted on this device. Default: true. Needs a
+   * transport. Read receipts are separate, see `markAsRead()`.
+   */
+  deliveryReceipts?: boolean;
   logLevel?: LogLevel;
 }
 
@@ -62,7 +82,9 @@ export interface ChatSDKConfig {
  * Events:
  * - message:sent - Emitted when a message is sent
  * - message:received - Emitted when a message is received
- * - message:failed - Emitted when a message fails to send
+ * - message:failed - Emitted when sending fails, with whether it will be tried again
+ * - message:delivered - Emitted when a recipient's device decrypted a message
+ * - message:read - Emitted when a recipient read a message
  * - connection:state - Emitted when connection state changes
  * - session:created - Emitted when a session is created
  * - group:created - Emitted when a group is created
@@ -74,7 +96,18 @@ export interface ChatSDKConfig {
 export class ChatSDK extends EventEmitter {
   private config: ChatSDKConfig;
   private currentUser: UserProfile | null = null;
-  private messageQueue: MessageQueue;
+  /** Set while there is a user and a transport */
+  private outbox: Outbox | undefined;
+  private receipts: ReceiptSender | undefined;
+  /** Who the transport is connected as */
+  private connectedAs: string | undefined;
+  private readonly turns = new Map<string, Promise<void>>();
+  /** The latest timestamp per group or contact */
+  private readonly latest = new Map<string, number>();
+  /** Messages received since the start, to recognise repeated ones */
+  private readonly received = new Set<string>();
+  /** Of those, the ones that were not decrypted yet */
+  private readonly unconfirmed = new Set<string>();
 
   constructor(config: ChatSDKConfig) {
     super();
@@ -85,7 +118,6 @@ export class ChatSDK extends EventEmitter {
       throw new ConfigError("ChatSDK needs a keyDirectory to exchange public encryption keys");
     }
     this.config = config;
-    this.messageQueue = new MessageQueue();
 
     // Set log level
     if (config.logLevel !== undefined) {
@@ -106,7 +138,14 @@ export class ChatSDK extends EventEmitter {
     // Handle incoming messages
     this.config.transport.onMessage(async (message: Message) => {
       logger.debug('Message received via transport', { messageId: message.id });
+      if (message.type === 'system') return this.receiveSystem(message);
+      const key = receivedKey(message);
+      // Sent twice, because the sender did not hear that it arrived
+      if (this.received.has(key)) return true;
       const stored = await this.storeReceived(message);
+      if (stored) remember(this.received, key);
+      remember(this.unconfirmed, key);
+      this.noteTimestamp(message);
       this.emit(EVENTS.MESSAGE_RECEIVED, message);
       return stored;
     });
@@ -116,11 +155,7 @@ export class ChatSDK extends EventEmitter {
       this.config.transport.onConnectionStateChange((state: ConnectionState) => {
         logger.info('Connection state changed', { state });
         this.emit(EVENTS.CONNECTION_STATE_CHANGED, state);
-
-        // Process queued messages when reconnected
-        if (state === ConnectionState.CONNECTED) {
-          void this.processMessageQueue(); // Reports failures per message
-        }
+        if (state === ConnectionState.CONNECTED) this.connected();
       });
     }
 
@@ -153,26 +188,73 @@ export class ChatSDK extends EventEmitter {
     }
   }
 
-  private async processMessageQueue(): Promise<void> {
-    const pending = this.messageQueue.getPendingMessages();
-    const retryable = this.messageQueue.getRetryableMessages();
-    const toSend = [...pending, ...retryable];
+  private openOutbox(userId: string, transport: TransportAdapter): Promise<Outbox> {
+    return Outbox.open(this.config.keyStore, userId, {
+      // While switching users, the transport can still be connected as the previous one
+      isConnected: () => this.connectedAs === userId && transport.isConnected(),
+      send: async (message) => {
+        await transport.send(message);
+        await this.confirmSent(message);
+      },
+      onSent: (message) => {
+        if (message.type !== 'system') this.emit(EVENTS.MESSAGE_SENT, message);
+      },
+      onFailed: (message, error, willRetry) => {
+        if (message.type !== 'system') this.emit(EVENTS.MESSAGE_FAILED, message, error, { willRetry });
+      },
+    });
+  }
 
-    logger.info('Processing message queue', { count: toSend.length });
+  private connected(): void {
+    this.connectedAs = this.currentUser?.id;
+    this.outbox?.resume();
+  }
 
-    for (const queued of toSend) {
-      try {
-        await this.config.transport!.send(queued.message);
-        this.messageQueue.markSent(queued.message.id);
-        this.emit(EVENTS.MESSAGE_SENT, queued.message);
-      } catch (error) {
-        this.messageQueue.markFailed(
-          queued.message.id,
-          error instanceof Error ? error : new Error(String(error))
-        );
-        this.emit(EVENTS.MESSAGE_FAILED, queued.message, error);
-      }
+  /** Returns whether the server can forget the message. Never throws. */
+  private async receiveSystem(message: Message): Promise<boolean> {
+    const { currentUser } = this;
+    if (!currentUser || message.receiverId !== currentUser.id) return true;
+    const { messageStore, groupStore } = this.config;
+    try {
+      const { status, receipts } = await openReceipt(
+        message,
+        currentUser.id,
+        this.contacts().messenger,
+        messageStore,
+        groupStore
+      );
+      const event = status === 'read' ? EVENTS.MESSAGE_READ : EVENTS.MESSAGE_DELIVERED;
+      for (const receipt of receipts) this.emit(event, receipt);
+      return true;
+    } catch (error) {
+      logger.warn('Could not read a receipt', error);
+      // Trying again only helps if a store or the server failed
+      return error instanceof SDKError && !error.retryable;
     }
+  }
+
+  /**
+   * The time for a new message: later than every message seen in the conversation, so that
+   * a reply sorts after what it answers even if this device's clock is behind.
+   */
+  private nextTimestamp(conversation: string): number {
+    const time = Math.max(Date.now(), (this.latest.get(conversation) ?? 0) + 1);
+    this.latest.set(conversation, time);
+    return time;
+  }
+
+  private noteTimestamp({ groupId, senderId, timestamp }: Message): void {
+    const conversation = groupId ?? senderId;
+    const time = Number(timestamp);
+    // One wrong clock must not push everyone's messages far into the future
+    if (time > Date.now() + MAX_CLOCK_DIFFERENCE) return;
+    this.latest.set(conversation, Math.max(time, this.latest.get(conversation) ?? 0));
+  }
+
+  /** Confirm delivery once a message can be read here, and only the first time. */
+  private confirmDelivery(message: Message, user: UserProfile): void {
+    if (user.id !== this.currentUser?.id || !this.unconfirmed.delete(receivedKey(message))) return;
+    if (this.config.deliveryReceipts !== false) this.receipts?.add('delivered', message);
   }
 
   /**
@@ -276,12 +358,26 @@ export class ChatSDK extends EventEmitter {
    * Set the current active user
    */
   async setCurrentUser(user: UserProfile): Promise<void> {
-    this.currentUser = toUserProfile(user);
+    const profile = toUserProfile(user);
+    const { transport, keyStore, keyDirectory } = this.config;
+    if (transport && this.outbox?.userId !== user.id) {
+      // Loaded before switching, so that nothing is sent as the wrong user in between
+      const outbox = await this.openOutbox(user.id, transport);
+      this.outbox?.stop();
+      this.outbox = outbox;
+      this.receipts = new ReceiptSender(user.id, new OlmMessenger(keyStore, keyDirectory), async (message) => {
+        outbox.assertNotFull();
+        await outbox.add(message).saved;
+      });
+      this.connectedAs = undefined;
+    }
+    this.currentUser = profile;
     logger.info('Current user set', { userId: user.id });
 
-    if (this.config.transport) {
+    if (transport) {
       try {
-        await this.config.transport.connect(user.id);
+        await transport.connect(user.id);
+        this.connected();
       } catch (error) {
         const transportError = new TransportError(
           'Failed to connect transport',
@@ -385,7 +481,10 @@ export class ChatSDK extends EventEmitter {
     // The same ID regardless of user order
     const [first, second] = [userA.id, userB.id].sort();
     const { keyStore, keyDirectory, storageProvider, readLegacyMessages } = this.config;
+    // Whoever the current user is talking to
+    const contactId = userA.id === this.currentUser?.id ? userB.id : userA.id;
     return new ChatSession(`${first}-${second}`, toUserProfile(userA), toUserProfile(userB), {
+      now: () => this.nextTimestamp(contactId),
       keyStore,
       keyDirectory,
       storageProvider,
@@ -537,6 +636,7 @@ export class ChatSDK extends EventEmitter {
       keyDirectory,
       storageProvider,
       readLegacyMessages,
+      now: () => this.nextTimestamp(group.id),
       confirmNewMembers: this.config.confirmNewMembers,
       onMembersChanged: (change) => void this.emit(EVENTS.GROUP_MEMBERS_CHANGED, change),
       findGroup: (id) => this.config.groupStore.findById(id),
@@ -545,13 +645,18 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
-   * Tell a group session that its message is on its way. A failure is harmless: later
-   * messages just stay larger.
+   * Record that a group message is on its way. A failure is harmless: later messages just
+   * stay larger.
    */
-  private async confirmSent(session: ChatSession | GroupSession, message: Message): Promise<void> {
-    if (!(session instanceof GroupSession)) return;
+  private async confirmSent(message: Message): Promise<void> {
+    if (message.groupId === undefined) return;
     try {
-      await session.confirmSent(message);
+      const { keyStore, keyDirectory } = this.config;
+      const { id, senderId, groupId, timestamp, type } = message;
+      await new GroupMessenger(keyStore, keyDirectory).confirmSent(
+        { id, senderId, groupId, timestamp, type },
+        message.ciphertext
+      );
     } catch (error) {
       logger.warn('Could not record a sent group message', {
         messageId: message.id,
@@ -590,57 +695,66 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
-   * Send a message in a chat session (1:1 or group)
+   * Send a message in a chat session (1:1 or group).
+   *
+   * Resolves once the message is saved, and was sent if possible. If not, it is kept in
+   * the key store and sent as soon as it can be, also after a restart. Messages of one
+   * conversation arrive in the order of these calls.
    */
   async sendMessage(
     session: ChatSession | GroupSession,
     plaintext: string
   ): Promise<Message> {
+    const userId = this.requireUser();
+    validateMessage(plaintext);
+    return this.submit(session, (inTurn) => inTurn(() => session.encrypt(plaintext, userId)));
+  }
+
+  /**
+   * Send a media message in a chat session (1:1 or group). It takes its place in the
+   * conversation once the file is uploaded, so that text does not wait for a large file.
+   */
+  async sendMediaMessage(
+    session: ChatSession | GroupSession,
+    caption: string,
+    media: MediaAttachment
+  ): Promise<Message> {
+    const userId = this.requireUser();
+    return this.submit(session, async (inTurn) => {
+      const message = await session.encryptMedia(caption, media, userId);
+      return inTurn(async () => message);
+    });
+  }
+
+  private requireUser(): string {
     if (!this.currentUser) {
       throw new SessionError("No current user set. Call setCurrentUser() first.");
     }
+    return this.currentUser.id;
+  }
 
-    validateMessage(plaintext);
-
-    let message: Message;
+  /** `create` must pass the last step to `inTurn`, which keeps the order of the calls. */
+  private async submit(
+    session: ChatSession | GroupSession,
+    create: (inTurn: (last: () => Promise<Message>) => Promise<Message>) => Promise<Message>
+  ): Promise<Message> {
+    const { outbox } = this;
+    let sending: Promise<void> | undefined;
     try {
-      if (session instanceof ChatSession) {
-        message = await session.encrypt(plaintext, this.currentUser.id);
-      } else {
-        message = await session.encrypt(plaintext, this.currentUser.id);
-      }
-
-      // Store the message
-      await this.config.messageStore.create(message);
-      logger.debug('Message stored', { messageId: message.id });
-
-      // Send via transport if available
-      if (this.config.transport) {
-        if (this.config.transport.isConnected()) {
-          try {
-            await this.config.transport.send(message);
-            logger.debug('Message sent via transport', { messageId: message.id });
-            await this.confirmSent(session, message);
-            this.emit(EVENTS.MESSAGE_SENT, message);
-          } catch (error) {
-            // Queue message for retry
-            this.messageQueue.enqueue(message);
-            this.messageQueue.markFailed(
-              message.id,
-              error instanceof Error ? error : new Error(String(error))
-            );
-            logger.warn('Message send failed, queued for retry', { messageId: message.id });
-            this.emit(EVENTS.MESSAGE_FAILED, message, error);
-          }
-        } else {
-          // Queue message if offline
-          this.messageQueue.enqueue(message);
-          logger.info('Message queued (offline)', { messageId: message.id });
-        }
-      } else {
-        await this.confirmSent(session, message);
-      }
-
+      outbox?.assertNotFull(); // Before encrypting, so that the message is refused as a whole
+      const message = await create((last) =>
+        this.inTurn(session instanceof ChatSession ? session.id : session.group.id, async () => {
+          const message = await last();
+          await this.config.messageStore.create(message);
+          logger.debug('Message stored', { messageId: message.id });
+          const saved = outbox?.add(message);
+          sending = saved?.tried;
+          await saved?.saved;
+          return message;
+        })
+      );
+      if (outbox) await sending;
+      else await this.confirmSent(message);
       return message;
     } catch (error) {
       const sendError = error instanceof Error ? error : new Error(String(error));
@@ -650,64 +764,23 @@ export class ChatSDK extends EventEmitter {
     }
   }
 
+  /** Run one task at a time per conversation, in the order of the calls. */
+  private inTurn<T>(conversation: string, task: () => Promise<T>): Promise<T> {
+    const result = (this.turns.get(conversation) ?? Promise.resolve()).then(task);
+    const settled = result.then(() => {}, () => {}).then(() => {
+      if (this.turns.get(conversation) === settled) this.turns.delete(conversation);
+    });
+    this.turns.set(conversation, settled);
+    return result;
+  }
+
   /**
-   * Send a media message in a chat session (1:1 or group)
+   * Tell the senders that the user has read their messages. Call it when the messages are
+   * shown, or not at all if the user turned read receipts off.
    */
-  async sendMediaMessage(
-    session: ChatSession | GroupSession,
-    caption: string,
-    media: MediaAttachment
-  ): Promise<Message> {
-    if (!this.currentUser) {
-      throw new SessionError("No current user set. Call setCurrentUser() first.");
-    }
-
-    let message: Message;
-    try {
-      if (session instanceof ChatSession) {
-        message = await session.encryptMedia(caption, media, this.currentUser.id);
-      } else {
-        message = await session.encryptMedia(caption, media, this.currentUser.id);
-      }
-
-      // Store the message
-      await this.config.messageStore.create(message);
-      logger.debug('Media message stored', { messageId: message.id, mediaType: media.type });
-
-      // Send via transport if available
-      if (this.config.transport) {
-        if (this.config.transport.isConnected()) {
-          try {
-            await this.config.transport.send(message);
-            logger.debug('Media message sent via transport', { messageId: message.id });
-            await this.confirmSent(session, message);
-            this.emit(EVENTS.MESSAGE_SENT, message);
-          } catch (error) {
-            // Queue message for retry
-            this.messageQueue.enqueue(message);
-            this.messageQueue.markFailed(
-              message.id,
-              error instanceof Error ? error : new Error(String(error))
-            );
-            logger.warn('Media message send failed, queued for retry', { messageId: message.id });
-            this.emit(EVENTS.MESSAGE_FAILED, message, error);
-          }
-        } else {
-          // Queue message if offline
-          this.messageQueue.enqueue(message);
-          logger.info('Media message queued (offline)', { messageId: message.id });
-        }
-      } else {
-        await this.confirmSent(session, message);
-      }
-
-      return message;
-    } catch (error) {
-      const sendError = error instanceof Error ? error : new Error(String(error));
-      logger.error('Failed to send media message', sendError);
-      this.emit(EVENTS.ERROR, sendError);
-      throw sendError;
-    }
+  markAsRead(messages: Message | Message[]): void {
+    this.requireUser();
+    for (const message of [messages].flat()) this.receipts?.add('read', message);
   }
 
   /**
@@ -721,7 +794,9 @@ export class ChatSDK extends EventEmitter {
         if (!group) {
           throw new SessionError(`Group not found: ${message.groupId}`, { groupId: message.groupId });
         }
-        return await this.createGroupSession(group).decrypt(message, user);
+        const text = await this.createGroupSession(group).decrypt(message, user);
+        this.confirmDelivery(message, user);
+        return text;
       } else {
         // 1:1 message - need to find the session
         const otherUserId =
@@ -735,7 +810,9 @@ export class ChatSDK extends EventEmitter {
           throw new SessionError(`User not found: ${otherUserId}`, { userId: otherUserId });
         }
 
-        return await this.createChatSession(user, otherUser).decrypt(message, user);
+        const text = await this.createChatSession(user, otherUser).decrypt(message, user);
+        this.confirmDelivery(message, user);
+        return text;
       }
     } catch (error) {
       const decryptError = error instanceof Error ? error : new Error(String(error));
@@ -763,7 +840,9 @@ export class ChatSDK extends EventEmitter {
         if (!group) {
           throw new SessionError(`Group not found: ${message.groupId}`, { groupId: message.groupId });
         }
-        return await this.createGroupSession(group).decryptMedia(message, user);
+        const opened = await this.createGroupSession(group).decryptMedia(message, user);
+        this.confirmDelivery(message, user);
+        return opened;
       } else {
         // 1:1 media message
         const otherUserId =
@@ -777,7 +856,9 @@ export class ChatSDK extends EventEmitter {
           throw new SessionError(`User not found: ${otherUserId}`, { userId: otherUserId });
         }
 
-        return await this.createChatSession(user, otherUser).decryptMedia(message, user);
+        const opened = await this.createChatSession(user, otherUser).decryptMedia(message, user);
+        this.confirmDelivery(message, user);
+        return opened;
       }
     } catch (error) {
       const decryptError = error instanceof Error ? error : new Error(String(error));
@@ -911,6 +992,9 @@ export class ChatSDK extends EventEmitter {
    */
   async disconnect(): Promise<void> {
     if (this.config.transport) {
+      await this.receipts?.flush();
+      this.connectedAs = undefined;
+      this.outbox?.pause();
       await this.config.transport.disconnect();
       logger.info('Transport disconnected');
     }
@@ -922,23 +1006,22 @@ export class ChatSDK extends EventEmitter {
   async reconnect(): Promise<void> {
     if (this.config.transport) {
       await this.config.transport.reconnect();
+      this.connected();
       logger.info('Transport reconnected');
     }
   }
 
   /**
-   * Get message queue status
+   * Messages, including receipts, that the server has not confirmed yet. `pending` were
+   * not tried yet, and `retryable` failed and will be tried again.
    */
   getQueueStatus(): {
     size: number;
     pending: number;
     retryable: number;
   } {
-    return {
-      size: this.messageQueue.size(),
-      pending: this.messageQueue.getPendingMessages().length,
-      retryable: this.messageQueue.getRetryableMessages().length,
-    };
+    const { size = 0, retrying = 0 } = this.outbox ?? {};
+    return { size, pending: size - retrying, retryable: retrying };
   }
 }
 
@@ -965,6 +1048,7 @@ export * from "./models/mediaTypes.js";
 export * from "./chat/ChatSession.js";
 export * from "./chat/GroupSession.js";
 export type { GroupMembersChange, GroupMembersOptions } from "./chat/groupMembers.js";
+export type { MessageReceipt } from "./chat/receipts.js";
 export * from "./utils/errors.js";
 export * from "./utils/logger.js";
 export * from "./utils/validation.js";

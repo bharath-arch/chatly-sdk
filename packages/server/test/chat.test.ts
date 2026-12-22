@@ -141,6 +141,28 @@ describe('chatting through the server', () => {
   });
 });
 
+describe('receipts through the server', () => {
+  it('reach a sender who was offline', async () => {
+    const shared = newServer();
+    const port = await start();
+    const [alice, bob] = [await user(shared, 'alice', port), await user(shared, 'bob', port)];
+    const events: [string, string][] = [];
+    for (const event of [EVENTS.MESSAGE_DELIVERED, EVENTS.MESSAGE_READ]) {
+      alice.sdk.on(event, ({ messageId }) => events.push([event, messageId]));
+    }
+    const { id } = await alice.sdk.sendMessage(await alice.sdk.startSession(alice.profile, bob.profile), 'hi');
+    await alice.sdk.disconnect();
+    expect(await bob.next()).toBe('hi');
+    bob.sdk.markAsRead(bob.received[0]!);
+    await until(() => bob.sdk.getQueueStatus().size === 0 && events.length === 0);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await alice.sdk.reconnect();
+    await until(() => events.length === 2);
+    expect(events).toEqual([['message:delivered', id], ['message:read', id]]);
+    expect(alice.received).toEqual([]);
+  });
+});
+
 describe('WebSocketClient', () => {
   it('needs getToken, and never puts the user or token in the URL', async () => {
     expect(() => new WebSocketClient('ws://localhost', {} as never)).toThrow(ConfigError);
@@ -189,6 +211,29 @@ describe('WebSocketClient', () => {
     await until(() => states.filter((state) => state === ConnectionState.CONNECTED).length === 2);
     expect(tokens).toBe(2);
     expect(states).toContain(ConnectionState.RECONNECTING);
+  });
+
+  it('keeps trying to connect, however long it takes', async () => {
+    const original = setTimeout;
+    const delays: number[] = [];
+    jest.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, delay: number) => {
+      delays.push(delay);
+      return original(run, Math.min(delay, 2));
+    }) as never);
+    let online = false;
+    const transport = client(await start(), {
+      getToken: () => {
+        if (!online) throw new Error('no signal');
+        return 'token-alice';
+      },
+    });
+    await transport.connect('alice').catch(() => {});
+    await until(() => delays.filter((delay) => delay >= 30_000).length > 10);
+    expect(Math.max(...delays)).toBeLessThanOrEqual(31_000);
+    expect(transport.getConnectionState()).not.toBe(ConnectionState.FAILED);
+    online = true;
+    jest.restoreAllMocks();
+    await until(() => transport.isConnected());
   });
 
   it('still reconnects by itself after a manual reconnect', async () => {

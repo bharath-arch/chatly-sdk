@@ -238,9 +238,9 @@ export class GroupMessenger {
       const keys: [string, string][] = [];
       const members: [string, string][] = [];
       for (const receiverId of others) {
-        const key = await this.direct.encryptGroupKey(
+        const key = await this.direct.encryptSystem(
           { ...keyShare, senderId: userId, receiverId, type: "system" },
-          { type: "system", groupId, sessionId, sessionKey }
+          { type: "system", kind: "group-key", groupId, sessionId, sessionKey }
         );
         keys.push([receiverId, key]);
         members.push([receiverId, (await this.direct.knownIdentity(userId, receiverId))!.identityKey]);
@@ -298,7 +298,7 @@ export class GroupMessenger {
       receiverId: userId,
       type: "system",
     };
-    await this.direct.receiveGroupKey(direct, key, async (content) => {
+    await this.direct.receiveSystem(direct, key, "group-key", async (content) => {
       if (content.groupId !== groupId || content.sessionId !== wire.sessionId) {
         throw new EncryptionError("The group key belongs to another group or session", { messageId });
       }
