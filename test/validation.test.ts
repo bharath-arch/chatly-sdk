@@ -1,5 +1,5 @@
-import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from '../src/utils/validation';
-import { ValidationError } from '../src/utils/errors';
+import { validateUsername, validateMessage, validateGroupName, validateGroupMembers } from '../src/utils/validation.js';
+import { ValidationError } from '../src/utils/errors.js';
 
 describe('Validation Utilities', () => {
   describe('validateUsername', () => {
