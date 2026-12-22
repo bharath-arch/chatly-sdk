@@ -8,7 +8,7 @@
     "start": "node index.js"
   },
   "dependencies": {
-    "chatly-sdk": "^0.0.5",
+    "chatly-sdk": "file:../..",
     "pg": "^8.11.3"
   }
 }

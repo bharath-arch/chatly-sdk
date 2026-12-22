@@ -106,7 +106,9 @@ A group message counts once, however many members there are. Confirming a delive
 **Behind a reverse proxy**, every connection seems to come from the proxy. The server does not limit local addresses, so that a proxy on your network does not lock everyone out, which also means there is no limit per address until you say where to find the real one:
 
 ```typescript
-clientAddress: (request) => request.headers['x-real-ip'] as string,
+const options: Partial<ChatServerOptions> = {
+  clientAddress: (request) => request.headers['x-real-ip'] as string,
+};
 ```
 
 Only use a header that your proxy always overwrites; otherwise a client can invent addresses. If your proxy connects from a public address, such as a CDN, this setting is required, or its users share one limit.
@@ -134,7 +136,7 @@ for (const connection of [client, subscriber]) {
 }
 
 const server = await ChatServer.start({
-  // ... the same options on every server
+  ...options, // The same on every server
   queue: new RedisQueue(client),
   cluster: new RedisCluster({ client, subscriber }),
 });

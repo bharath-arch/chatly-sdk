@@ -3,12 +3,11 @@
 Encrypted chat SDK (beta) with WhatsApp-style features, event-driven architecture, and automatic reconnection.
 
 > [!WARNING]
-> **Beta: not yet safe for sensitive data.** Chatly 2.x is under active development and has known security issues that are being fixed for v3.0:
-> group keys are derived from the group ID ([#4](https://github.com/bharath-arch/chatly-sdk/issues/4)),
-> private keys are persisted through the user store (fixed in the v3.0 code on this branch, see the [migration guide](./docs/migration-v2-to-v3.md)),
-> and there is no reference server or connection authentication yet ([#13](https://github.com/bharath-arch/chatly-sdk/issues/13), [#14](https://github.com/bharath-arch/chatly-sdk/issues/14)).
-> Until these are fixed and the crypto has had an external review, do not treat messages as end-to-end encrypted.
-> See the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24) and the [threat model](./SECURITY.md#threat-model). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
+> **Beta: not yet safe for sensitive data.**
+> - **2.x, the version on npm, has serious known problems:** anyone who knows a group's ID can read it, and private keys are stored on your server. They are fixed in 3.0.
+> - **3.0, the code on this branch, is not released yet**, and no outside expert has reviewed its encryption ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Until that has happened, do not treat messages as end-to-end encrypted.
+>
+> This page describes 3.0. Coming from 2.x? See the [migration guide](./docs/migration-v2-to-v3.md). See also the [threat model](./SECURITY.md#threat-model) and the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
 You can find the sample project repository here: [Chatly SDK Sample Project](https://github.com/bharath-arch/chatly-sdk-demo.git)
 
@@ -22,7 +21,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 - **Message Encryption** - Olm for 1:1 chats, Megolm for groups, AES-256-GCM for media (beta, see warning above)
 - **Per-User Identity Keys** - Unique cryptographic identity
 - **Session-Based Encryption** - Encrypted 1:1 and group messaging
-- **Input Validation** - Protection against injection attacks
+- **Contact Verification** - Safety numbers that two people can compare
 - **Configurable Media Storage** - Offload encrypted files to S3 or Local storage
 
 ### 💬 Messaging
@@ -41,7 +40,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 - **TypeScript First** - Full type safety
 - **Event Emitter** - React to SDK events
 - **Adapter Pattern** - Flexible storage and transport
-- **Comprehensive Tests** - 40+ test cases
+- **Tested** - Against libolm, broken input, and in Chrome and Firefox
 - **Structured Logging** - Configurable log levels
 
 ---
@@ -217,7 +216,7 @@ const sdk = new ChatSDK({
 
 // Create a user
 const alice = await sdk.createUser('alice');
-sdk.setCurrentUser(alice);
+await sdk.setCurrentUser(alice);
 ```
 
 ### 1:1 Chat Example
@@ -228,7 +227,7 @@ const alice = await sdk.createUser('alice');
 const bob = await sdk.createUser('bob');
 
 // Start a chat session
-sdk.setCurrentUser(alice);
+await sdk.setCurrentUser(alice);
 const session = await sdk.startSession(alice, bob);
 
 // Send a message
@@ -236,7 +235,7 @@ const message = await sdk.sendMessage(session, 'Hello Bob!');
 console.log('Message sent:', message.id);
 
 // Bob receives and decrypts
-sdk.setCurrentUser(bob);
+await sdk.setCurrentUser(bob);
 const messages = await sdk.getMessagesForUser(bob.id);
 for (const msg of messages) {
   const plaintext = await sdk.decryptMessage(msg, bob);
@@ -256,11 +255,11 @@ const charlie = await sdk.createUser('charlie');
 const group = await sdk.createGroup('Team Chat', [alice, bob, charlie]);
 
 // Alice sends a message
-sdk.setCurrentUser(alice);
+await sdk.setCurrentUser(alice);
 await sdk.sendMessage(group, 'Hello team!');
 
 // Bob and Charlie can decrypt
-sdk.setCurrentUser(bob);
+await sdk.setCurrentUser(bob);
 const messages = await sdk.getMessagesForGroup(group.group.id);
 for (const msg of messages) {
   const plaintext = await sdk.decryptMessage(msg, bob);
@@ -271,7 +270,7 @@ for (const msg of messages) {
 ### Media Sharing Example
 
 ```typescript
-import { createMediaAttachment } from 'chatly-sdk';
+import { createMediaAttachment, decodeBase64ToBlob } from 'chatly-sdk';
 
 // Create users and session
 const alice = await sdk.createUser('alice');
@@ -279,13 +278,13 @@ const bob = await sdk.createUser('bob');
 const session = await sdk.startSession(alice, bob);
 
 // Send an image
-sdk.setCurrentUser(alice);
+await sdk.setCurrentUser(alice);
 const imageFile = new File([imageBlob], 'photo.jpg', { type: 'image/jpeg' });
 const imageMedia = await createMediaAttachment(imageFile);
 await sdk.sendMediaMessage(session, 'Check out this photo!', imageMedia);
 
 // Bob receives and decrypts
-sdk.setCurrentUser(bob);
+await sdk.setCurrentUser(bob);
 const messages = await sdk.getMessagesForUser(bob.id);
 for (const msg of messages) {
   if (msg.type === 'media' && msg.media) {
@@ -296,7 +295,7 @@ for (const msg of messages) {
     console.log('Size:', media.metadata.size);
     
     // Convert back to file
-    const blob = decodeBase64ToBlob(media.data, media.metadata.mimeType);
+    const blob = decodeBase64ToBlob(media.data!, media.metadata.mimeType);
     // Use blob as needed (display, download, etc.)
   }
 }
@@ -366,7 +365,7 @@ for (const msg of messages) {
     }
     
     // Convert to Blob for use
-    const blob = decodeBase64ToBlob(media.data, media.metadata.mimeType);
+    const blob = decodeBase64ToBlob(media.data!, media.metadata.mimeType);
     const url = URL.createObjectURL(blob);
     // Use URL for display, download, etc.
   }
@@ -383,6 +382,7 @@ import {
   validateMediaFile,
   formatFileSize,
   MediaType,
+  ValidationError,
   SUPPORTED_MIME_TYPES,
   FILE_SIZE_LIMITS
 } from 'chatly-sdk';
@@ -392,7 +392,7 @@ try {
   validateMediaFile(file);
   console.log('File is valid');
 } catch (error) {
-  console.error('Invalid file:', error.message);
+  if (error instanceof ValidationError) console.error('Invalid file:', error.message);
 }
 
 // Manual encoding/decoding
@@ -418,7 +418,7 @@ Store files on the server's local filesystem:
 import { LocalStorageProvider } from 'chatly-sdk/node';
 
 const storage = new LocalStorageProvider('./uploads');
-const sdk = new ChatSDK({ storageProvider: storage, ... });
+const sdk = new ChatSDK({ ...options, storageProvider: storage });
 ```
 
 #### AWS S3 Storage
@@ -435,7 +435,7 @@ const storage = new S3StorageProvider({
     secretAccessKey: '...'
   }
 });
-const sdk = new ChatSDK({ storageProvider: storage, ... });
+const sdk = new ChatSDK({ ...options, storageProvider: storage });
 ```
 
 ### Media Encryption
@@ -447,7 +447,7 @@ All media files are **encrypted before upload**:
 3. **Automatic Management**: The SDK automatically downloads and decrypts media when needed.
 4. **Cleanup**: Deleting a message automatically triggers deletion of the remote file.
 
-```typescript
+```jsonc
 // Message in database now looks like this:
 {
   "id": "msg_123",
@@ -465,8 +465,8 @@ All media files are **encrypted before upload**:
 
 ```typescript
 // Browser environment
-const input = document.querySelector('input[type="file"]');
-const file = input.files[0];
+const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+const file = input.files![0]!;
 
 // Create media attachment (validates, encodes, generates thumbnail)
 const media = await createMediaAttachment(file);
@@ -482,7 +482,7 @@ await sdk.sendMediaMessage(session, 'Check this out!', media);
 const { text, media } = await sdk.decryptMediaMessage(message, currentUser);
 
 // Create blob and display
-const blob = decodeBase64ToBlob(media.data, media.metadata.mimeType);
+const blob = decodeBase64ToBlob(media.data!, media.metadata.mimeType);
 const url = URL.createObjectURL(blob);
 
 // Show image
@@ -647,743 +647,66 @@ const server = await ChatServer.start({
 });
 ```
 
-It has [rate limits](./packages/server/README.md#rate-limits), and keeps waiting messages in memory unless you give it a queue. Behind a reverse proxy, set `clientAddress`. [Example 04](./examples/04-live-chat) runs it with two users.
+It has [rate limits](./packages/server/README.md#rate-limits), can [run on several servers](./packages/server/README.md#several-servers), and keeps waiting messages in memory unless you give it a queue. Behind a reverse proxy, set `clientAddress`. [Example 04](./examples/04-live-chat) runs it with two users.
 
 ---
 
 ## 🗄️ Database Integration
 
-The SDK uses the **Adapter Pattern** to support any database. You can implement custom storage adapters for your preferred database.
+Your database is connected through adapters: small classes that save and load. There are four, and all of them hold data that your server may see: [`UserStoreAdapter`](./docs/api/chatly-sdk.md#userstoreadapter), [`MessageStoreAdapter`](./docs/api/chatly-sdk.md#messagestoreadapter), [`GroupStoreAdapter`](./docs/api/chatly-sdk.md#groupstoreadapter) and [`KeyDirectoryAdapter`](./docs/api/chatly-sdk.md#keydirectoryadapter). Private keys go into a [`KeyStore`](#1-secure-key-storage) on the device instead.
 
-### Storage Adapter Interfaces
+### What adapters must do
 
-The SDK defines three adapter interfaces:
+- **Save every field of a message**, including `type` and `media`. Without `media`, files are lost.
+- **Leave room.** The `ciphertext` of a group message can be 400 KB. In MySQL, use `MEDIUMTEXT`.
+- **Do not change a message.** Its ID, sender, recipient, time and type are part of the encryption, so it cannot be read afterwards. A time that comes back as text is fine.
+- **Return the current members** from `GroupStoreAdapter.findById()`, with their profiles. They decide who gets the key for new messages. Do not cache them.
+- **Sort by `timestamp`** in `listByUser()` and `listByGroup()`, and index them by recipient or group and time.
+- **Check on your server who is asking.** A client must not read other people's messages, or add itself to a group.
+- **Hand out each one-time key once** from `KeyDirectoryAdapter.claimKeys()`, also when two requests come at the same time.
 
-```typescript
-// User storage (public profiles only, never private keys)
-interface UserStoreAdapter {
-  create(user: UserProfile): Promise<UserProfile>;
-  findById(id: string): Promise<UserProfile | undefined>;
-  save(user: StoredUser): Promise<void>;
-  list(): Promise<UserProfile[]>;
-}
+### PostgreSQL
 
-// Message storage
-interface MessageStoreAdapter {
-  create(message: Message): Promise<Message>;
-  findById(id: string): Promise<Message | undefined>; // Also used to find group keys
-  listByUser(userId: string): Promise<Message[]>;
-  listByGroup(groupId: string): Promise<Message[]>;
-}
+[Example 06](./examples/06-postgresql-integration) has a complete [schema](./examples/06-postgresql-integration/schema.sql) and all [four adapters](./examples/06-postgresql-integration/adapters). Other SQL databases need the same tables, with their own types in place of `JSONB` and `text[]`.
 
-// Group storage
-interface GroupStoreAdapter {
-  create(group: Group): Promise<Group>;
-  findById(id: string): Promise<Group | undefined>; // Must return the current members
-  save(group: Group): Promise<void>;
-  list(): Promise<Group[]>;
-}
-```
+### MongoDB
 
----
-
-### PostgreSQL Implementation
-
-#### Database Schema
-
-```sql
--- Users table
-CREATE TABLE users (
-  id VARCHAR(255) PRIMARY KEY,
-  username VARCHAR(50) NOT NULL UNIQUE,
-  public_key TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- Messages table
-CREATE TABLE messages (
-  id VARCHAR(255) PRIMARY KEY,
-  sender_id VARCHAR(255) NOT NULL REFERENCES users(id),
-  receiver_id VARCHAR(255) REFERENCES users(id),
-  group_id VARCHAR(255),
-  ciphertext TEXT NOT NULL,
-  iv VARCHAR(255) NOT NULL,
-  timestamp BIGINT NOT NULL,
-  status VARCHAR(20) DEFAULT 'pending',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_receiver (receiver_id),
-  INDEX idx_group (group_id),
-  INDEX idx_timestamp (timestamp)
-);
-
--- Groups table
-CREATE TABLE groups (
-  id VARCHAR(255) PRIMARY KEY,
-  name VARCHAR(100) NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- Group members table
-CREATE TABLE group_members (
-  group_id VARCHAR(255) NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  user_id VARCHAR(255) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (group_id, user_id)
-);
-```
-
-#### Adapter Implementation
+A message can be saved as it is, which also keeps fields that later versions add:
 
 ```typescript
-import { Pool, PoolClient } from 'pg';
-import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
-import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
+import type { Collection } from 'mongodb';
+import type { Message, MessageStoreAdapter } from 'chatly-sdk';
 
-// PostgreSQL User Store
-export class PostgreSQLUserStore implements UserStoreAdapter {
-  constructor(private pool: Pool) {}
+type Stored = Omit<Message, 'id'> & { _id: string };
 
-  async create(user: UserProfile): Promise<UserProfile> {
-    await this.pool.query(
-      `INSERT INTO users (id, username, public_key) 
-       VALUES ($1, $2, $3)`,
-      [user.id, user.username, user.publicKey]
-    );
-    return user;
-  }
+const toMessage = ({ _id, ...message }: Stored): Message => ({ id: _id, ...message });
 
-  async findById(id: string): Promise<UserProfile | undefined> {
-    const result = await this.pool.query(
-      'SELECT id, username, public_key as "publicKey" FROM users WHERE id = $1',
-      [id]
-    );
-    return result.rows[0];
-  }
-
-  async save(user: StoredUser): Promise<void> {
-    await this.pool.query(
-      `UPDATE users 
-       SET username = $1, public_key = $2, updated_at = CURRENT_TIMESTAMP 
-       WHERE id = $3`,
-      [user.username, user.publicKey, user.id]
-    );
-  }
-
-  async list(): Promise<UserProfile[]> {
-    const result = await this.pool.query(
-      'SELECT id, username, public_key as "publicKey" FROM users'
-    );
-    return result.rows;
-  }
-}
-
-// PostgreSQL Message Store
-export class PostgreSQLMessageStore implements MessageStoreAdapter {
-  constructor(private pool: Pool) {}
+export class MongoDBMessageStore implements MessageStoreAdapter {
+  constructor(private readonly messages: Collection<Stored>) {}
 
   async create(message: Message): Promise<Message> {
-    await this.pool.query(
-      `INSERT INTO messages (id, sender_id, receiver_id, group_id, ciphertext, iv, timestamp, status) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [
-        message.id,
-        message.senderId,
-        message.receiverId || null,
-        message.groupId || null,
-        message.ciphertext,
-        message.iv,
-        message.timestamp,
-        message.status || 'pending'
-      ]
-    );
+    const { id, ...rest } = message;
+    await this.messages.insertOne({ _id: id, ...rest });
     return message;
   }
 
   async findById(id: string): Promise<Message | undefined> {
-    const result = await this.pool.query(
-      `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 
-              group_id as "groupId", ciphertext, iv, timestamp, status
-       FROM messages WHERE id = $1`,
-      [id]
-    );
-    return result.rows[0];
+    const found = await this.messages.findOne({ _id: id });
+    return found ? toMessage(found) : undefined;
+  }
+
+  async listByUser(userId: string): Promise<Message[]> {
+    const found = this.messages.find({ $or: [{ senderId: userId }, { receiverId: userId }] });
+    return (await found.sort({ timestamp: 1 }).toArray()).map(toMessage);
+  }
+
+  async listByGroup(groupId: string): Promise<Message[]> {
+    return (await this.messages.find({ groupId }).sort({ timestamp: 1 }).toArray()).map(toMessage);
   }
 
   async delete(id: string): Promise<void> {
-    await this.pool.query('DELETE FROM messages WHERE id = $1', [id]);
+    await this.messages.deleteOne({ _id: id });
   }
-
-  async listByUser(userId: string): Promise<Message[]> {
-    const result = await this.pool.query(
-      `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 
-              group_id as "groupId", ciphertext, iv, timestamp, status
-       FROM messages 
-       WHERE receiver_id = $1 OR sender_id = $1 
-       ORDER BY timestamp ASC`,
-      [userId]
-    );
-    return result.rows;
-  }
-
-  async listByGroup(groupId: string): Promise<Message[]> {
-    const result = await this.pool.query(
-      `SELECT id, sender_id as "senderId", receiver_id as "receiverId", 
-              group_id as "groupId", ciphertext, iv, timestamp, status
-       FROM messages 
-       WHERE group_id = $1 
-       ORDER BY timestamp ASC`,
-      [groupId]
-    );
-    return result.rows;
-  }
-}
-
-// PostgreSQL Group Store
-const SELECT_GROUPS = `
-  SELECT g.id, g.name, g.created_at, json_agg(json_build_object(
-    'id', u.id, 'username', u.username, 'publicKey', u.public_key, 'identityKey', u.public_key
-  )) AS members
-  FROM groups g
-  JOIN group_members m ON m.group_id = g.id
-  JOIN users u ON u.id = m.user_id`;
-
-export class PostgreSQLGroupStore implements GroupStoreAdapter {
-  constructor(private pool: Pool) {}
-
-  async create(group: Group): Promise<Group> {
-    await this.inTransaction(async (client) => {
-      await client.query('INSERT INTO groups (id, name, created_at) VALUES ($1, $2, $3)', [
-        group.id,
-        group.name,
-        new Date(group.createdAt),
-      ]);
-      await insertMembers(client, group);
-    });
-    return group;
-  }
-
-  async save(group: Group): Promise<void> {
-    await this.inTransaction(async (client) => {
-      await client.query('UPDATE groups SET name = $2 WHERE id = $1', [group.id, group.name]);
-      await client.query('DELETE FROM group_members WHERE group_id = $1', [group.id]);
-      await insertMembers(client, group);
-    });
-  }
-
-  // Always reads the current members: they decide who gets the key for new messages
-  async findById(id: string): Promise<Group | undefined> {
-    const result = await this.pool.query(`${SELECT_GROUPS} WHERE g.id = $1 GROUP BY g.id`, [id]);
-    return result.rows[0] && toGroup(result.rows[0]);
-  }
-
-  async list(): Promise<Group[]> {
-    const result = await this.pool.query(`${SELECT_GROUPS} GROUP BY g.id`);
-    return result.rows.map(toGroup);
-  }
-
-  private async inTransaction(work: (client: PoolClient) => Promise<void>): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      await work(client);
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-}
-
-async function insertMembers(client: PoolClient, group: Group): Promise<void> {
-  await client.query(
-    'INSERT INTO group_members (group_id, user_id) SELECT $1, unnest($2::text[])',
-    [group.id, group.members.map((member) => member.id)]
-  );
-}
-
-function toGroup(row: { id: string; name: string; members: UserProfile[]; created_at: Date }): Group {
-  return { id: row.id, name: row.name, members: row.members, createdAt: row.created_at.getTime() };
-}
-
-// Usage
-import { Pool } from 'pg';
-import { ChatSDK } from 'chatly-sdk';
-
-const pool = new Pool({
-  host: 'localhost',
-  port: 5432,
-  database: 'chatly',
-  user: 'your_user',
-  password: 'your_password',
-});
-
-const sdk = new ChatSDK({
-  userStore: new PostgreSQLUserStore(pool),
-  keyStore, // Private keys stay on the device; see "Secure Key Storage"
-  keyDirectory, // Signed public keys
-  messageStore: new PostgreSQLMessageStore(pool),
-  groupStore: new PostgreSQLGroupStore(pool),
-});
-```
-
----
-
-### MongoDB Implementation
-
-#### Adapter Implementation
-
-```typescript
-import { Collection, MongoClient } from 'mongodb';
-import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
-import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
-
-// MongoDB User Store
-export class MongoDBUserStore implements UserStoreAdapter {
-  constructor(private collection: Collection) {}
-
-  async create(user: UserProfile): Promise<UserProfile> {
-    await this.collection.insertOne({
-      _id: user.id,
-      username: user.username,
-      publicKey: user.publicKey,
-      createdAt: new Date(),
-    });
-    return user;
-  }
-
-  async findById(id: string): Promise<UserProfile | undefined> {
-    const doc = await this.collection.findOne({ _id: id });
-    if (!doc) return undefined;
-    
-    return {
-      id: doc._id,
-      username: doc.username,
-      publicKey: doc.publicKey,
-    };
-  }
-
-  async save(user: StoredUser): Promise<void> {
-    await this.collection.updateOne(
-      { _id: user.id },
-      { 
-        $set: { 
-          username: user.username, 
-          publicKey: user.publicKey,
-          updatedAt: new Date()
-        } 
-      }
-    );
-  }
-
-  async list(): Promise<UserProfile[]> {
-    const docs = await this.collection.find({}).toArray();
-    return docs.map(doc => ({
-      id: doc._id,
-      username: doc.username,
-      publicKey: doc.publicKey,
-    }));
-  }
-}
-
-// MongoDB Message Store
-export class MongoDBMessageStore implements MessageStoreAdapter {
-  constructor(private collection: Collection) {}
-
-  async create(message: Message): Promise<Message> {
-    await this.collection.insertOne({
-      _id: message.id,
-      senderId: message.senderId,
-      receiverId: message.receiverId,
-      groupId: message.groupId,
-      ciphertext: message.ciphertext,
-      iv: message.iv,
-      timestamp: message.timestamp,
-      status: message.status || 'pending',
-      createdAt: new Date(),
-    });
-    return message;
-  }
-
-  async findById(id: string): Promise<Message | undefined> {
-    const doc = await this.collection.findOne({ _id: id });
-    if (!doc) return undefined;
-    const { _id, ...message } = doc;
-    return { id: _id, ...message } as Message;
-  }
-
-  async listByUser(userId: string): Promise<Message[]> {
-    const docs = await this.collection
-      .find({ 
-        $or: [{ receiverId: userId }, { senderId: userId }] 
-      })
-      .sort({ timestamp: 1 })
-      .toArray();
-    
-    return docs.map(doc => ({
-      id: doc._id,
-      senderId: doc.senderId,
-      receiverId: doc.receiverId,
-      groupId: doc.groupId,
-      ciphertext: doc.ciphertext,
-      iv: doc.iv,
-      timestamp: doc.timestamp,
-      status: doc.status,
-    }));
-  }
-
-  async listByGroup(groupId: string): Promise<Message[]> {
-    const docs = await this.collection
-      .find({ groupId })
-      .sort({ timestamp: 1 })
-      .toArray();
-    
-    return docs.map(doc => ({
-      id: doc._id,
-      senderId: doc.senderId,
-      receiverId: doc.receiverId,
-      groupId: doc.groupId,
-      ciphertext: doc.ciphertext,
-      iv: doc.iv,
-      timestamp: doc.timestamp,
-      status: doc.status,
-    }));
-  }
-}
-
-// MongoDB Group Store
-export class MongoDBGroupStore implements GroupStoreAdapter {
-  constructor(private collection: Collection) {}
-
-  async create(group: Group): Promise<Group> {
-    await this.collection.insertOne({
-      _id: group.id,
-      name: group.name,
-      members: group.members,
-      createdAt: group.createdAt,
-    });
-    return group;
-  }
-
-  async save(group: Group): Promise<void> {
-    await this.collection.updateOne(
-      { _id: group.id },
-      { $set: { name: group.name, members: group.members } }
-    );
-  }
-
-  async findById(id: string): Promise<Group | undefined> {
-    const doc = await this.collection.findOne({ _id: id });
-    if (!doc) return undefined;
-    
-    return {
-      id: doc._id,
-      name: doc.name,
-      members: doc.members,
-      createdAt: doc.createdAt,
-    };
-  }
-
-  async list(): Promise<Group[]> {
-    const docs = await this.collection.find({}).toArray();
-    return docs.map(doc => ({
-      id: doc._id,
-      name: doc.name,
-      members: doc.members,
-      createdAt: doc.createdAt,
-    }));
-  }
-}
-
-// Usage
-import { MongoClient } from 'mongodb';
-import { ChatSDK } from 'chatly-sdk';
-
-const client = new MongoClient('mongodb://localhost:27017');
-await client.connect();
-const db = client.db('chatly');
-
-// Create indexes for better performance
-await db.collection('messages').createIndex({ receiverId: 1, timestamp: 1 });
-await db.collection('messages').createIndex({ groupId: 1, timestamp: 1 });
-await db.collection('users').createIndex({ username: 1 }, { unique: true });
-
-const sdk = new ChatSDK({
-  userStore: new MongoDBUserStore(db.collection('users')),
-  keyStore, // Private keys stay on the device; see "Secure Key Storage"
-  keyDirectory, // Signed public keys
-  messageStore: new MongoDBMessageStore(db.collection('messages')),
-  groupStore: new MongoDBGroupStore(db.collection('groups')),
-});
-```
-
----
-
-### MySQL Implementation
-
-#### Database Schema
-
-```sql
-CREATE DATABASE chatly CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE chatly;
-
-CREATE TABLE users (
-  id VARCHAR(255) PRIMARY KEY,
-  username VARCHAR(50) NOT NULL UNIQUE,
-  public_key TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  INDEX idx_username (username)
-) ENGINE=InnoDB;
-
-CREATE TABLE messages (
-  id VARCHAR(255) PRIMARY KEY,
-  sender_id VARCHAR(255) NOT NULL,
-  receiver_id VARCHAR(255),
-  group_id VARCHAR(255),
-  ciphertext MEDIUMTEXT NOT NULL,
-  iv VARCHAR(255) NOT NULL,
-  timestamp BIGINT NOT NULL,
-  status VARCHAR(20) DEFAULT 'pending',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_receiver_time (receiver_id, timestamp),
-  INDEX idx_group_time (group_id, timestamp),
-  INDEX idx_sender (sender_id),
-  FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
-CREATE TABLE groups (
-  id VARCHAR(255) PRIMARY KEY,
-  name VARCHAR(100) NOT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB;
-
-CREATE TABLE group_members (
-  group_id VARCHAR(255) NOT NULL,
-  user_id VARCHAR(255) NOT NULL,
-  joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (group_id, user_id),
-  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-```
-
-#### Adapter Implementation
-
-```typescript
-import mysql from 'mysql2/promise';
-import { UserStoreAdapter, MessageStoreAdapter, GroupStoreAdapter } from 'chatly-sdk';
-import type { UserProfile, StoredUser, Message, Group } from 'chatly-sdk';
-
-// MySQL User Store (similar to PostgreSQL, with minor syntax differences)
-export class MySQLUserStore implements UserStoreAdapter {
-  constructor(private pool: mysql.Pool) {}
-
-  async create(user: UserProfile): Promise<UserProfile> {
-    await this.pool.execute(
-      'INSERT INTO users (id, username, public_key) VALUES (?, ?, ?)',
-      [user.id, user.username, user.publicKey]
-    );
-    return user;
-  }
-
-  async findById(id: string): Promise<UserProfile | undefined> {
-    const [rows] = await this.pool.execute(
-      'SELECT id, username, public_key as publicKey FROM users WHERE id = ?',
-      [id]
-    );
-    return (rows as any[])[0];
-  }
-
-  async save(user: StoredUser): Promise<void> {
-    await this.pool.execute(
-      'UPDATE users SET username = ?, public_key = ? WHERE id = ?',
-      [user.username, user.publicKey, user.id]
-    );
-  }
-
-  async list(): Promise<UserProfile[]> {
-    const [rows] = await this.pool.execute(
-      'SELECT id, username, public_key as publicKey FROM users'
-    );
-    return rows as UserProfile[];
-  }
-}
-
-// Usage
-import mysql from 'mysql2/promise';
-import { ChatSDK } from 'chatly-sdk';
-
-const pool = mysql.createPool({
-  host: 'localhost',
-  user: 'your_user',
-  password: 'your_password',
-  database: 'chatly',
-  waitForConnections: true,
-  connectionLimit: 10,
-});
-
-const sdk = new ChatSDK({
-  userStore: new MySQLUserStore(pool),
-  keyStore, // Private keys stay on the device; see "Secure Key Storage"
-  keyDirectory, // Signed public keys
-  messageStore: new MySQLMessageStore(pool),
-  groupStore: new MySQLGroupStore(pool),
-});
-```
-
----
-
-### Redis (Caching Layer)
-
-Use Redis as a caching layer on top of your primary database:
-
-```typescript
-import { createClient } from 'redis';
-import { UserStoreAdapter } from 'chatly-sdk';
-import type { UserProfile, StoredUser } from 'chatly-sdk';
-
-export class CachedUserStore implements UserStoreAdapter {
-  private redis: ReturnType<typeof createClient>;
-  private primaryStore: UserStoreAdapter;
-  private ttl: number = 3600; // 1 hour
-
-  constructor(primaryStore: UserStoreAdapter, redisClient: ReturnType<typeof createClient>) {
-    this.primaryStore = primaryStore;
-    this.redis = redisClient;
-  }
-
-  async create(user: UserProfile): Promise<UserProfile> {
-    const result = await this.primaryStore.create(user);
-    // Cache the user
-    await this.redis.setEx(
-      `user:${user.id}`,
-      this.ttl,
-      JSON.stringify(result)
-    );
-    return result;
-  }
-
-  async findById(id: string): Promise<UserProfile | undefined> {
-    // Try cache first
-    const cached = await this.redis.get(`user:${id}`);
-    if (cached) {
-      return JSON.parse(cached);
-    }
-
-    // Fallback to primary store
-    const user = await this.primaryStore.findById(id);
-    if (user) {
-      await this.redis.setEx(
-        `user:${id}`,
-        this.ttl,
-        JSON.stringify(user)
-      );
-    }
-    return user;
-  }
-
-  async save(user: StoredUser): Promise<void> {
-    await this.primaryStore.save(user);
-    // Invalidate cache
-    await this.redis.del(`user:${user.id}`);
-  }
-
-  async list(): Promise<UserProfile[]> {
-    return this.primaryStore.list();
-  }
-}
-
-// Usage
-import { createClient } from 'redis';
-
-const redis = createClient({ url: 'redis://localhost:6379' });
-await redis.connect();
-
-const sdk = new ChatSDK({
-  userStore: new CachedUserStore(new PostgreSQLUserStore(pool), redis),
-  keyStore, // Private keys stay on the device; see "Secure Key Storage"
-  keyDirectory, // Signed public keys
-  messageStore: new PostgreSQLMessageStore(pool),
-  groupStore: new PostgreSQLGroupStore(pool),
-});
-```
-
----
-
-### Best Practices
-
-#### 1. Connection Pooling
-
-```typescript
-// ✅ DO: Use connection pooling
-const pool = new Pool({ max: 20, min: 5 });
-
-// ❌ DON'T: Create new connections for each query
-const client = new Client();
-await client.connect();
-```
-
-#### 2. Error Handling
-
-```typescript
-export class PostgreSQLUserStore implements UserStoreAdapter {
-  async create(user: UserProfile): Promise<UserProfile> {
-    try {
-      await this.pool.query(/* ... */);
-      return user;
-    } catch (error) {
-      if (error.code === '23505') { // Unique violation
-        throw new Error(`User ${user.username} already exists`);
-      }
-      throw error;
-    }
-  }
-}
-```
-
-#### 3. Transactions
-
-```typescript
-// Use transactions for multi-step operations
-async create(group: Group): Promise<Group> {
-  const client = await this.pool.connect();
-  try {
-    await client.query('BEGIN');
-    // Multiple operations...
-    await client.query('COMMIT');
-    return group;
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-```
-
-#### 4. Indexing
-
-```sql
--- Index frequently queried fields
-CREATE INDEX idx_messages_receiver_time ON messages(receiver_id, timestamp);
-CREATE INDEX idx_messages_group_time ON messages(group_id, timestamp);
-CREATE INDEX idx_users_username ON users(username);
-```
-
-#### 5. Data Migration
-
-When migrating from in-memory to database storage:
-
-```typescript
-// Export data from in-memory store
-const users = await inMemoryStore.list();
-
-// Import to database
-for (const user of users) {
-  await dbStore.create(user);
 }
 ```
 
@@ -1395,8 +718,28 @@ for (const user of users) {
 
 ```typescript
 // contexts/SDKContext.tsx
-import { createContext, useContext, useState, useEffect } from 'react';
-import { ChatSDK, UserProfile, EVENTS, ConnectionState } from 'chatly-sdk';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import {
+  ChatSDK, ConnectionState, EVENTS, IndexedDBKeyStore, InMemoryGroupStore, InMemoryMessageStore, InMemoryUserStore,
+  ServerKeyDirectory, WebSocketClient,
+} from 'chatly-sdk';
+import type { UserProfile } from 'chatly-sdk';
+
+// Returns a short-lived token from your backend
+const getToken = async () => (await fetch('/api/chat-token', { method: 'POST' })).text();
+
+function createSDK() {
+  const transport = new WebSocketClient('wss://your-server.com/ws', { getToken });
+  return new ChatSDK({
+    keyStore: new IndexedDBKeyStore(),
+    keyDirectory: new ServerKeyDirectory(transport),
+    transport,
+    // Replace these with adapters that call your backend
+    userStore: new InMemoryUserStore(),
+    messageStore: new InMemoryMessageStore(),
+    groupStore: new InMemoryGroupStore(),
+  });
+}
 
 interface SDKContextType {
   sdk: ChatSDK;
@@ -1408,14 +751,7 @@ interface SDKContextType {
 const SDKContext = createContext<SDKContextType | undefined>(undefined);
 
 export function SDKProvider({ children }: { children: React.ReactNode }) {
-  const [sdk] = useState(() => new ChatSDK({
-    userStore: new InMemoryUserStore(),
-    keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
-    keyDirectory: new InMemoryKeyDirectory(),
-    messageStore: new InMemoryMessageStore(),
-    groupStore: new InMemoryGroupStore(),
-    transport: new WebSocketClient('wss://your-server.com/ws', { getToken }),
-  }));
+  const [sdk] = useState(createSDK);
   
   const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>(
@@ -1432,8 +768,9 @@ export function SDKProvider({ children }: { children: React.ReactNode }) {
   }, [sdk]);
   
   const setCurrentUser = async (user: UserProfile) => {
-    setCurrentUserState(user);
     await sdk.setCurrentUser(user);
+    await sdk.publishKeys();
+    setCurrentUserState(user);
   };
   
   return (
@@ -1450,59 +787,59 @@ export function useSDK() {
 }
 ```
 
-### Custom Hooks
+### Custom Hook
 
 ```typescript
 // hooks/useMessages.ts
 import { useState, useEffect } from 'react';
-import { Message, ChatSession, EVENTS } from 'chatly-sdk';
+import { EVENTS } from 'chatly-sdk';
+import type { ChatSession, Message } from 'chatly-sdk';
 import { useSDK } from '../contexts/SDKContext';
+
+export interface ReadableMessage {
+  id: string;
+  /** Undefined if this device cannot read the message */
+  text: string | undefined;
+}
 
 export function useMessages(session: ChatSession | null) {
   const { sdk, currentUser } = useSDK();
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [decrypted, setDecrypted] = useState<Map<string, string>>(new Map());
-  
+  const [messages, setMessages] = useState<ReadableMessage[]>([]);
+
   useEffect(() => {
     if (!session || !currentUser) return;
-    
-    // Load existing messages
-    const loadMessages = async () => {
-      const msgs = await sdk.getMessagesForUser(currentUser.id);
-      setMessages(msgs);
-      
-      // Decrypt messages
-      const decryptedMap = new Map();
-      for (const msg of msgs) {
-        const plaintext = await sdk.decryptMessage(msg, currentUser);
-        decryptedMap.set(msg.id, plaintext);
+    let active = true;
+    const participants = [session.userA.id, session.userB.id];
+    const belongs = ({ senderId, receiverId }: Message) =>
+      participants.includes(senderId) && participants.includes(receiverId ?? '');
+
+    const show = async (message: Message) => {
+      if (!belongs(message)) return;
+      // One unreadable message must not hide the others
+      const text = await sdk.decryptMessage(message, currentUser).catch(() => undefined);
+      if (active) {
+        setMessages((shown) => (shown.some(({ id }) => id === message.id) ? shown : [...shown, { id: message.id, text }]));
       }
-      setDecrypted(decryptedMap);
     };
-    
-    loadMessages();
-    
-    // Listen for new messages
-    const handleNewMessage = async (message: Message) => {
-      setMessages(prev => [...prev, message]);
-      const plaintext = await sdk.decryptMessage(message, currentUser);
-      setDecrypted(prev => new Map(prev).set(message.id, plaintext));
-    };
-    
-    sdk.on(EVENTS.MESSAGE_RECEIVED, handleNewMessage);
-    
+
+    setMessages([]);
+    sdk.on(EVENTS.MESSAGE_RECEIVED, show);
+    void (async () => {
+      for (const message of await sdk.getMessagesForUser(currentUser.id)) await show(message);
+    })();
     return () => {
-      sdk.off(EVENTS.MESSAGE_RECEIVED, handleNewMessage);
+      active = false;
+      sdk.off(EVENTS.MESSAGE_RECEIVED, show);
     };
   }, [session, currentUser, sdk]);
-  
+
   const sendMessage = async (text: string) => {
     if (!session) return;
-    const message = await sdk.sendMessage(session, text);
-    setMessages(prev => [...prev, message]);
+    const { id } = await sdk.sendMessage(session, text);
+    setMessages((shown) => [...shown, { id, text }]);
   };
-  
-  return { messages, decrypted, sendMessage };
+
+  return { messages, sendMessage };
 }
 ```
 
@@ -1510,38 +847,32 @@ export function useMessages(session: ChatSession | null) {
 
 ```typescript
 // components/ChatView.tsx
+import React, { useState } from 'react';
+import { ConnectionState } from 'chatly-sdk';
+import type { ChatSession } from 'chatly-sdk';
 import { useSDK } from '../contexts/SDKContext';
 import { useMessages } from '../hooks/useMessages';
 
-function ChatView() {
-  const { sdk, currentUser, connectionState } = useSDK();
-  const [session, setSession] = useState<ChatSession | null>(null);
-  const { messages, decrypted, sendMessage } = useMessages(session);
+export function ChatView({ session }: { session: ChatSession }) {
+  const { connectionState } = useSDK();
+  const { messages, sendMessage } = useMessages(session);
   const [input, setInput] = useState('');
-  
+
   const handleSend = async () => {
-    await sendMessage(input);
     setInput('');
+    await sendMessage(input);
   };
-  
+
   return (
     <div>
-      <div className="connection-status">
-        {connectionState === ConnectionState.CONNECTED ? '🟢' : '🔴'} {connectionState}
-      </div>
-      
-      <div className="messages">
-        {messages.map(msg => (
-          <div key={msg.id}>
-            {decrypted.get(msg.id) || 'Decrypting...'}
-          </div>
-        ))}
-      </div>
-      
-      <input 
-        value={input} 
-        onChange={(e) => setInput(e.target.value)}
-        onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+      <div>{connectionState === ConnectionState.CONNECTED ? '🟢' : '🔴'} {connectionState}</div>
+      {messages.map(({ id, text }) => (
+        <div key={id}>{text ?? 'This message cannot be read on this device'}</div>
+      ))}
+      <input
+        value={input}
+        onChange={(event) => setInput(event.target.value)}
+        onKeyDown={(event) => event.key === 'Enter' && void handleSend()}
       />
     </div>
   );
@@ -1564,7 +895,7 @@ import {
 } from 'chatly-sdk';
 
 try {
-  await sdk.sendMessage(session, message);
+  await sdk.sendMessage(session, 'Hello');
 } catch (error) {
   if (error instanceof ValidationError) {
     // Show validation error to user
@@ -1593,60 +924,9 @@ try {
 
 ## 📊 API Reference
 
-### ChatSDK
+The complete reference is generated from the code: **[docs/api](./docs/api/README.md)**. Start with [`ChatSDK`](./docs/api/chatly-sdk.md#chatsdk) and its [options](./docs/api/chatly-sdk.md#chatsdkconfig).
 
-#### Constructor
-
-```typescript
-new ChatSDK(config: ChatSDKConfig)
-```
-
-**Config Options:**
-- `userStore: UserStoreAdapter` - Public user profile storage adapter
-- `keyStore: KeyStore` - Private key storage on the user's device
-- `keyDirectory: KeyDirectoryAdapter` - Signed public encryption keys
-- `readLegacyMessages?: boolean` - Also decrypt messages from 2.x (default: false)
-- `messageStore: MessageStoreAdapter` - Message storage adapter
-- `groupStore: GroupStoreAdapter` - Group storage adapter
-- `deliveryReceipts?: boolean` - Tell senders when their message was decrypted here (default: true)
-- `confirmNewMembers?: (change) => boolean | Promise<boolean>` - Asked before new group members get a key
-- `transport?: TransportAdapter` - Optional transport layer
-- `logLevel?: LogLevel` - DEBUG, INFO, WARN (default), ERROR or NONE. Logs contain IDs, numbers and states, at every level. Messages, names, keys and the text of errors from your adapters are left out; use the `error` event for the full error.
-
-#### Methods
-
-| Method | Description | Returns |
-|--------|-------------|---------|
-| `createUser(username)` | Create a new user | `Promise<UserProfile>` |
-| `importUser(profile, identity?)` | Import existing user, with their private identity if they belong to this device | `Promise<UserProfile>` |
-| `publishKeys(options?)` | Publish the current user's public encryption keys and top up one-time keys | `Promise<number>` |
-| `getSafetyNumber(contactId)` | 60 digits to compare with the contact's device | `Promise<string>` |
-| `verifyContact(contactId, safetyNumber)` | Mark a contact as verified, if the number from their device matches | `Promise<void>` |
-| `isContactVerified(contactId)` | Whether the contact's current identity was verified | `Promise<boolean>` |
-| `clearVerification(contactId)` | Undo `verifyContact()` | `Promise<void>` |
-| `trustNewIdentity(contactId)` | Accept a contact's new identity after an `IdentityChangedError` | `Promise<void>` |
-| `setCurrentUser(user)` | Set active user | `Promise<void>` |
-| `getCurrentUser()` | Get active user | `UserProfile \| null` |
-| `startSession(userA, userB)` | Start 1:1 chat | `Promise<ChatSession>` |
-| `createGroup(name, members)` | Create group | `Promise<GroupSession>` |
-| `loadGroup(id)` | Load existing group | `Promise<GroupSession>` |
-| `addGroupMember(groupId, user)` | Add a member, who can read messages from now on | `Promise<GroupSession>` |
-| `removeGroupMember(groupId, userId)` | Remove a member, who cannot read messages from now on | `Promise<GroupSession>` |
-| `sendMessage(session, text)` | Send message | `Promise<Message>` |
-| `decryptMessage(message, user)` | Decrypt message | `Promise<string>` |
-| `getMessagesForUser(userId)` | Get user messages | `Promise<Message[]>` |
-| `getMessagesForGroup(groupId)` | Get group messages | `Promise<Message[]>` |
-| `listUsers()` | Get all users | `Promise<UserProfile[]>` |
-| `getUserById(id)` | Get user by ID | `Promise<UserProfile \| undefined>` |
-| `listGroups()` | Get all groups | `Promise<Group[]>` |
-| `getConnectionState()` | Get connection state | `ConnectionState` |
-| `isConnected()` | Check if connected | `boolean` |
-| `disconnect()` | Disconnect transport | `Promise<void>` |
-| `reconnect()` | Reconnect transport | `Promise<void>` |
-| `markAsRead(messages)` | Send read receipts to the senders | `void` |
-| `getQueueStatus()` | How many messages and receipts wait to be sent | `{ size, pending, retryable }` |
-
-#### Events
+### Events
 
 | Event | Payload | Description |
 |-------|---------|-------------|
@@ -1756,7 +1036,7 @@ Changes are noticed when the user sends a message, compared with their previous 
 
 ```typescript
 // ❌ DON'T: Use unencrypted connections
-const transport = new WebSocketClient('ws://server.com', { getToken });
+const insecure = new WebSocketClient('ws://server.com', { getToken });
 
 // ✅ DO: Use secure WebSocket
 const transport = new WebSocketClient('wss://server.com', { getToken });
@@ -1803,23 +1083,25 @@ npm run test:coverage
 ### Example Test
 
 ```typescript
-import { ChatSDK, InMemoryUserStore, InMemoryKeyStore, InMemoryKeyDirectory } from 'chatly-sdk';
+import {
+  ChatSDK, InMemoryGroupStore, InMemoryKeyDirectory, InMemoryKeyStore, InMemoryMessageStore, InMemoryUserStore,
+} from 'chatly-sdk';
 
 describe('ChatSDK', () => {
   it('should create and decrypt messages', async () => {
     const sdk = new ChatSDK({
       userStore: new InMemoryUserStore(),
-      keyStore: new InMemoryKeyStore(), // Development only: keys are lost on exit
+      keyStore: new InMemoryKeyStore(),
       keyDirectory: new InMemoryKeyDirectory(),
       messageStore: new InMemoryMessageStore(),
       groupStore: new InMemoryGroupStore(),
     });
-    
+
     const alice = await sdk.createUser('alice');
     const bob = await sdk.createUser('bob');
     const session = await sdk.startSession(alice, bob);
     
-    sdk.setCurrentUser(alice);
+    await sdk.setCurrentUser(alice);
     const message = await sdk.sendMessage(session, 'Hello!');
     
     const decrypted = await sdk.decryptMessage(message, bob);
@@ -1836,9 +1118,11 @@ Check out the [examples](./examples) directory for complete implementations:
 
 - **Basic Chat** - Simple 1:1 messaging
 - **Group Chat** - Multi-user groups
-- **React App** - Full React integration
-- **WebSocket Server** - Node.js WebSocket server
-- **MongoDB Integration** - Database persistence
+- **Offline Messaging** - Reading messages that arrived earlier
+- **Live Chat** - Two users connected through `@chatly/server`
+- **Hybrid Messaging** - Watching the connection and the outbox
+- **PostgreSQL** - Schema and adapters
+- **Customer Support** - A chat between customers and agents
 
 ---
 
@@ -1858,7 +1142,7 @@ MIT © [Bharath](https://github.com/bharath-arch)
 
 - [NPM Package](https://www.npmjs.com/package/chatly-sdk)
 - [GitHub Repository](https://github.com/bharath-arch/chatly-sdk)
-- [Documentation](https://github.com/bharath-arch/chatly-sdk#readme)
+- [API reference](./docs/api/README.md) and [migration guide](./docs/migration-v2-to-v3.md)
 - [Issue Tracker](https://github.com/bharath-arch/chatly-sdk/issues)
 
 ---

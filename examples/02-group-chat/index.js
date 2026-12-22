@@ -31,7 +31,7 @@ async function main() {
 
   // Alice sends messages to group
   console.log('Alice sends to group...');
-  sdk.setCurrentUser(alice);
+  await sdk.setCurrentUser(alice);
   await sdk.sendMessage(group, 'Hello team!');
   console.log('📤 Alice: Hello team!');
   
@@ -40,13 +40,13 @@ async function main() {
 
   // Bob sends to group
   console.log('Bob sends to group...');
-  sdk.setCurrentUser(bob);
+  await sdk.setCurrentUser(bob);
   await sdk.sendMessage(group, 'Sounds good!');
   console.log('📤 Bob: Sounds good!\n');
 
   // Charlie sends to group
   console.log('Charlie sends to group...');
-  sdk.setCurrentUser(charlie);
+  await sdk.setCurrentUser(charlie);
   await sdk.sendMessage(group, 'I\'m in!');
   console.log('📤 Charlie: I\'m in!\n');
 

@@ -68,6 +68,8 @@ Run from the repo root.
 | `npm run lint` | Lint with ESLint ([`eslint.config.js`](eslint.config.js)) |
 | `npm test` | Run the Jest suite. Needs `redis-server`, or `REDIS_URL` |
 | `npm run test:coverage` | Run tests with coverage (70% threshold on all metrics) |
+| `npm run docs` | Regenerate [`docs/api`](docs/api/README.md) after changing anything public |
+| `npm run docs:check` | Check that examples in the docs compile, links work and `docs/api` is current. Build first. |
 | `npm run build` | Build `dist/` with tsup |
 | `npm run build:server` | Build `packages/server/dist/` (not committed) |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |

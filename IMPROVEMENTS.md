@@ -200,7 +200,7 @@ const keyStore = new EncryptedFileKeyStore({ directory, passphrase });
 await sdk.createUser('alice'); // Automatically validated
 ```
 
-**Location**: [`src/crypto/e2e.ts`](./src/crypto/e2e.ts)
+**Location**: [`src/utils/validation.ts`](./src/utils/validation.ts)
 
 ---
 

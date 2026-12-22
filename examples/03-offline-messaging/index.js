@@ -27,7 +27,7 @@ async function main() {
 
   // Alice sends messages (offline mode)
   console.log('Alice sends messages (offline mode)...');
-  sdk.setCurrentUser(alice);
+  await sdk.setCurrentUser(alice);
 
   const messages = [
     'Hey Bob, check this out later!',
@@ -46,7 +46,7 @@ async function main() {
 
   // Bob retrieves messages
   console.log('Bob checks messages later...');
-  sdk.setCurrentUser(bob);
+  await sdk.setCurrentUser(bob);
   
   const receivedMessages = await sdk.getMessagesForUser(bob.id);
   console.log(`📬 Bob has ${receivedMessages.length} new messages`);
@@ -64,7 +64,7 @@ async function main() {
 
   // Alice checks later
   console.log('Alice checks messages later...');
-  sdk.setCurrentUser(alice);
+  await sdk.setCurrentUser(alice);
   
   const aliceMessages = await sdk.getMessagesForUser(alice.id);
   const bobReply = aliceMessages[aliceMessages.length - 1];
