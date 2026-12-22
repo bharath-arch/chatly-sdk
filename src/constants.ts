@@ -20,7 +20,6 @@ export const GROUP_MIN_MEMBERS = 2;
 export const GROUP_MAX_MEMBERS = 256;
 
 // Transport
-export const RECONNECT_MAX_ATTEMPTS = 5;
 export const RECONNECT_BASE_DELAY = 1000; // 1 second
 export const RECONNECT_MAX_DELAY = 30000; // 30 seconds
 export const HEARTBEAT_INTERVAL = 30000; // 30 seconds
@@ -28,14 +27,16 @@ export const CONNECTION_TIMEOUT = 10000; // 10 seconds
 
 // Message Queue
 export const MAX_QUEUE_SIZE = 1000;
-export const MESSAGE_RETRY_ATTEMPTS = 3;
-export const MESSAGE_RETRY_DELAY = 2000; // 2 seconds
+export const MESSAGE_RETRY_DELAY = 2000; // 2 seconds, doubled after every failure
+export const MESSAGE_RETRY_MAX_DELAY = 60000; // 1 minute
 
 // Events
 export const EVENTS = {
   MESSAGE_SENT: 'message:sent',
   MESSAGE_RECEIVED: 'message:received',
   MESSAGE_FAILED: 'message:failed',
+  MESSAGE_DELIVERED: 'message:delivered',
+  MESSAGE_READ: 'message:read',
   CONNECTION_STATE_CHANGED: 'connection:state',
   SESSION_CREATED: 'session:created',
   GROUP_CREATED: 'group:created',
@@ -51,13 +52,5 @@ export enum ConnectionState {
   CONNECTING = 'connecting',
   CONNECTED = 'connected',
   RECONNECTING = 'reconnecting',
-  FAILED = 'failed',
-}
-
-// Message Status
-export enum MessageStatus {
-  PENDING = 'pending',
-  SENT = 'sent',
-  DELIVERED = 'delivered',
   FAILED = 'failed',
 }

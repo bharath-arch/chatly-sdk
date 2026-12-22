@@ -28,11 +28,11 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 ### 💬 Messaging
 - **1:1 Chat** - Encrypted direct messaging
 - **Group Chat** - Multi-user encrypted groups (2-256 members)
-- **Message Queue** - Offline support with automatic retry
-- **Delivery Tracking** - Message status (pending, sent, failed)
+- **Outbox** - Unsent messages are kept, encrypted, and sent in order once possible
+- **Receipts** - Encrypted delivery and read receipts
 
 ### 🌐 Connectivity
-- **Auto-Reconnection** - Exponential backoff (up to 5 attempts)
+- **Auto-Reconnection** - Exponential backoff (up to 30 seconds), until it works
 - **Heartbeat Monitoring** - Connection health checks
 - **Connection States** - Disconnected, connecting, connected, reconnecting, failed
 - **Event-Driven** - Real-time events for all state changes
@@ -48,12 +48,11 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 
 ## 🎯 Design Highlights
 
-### 1. **Message Queue with Automatic Retry**
-- Offline message support with persistent queue
-- Configurable retry attempts (default: 3)
-- Exponential backoff for failed messages
-- Queue size management (default: 1000 messages)
-- Message status tracking (pending, sent, failed)
+### 1. **Outbox with Automatic Retry**
+- Unsent messages are kept in the `keyStore`, so they survive a restart
+- Tried until they arrive or are refused for good, 2 seconds to 1 minute apart
+- One conversation's messages never overtake each other
+- At most 1000 wait; after that, `sendMessage()` throws instead of dropping old ones
 
 ### 2. **Event-Driven Architecture**
 - Real-time event emissions for all state changes
@@ -63,7 +62,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 
 ### 3. **Robust Connection Management**
 - WebSocket support with automatic reconnection
-- Exponential backoff strategy (up to 5 attempts)
+- Exponential backoff strategy (up to 30 seconds), until it works
 - Heartbeat/ping-pong for connection health monitoring
 - Connection state tracking (disconnected, connecting, connected, reconnecting, failed)
 - Graceful degradation and error recovery
@@ -510,10 +509,17 @@ sdk.on(EVENTS.MESSAGE_RECEIVED, (message) => {
   notifyUser(message);
 });
 
-sdk.on(EVENTS.MESSAGE_FAILED, (message, error) => {
-  console.error('❌ Message failed:', message.id, error);
-  showRetryButton(message);
+sdk.on(EVENTS.MESSAGE_FAILED, (message, error, { willRetry }) => {
+  // The SDK tries again by itself, unless the server refused the message for good
+  updateUI(willRetry ? 'waiting' : 'failed', message);
 });
+
+// Receipts: { messageId, userId, timestamp }, one per recipient
+sdk.on(EVENTS.MESSAGE_DELIVERED, (receipt) => saveReceipt('delivered', receipt));
+sdk.on(EVENTS.MESSAGE_READ, (receipt) => saveReceipt('read', receipt));
+
+// When the user has seen messages. Leave it out to not send read receipts.
+sdk.markAsRead(visibleMessages);
 
 // Connection events
 sdk.on(EVENTS.CONNECTION_STATE_CHANGED, (state) => {
@@ -1586,6 +1592,7 @@ new ChatSDK(config: ChatSDKConfig)
 - `readLegacyMessages?: boolean` - Also decrypt messages from 2.x (default: false)
 - `messageStore: MessageStoreAdapter` - Message storage adapter
 - `groupStore: GroupStoreAdapter` - Group storage adapter
+- `deliveryReceipts?: boolean` - Tell senders when their message was decrypted here (default: true)
 - `confirmNewMembers?: (change) => boolean | Promise<boolean>` - Asked before new group members get a key
 - `transport?: TransportAdapter` - Optional transport layer
 - `logLevel?: LogLevel` - DEBUG, INFO, WARN (default), ERROR or NONE. Logs contain IDs, numbers and states, at every level. Messages, names, keys and the text of errors from your adapters are left out; use the `error` event for the full error.
@@ -1620,7 +1627,8 @@ new ChatSDK(config: ChatSDKConfig)
 | `isConnected()` | Check if connected | `boolean` |
 | `disconnect()` | Disconnect transport | `Promise<void>` |
 | `reconnect()` | Reconnect transport | `Promise<void>` |
-| `getQueueStatus()` | Get message queue status | `QueueStatus` |
+| `markAsRead(messages)` | Send read receipts to the senders | `void` |
+| `getQueueStatus()` | How many messages and receipts wait to be sent | `{ size, pending, retryable }` |
 
 #### Events
 
@@ -1628,7 +1636,9 @@ new ChatSDK(config: ChatSDKConfig)
 |-------|---------|-------------|
 | `message:sent` | `Message` | Message sent successfully |
 | `message:received` | `Message` | Message received |
-| `message:failed` | `Message, Error` | Message send failed |
+| `message:failed` | `Message, Error, { willRetry }` | Sending failed; `willRetry` is false if it was refused for good |
+| `message:delivered` | `MessageReceipt` | A recipient's device decrypted a message |
+| `message:read` | `MessageReceipt` | A recipient read a message |
 | `connection:state` | `ConnectionState` | Connection state changed |
 | `session:created` | `ChatSession` | Chat session created |
 | `group:created` | `GroupSession` | Group created |
@@ -1690,6 +1700,8 @@ try {
 - **Your server decides who is in a group.** `GroupStoreAdapter.findById()` must return the current members, and a dishonest server could add someone, who would then get the key for new messages. Use [`confirmNewMembers`](#verify-contacts-and-group-members-v30), check who may change members, and that a sender is a member before relaying a message.
 - **Every group member needs published keys.** Sending fails with an error that names a member who has none, or whose identity changed.
 - **A contact's identity is trusted on first use.** A dishonest server can impersonate someone from the first message, unless you [verify the contact](#verify-contacts-and-group-members-v30).
+- **Receipts are encrypted messages too.** The server sees that something was sent back, but not what. Events are not repeated, so save them in your handler. A read receipt can arrive without a delivery receipt, and implies it.
+- **Sort a conversation by `timestamp`.** It is later than that of every message the sender had seen, so replies follow what they answer.
 - **Do not run two processes or browser tabs on the same key store.** They can overwrite each other's state, which breaks sessions and can reuse message keys.
 - **2.x messages** are refused unless you set `readLegacyMessages: true`. See the [migration guide](./docs/migration-v2-to-v3.md).
 

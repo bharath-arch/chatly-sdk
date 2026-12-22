@@ -179,6 +179,7 @@ describe('ChatSDK', () => {
       await expect(call()).rejects.toThrow();
     }
     await transport.receive!(received);
+    for (const { sdk } of [alice, bob, carol]) await sdk.disconnect();
 
     // Enough was logged for this to mean something
     for (const text of ['User created', 'Group created', 'Message sent', 'Transport error', 'Failed to store']) {

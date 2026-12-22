@@ -24,6 +24,7 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - `KeyStore`, with `EncryptedFileKeyStore`, `IndexedDBKeyStore` and `InMemoryKeyStore`
 - `KeyDirectoryAdapter`, with `ServerKeyDirectory` and `InMemoryKeyDirectory`, and `publishKeys()`
 - `trustNewIdentity()` and `IdentityChangedError`
+- Encrypted delivery and read receipts: `message:delivered`, `message:read` and `markAsRead()`. Turn delivery receipts off with `deliveryReceipts: false`. ([#18](https://github.com/bharath-arch/chatly-sdk/issues/18))
 - `getSafetyNumber()`, `verifyContact()`, `isContactVerified()` and `clearVerification()`, to check that no server is in between. ([#9](https://github.com/bharath-arch/chatly-sdk/issues/9))
 - `confirmNewMembers` and the `group:members-changed` event, to notice or refuse people whom the server adds to a group. ([#33](https://github.com/bharath-arch/chatly-sdk/issues/33))
 - `addGroupMember()`, `removeGroupMember()` and the `group:updated` event
@@ -36,6 +37,11 @@ Changes that matter to people who use the packages. The format follows [Keep a C
 - **Breaking:** `GroupStoreAdapter` needs `save()`.
 - **Breaking:** the constructors of `ChatSession` and `GroupSession` take an options object.
 - **Breaking:** Node.js 22 or newer is required.
+- Unsent messages survive a restart, are sent in order, and are tried until they arrive. 2.x dropped a message after three failures, and the oldest one when 1000 were waiting. `message:failed` says whether the SDK will try again.
+- `WebSocketClient` no longer stops reconnecting after five attempts.
+- `message:received` is emitted once per message, also if it arrives twice.
+- `Message.timestamp` is later than that of every message seen in the conversation.
+- **Breaking:** the constants `MESSAGE_RETRY_ATTEMPTS`, `RECONNECT_MAX_ATTEMPTS` and `MessageStatus` are gone.
 - The default log level is `WARN` instead of `INFO`, and `Logger` replaces values that are not known to be harmless with `[redacted]`.
 - `WebSocketClient.send()` waits until the server has the message.
 
