@@ -1,5 +1,6 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import type { S3ClientConfig } from '@aws-sdk/client-s3';
+import { base64ToBytes, bytesToBase64 } from '../crypto/utils.js';
 import { StorageProvider, StorageUploadResult } from './adapters.js';
 
 export interface S3Config {
@@ -38,11 +39,11 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async upload(
-    data: string | Buffer,
+    data: string | Uint8Array,
     filename: string,
     mimeType: string
   ): Promise<StorageUploadResult> {
-    const body = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
+    const body = typeof data === 'string' ? base64ToBytes(data) : data;
     
     await this.client.send(
       new PutObjectCommand({
@@ -72,7 +73,7 @@ export class S3StorageProvider implements StorageProvider {
     }
 
     const bytes = await response.Body.transformToByteArray();
-    return Buffer.from(bytes).toString('base64');
+    return bytesToBase64(bytes);
   }
 
   async delete(storageKey: string): Promise<void> {

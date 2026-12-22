@@ -29,6 +29,11 @@ interface Lane {
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
+interface IndexRecord {
+  version: number;
+  ids: string[];
+}
+
 const INDEX = "outbox";
 const entrySecret = (messageId: string) => JSON.stringify(["outbox", messageId]);
 
@@ -53,7 +58,7 @@ export class Outbox {
   /** Load a user's unsent messages. Nothing is sent before `resume()`. */
   static async open(keyStore: KeyStore, userId: string, handlers: OutboxHandlers): Promise<Outbox> {
     const outbox = new Outbox(keyStore, userId, handlers);
-    const index = await loadRecord<{ version: number; ids: string[] }>(keyStore, userId, INDEX);
+    const index = await loadRecord<IndexRecord>(keyStore, userId, INDEX);
     for (const id of index?.ids ?? []) {
       const record = await loadRecord<{ version: number; message: Message }>(
         keyStore,
@@ -99,7 +104,7 @@ export class Outbox {
     } as { version: number });
     const entry = this.append(message);
     try {
-      await this.saveIndex();
+      await this.changeIndex((ids) => [...ids, message.id]);
     } catch (error) {
       this.drop(entry);
       throw error;
@@ -203,7 +208,7 @@ export class Outbox {
   private async forget(entry: Entry): Promise<void> {
     this.drop(entry);
     try {
-      await this.saveIndex();
+      await this.changeIndex((ids) => ids.filter((id) => id !== entry.message.id));
       await this.keyStore.deleteSecret(this.userId, entrySecret(entry.message.id));
     } catch (error) {
       // It is sent again after a restart. The recipient recognises the ID.
@@ -211,12 +216,12 @@ export class Outbox {
     }
   }
 
-  private saveIndex(): Promise<void> {
-    return exclusively(this.keyStore, JSON.stringify([INDEX, this.userId]), () =>
-      saveRecord(this.keyStore, this.userId, INDEX, {
-        version: RECORD_VERSION,
-        ids: [...this.entries.keys()],
-      } as { version: number })
-    );
+  /** Changes only what is needed, because another browser tab can have added messages. */
+  private changeIndex(change: (ids: string[]) => string[]): Promise<void> {
+    return exclusively(this.keyStore, JSON.stringify([INDEX, this.userId]), async () => {
+      const index = await loadRecord<IndexRecord>(this.keyStore, this.userId, INDEX);
+      const ids = change(index?.ids ?? []);
+      await saveRecord(this.keyStore, this.userId, INDEX, { version: RECORD_VERSION, ids } as IndexRecord);
+    });
   }
 }

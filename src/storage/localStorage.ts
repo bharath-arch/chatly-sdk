@@ -13,7 +13,7 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   async upload(
-    data: string | Buffer,
+    data: string | Uint8Array,
     filename: string,
     _mimeType: string
   ): Promise<StorageUploadResult> {

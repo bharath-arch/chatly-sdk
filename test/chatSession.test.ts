@@ -1,7 +1,6 @@
 import { createECDH } from 'node:crypto';
 import { ChatSession } from '../src/chat/ChatSession.js';
-import * as e2e from '../src/crypto/e2e.js';
-import { generateIdentityKeyPair } from '../src/crypto/keys.js';
+import * as e2e from './helpers/legacy2x.js';
 import { InMemoryKeyStore } from '../src/keystore/memoryKeyStore.js';
 import { MediaType } from '../src/models/mediaTypes.js';
 import type { MediaAttachment } from '../src/models/mediaTypes.js';
@@ -19,7 +18,7 @@ async function setup() {
   const keyStore = new InMemoryKeyStore();
   const [alice, bob] = await Promise.all(
     ['alice', 'bob'].map(async (id) => {
-      const keys = generateIdentityKeyPair();
+      const keys = e2e.generateKeyPair();
       await keyStore.save({ userId: id, ...keys });
       return { id, username: id, identityKey: keys.publicKey, publicKey: keys.publicKey };
     })

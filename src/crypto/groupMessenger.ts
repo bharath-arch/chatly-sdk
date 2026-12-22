@@ -16,7 +16,7 @@ import {
 import type { DirectEnvelope, GroupEnvelope, MessageContent } from "./messagePayload.js";
 import { OlmMessenger } from "./olmMessenger.js";
 import { generateUUID } from "./uuid.js";
-import { base64ToBuffer, bufferToBase64 } from "./utils.js";
+import { base64ToBytes, bytesToBase64 } from "./utils.js";
 import { loadVodozemac, MegolmInboundSession, MegolmOutboundSession } from "./vodozemac/index.js";
 
 // Megolm does not recover from a leaked key by itself, so a key is replaced after this
@@ -74,14 +74,14 @@ export function isMegolmCiphertext(ciphertext: string): boolean {
 }
 
 function toWire(message: WireMessage): string {
-  return WIRE_PREFIX + bufferToBase64(Buffer.from(JSON.stringify(message)));
+  return WIRE_PREFIX + bytesToBase64(encoder.encode(JSON.stringify(message)));
 }
 
 function fromWire(ciphertext: string, messageId: string): WireMessage {
   try {
     if (!isMegolmCiphertext(ciphertext)) throw new Error("unknown format");
     const wire = JSON.parse(
-      decoder.decode(base64ToBuffer(ciphertext.slice(WIRE_PREFIX.length)))
+      decoder.decode(base64ToBytes(ciphertext.slice(WIRE_PREFIX.length)))
     ) as WireMessage;
     if (
       typeof wire.sessionId !== "string" ||
@@ -143,7 +143,7 @@ export class GroupMessenger {
         } as OutboundRecord);
         return toWire({
           sessionId: session.id,
-          message: bufferToBase64(Buffer.from(message)),
+          message: bytesToBase64(message),
           keyShare,
           ...(keyMessageId === undefined ? { keys: keys ?? {} } : { keyMessageId }),
         });
@@ -192,7 +192,7 @@ export class GroupMessenger {
       const session = MegolmInboundSession.fromSecretState(encoder.encode(record!.session));
       try {
         // Megolm itself allows replays; the envelope inside the payload rules them out
-        const { plaintext } = session.decrypt(new Uint8Array(base64ToBuffer(wire.message)));
+        const { plaintext } = session.decrypt(base64ToBytes(wire.message));
         return userContent(parsePayload(plaintext, envelope));
       } finally {
         session.free();

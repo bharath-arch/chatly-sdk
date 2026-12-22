@@ -47,21 +47,42 @@ function signedContent(kind: KeyKind, userId: string, identityKey: string, key: 
   );
 }
 
-const locks = new WeakMap<KeyStore, Map<string, Promise<unknown>>>();
+// Global, because an app can load this package twice, as an ES module and as CommonJS. Two
+// sets of locks would let two tasks use the same keys at once.
+const LOCKS = Symbol.for("chatly-sdk.locks");
+const shared = globalThis as { [LOCKS]?: WeakMap<KeyStore, Map<string, Promise<unknown>>> };
+const locks = (shared[LOCKS] ??= new WeakMap());
 
 /**
  * Run one task at a time per user, because each loads, changes and saves the same
- * account. This does not cover other processes or browser tabs.
+ * account. Covers other browser tabs if the key store has a `lockName`, but not other
+ * processes.
  */
 export function exclusively<T>(keyStore: KeyStore, userId: string, task: () => Promise<T>): Promise<T> {
   const users = locks.get(keyStore) ?? new Map<string, Promise<unknown>>();
   locks.set(keyStore, users);
-  const result = (users.get(userId) ?? Promise.resolve()).then(task);
+  const result = (users.get(userId) ?? Promise.resolve()).then(() => acrossTabs(keyStore, userId, task));
   const settled = result.catch(() => {}).then(() => {
     if (users.get(userId) === settled) users.delete(userId);
   });
   users.set(userId, settled);
   return result;
+}
+
+async function acrossTabs<T>(keyStore: KeyStore, userId: string, task: () => Promise<T>): Promise<T> {
+  const manager = (globalThis as { navigator?: { locks?: LockManager } }).navigator?.locks;
+  if (keyStore.lockName === undefined || !manager) return task();
+  // The task must not reject inside the lock: Firefox then reports it as unhandled, too
+  let finish!: () => Promise<T>;
+  await manager.request(JSON.stringify([keyStore.lockName, userId]), async () => {
+    try {
+      const result = await task();
+      finish = async () => result;
+    } catch (error) {
+      finish = () => Promise.reject(error);
+    }
+  });
+  return finish();
 }
 
 function sameDeviceKeys(a: DeviceKeys, b: DeviceKeys): boolean {

@@ -16,7 +16,7 @@ import {
   splitLegacyUser,
 } from '../src/index.js';
 import type { LegacyUser, UserStoreAdapter } from '../src/index.js';
-import { generateIdentityKeyPair } from '../src/crypto/keys.js';
+import { generateKeyPair } from './helpers/legacy2x.js';
 
 /** Wraps a store so that every argument it receives is recorded. */
 function recording<T extends object>(target: T, seen: unknown[]): T {
@@ -52,7 +52,7 @@ function setup(
 }
 
 function legacyUser(username: string): LegacyUser {
-  const keys = generateIdentityKeyPair();
+  const keys = generateKeyPair();
   return { id: `id-${username}`, username, identityKey: keys.publicKey, ...keys };
 }
 
@@ -190,7 +190,7 @@ describe('Importing users', () => {
   it('rejects an identity that does not match the profile', async () => {
     const { sdk, keyStore } = setup();
     const { profile, identity } = splitLegacyUser(legacyUser('alice'));
-    const other = generateIdentityKeyPair();
+    const other = generateKeyPair();
     const stored = { ...profile, createdAt: 1 };
 
     for (const wrong of [

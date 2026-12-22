@@ -1,9 +1,11 @@
-// Installs both packages the way a user would, and exchanges a message with them. Catches
-// files or dependencies that are missing from what gets published. Build first.
+// Installs both packages the way a user would, and uses them: as ES modules, as CommonJS,
+// from TypeScript and through a browser bundler. Catches files, exports or dependencies that
+// are missing from what gets published. Build first.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { build } from 'esbuild';
 
 const root = join(import.meta.dirname, '..');
 const directory = mkdtempSync(join(tmpdir(), 'chatly-packages-'));
@@ -38,6 +40,41 @@ await bob.chat.disconnect();
 await server.close();
 `;
 
+// Node-only and CommonJS parts must be the same classes as in the main entry point
+const COMMON_JS = `
+const sdk = require('chatly-sdk');
+const { EncryptedFileKeyStore, LocalStorageProvider } = require('chatly-sdk/node');
+if (typeof LocalStorageProvider !== 'function') throw new Error('No LocalStorageProvider');
+try {
+  new EncryptedFileKeyStore({ directory: '', passphrase: 'x' });
+  throw new Error('Not refused');
+} catch (error) {
+  if (!(error instanceof sdk.ConfigError)) throw error;
+}
+(async () => {
+  const esm = await import('chatly-sdk');
+  const { EncryptedFileKeyStore: FromEsm } = await import('chatly-sdk/node');
+  try {
+    new FromEsm({ directory: '', passphrase: 'x' });
+  } catch (error) {
+    if (!(error instanceof esm.ConfigError)) throw error;
+  }
+  const s3 = await import('chatly-sdk/s3').then(() => 'loaded', (error) => error.code);
+  if (s3 !== 'ERR_MODULE_NOT_FOUND') throw new Error('S3 should need its own package: ' + s3);
+})().catch((error) => { console.error(error); process.exit(1); });
+`;
+
+const TYPES = `
+import { ChatSDK, IndexedDBKeyStore } from 'chatly-sdk';
+import type { Message, StorageProvider } from 'chatly-sdk';
+import { EncryptedFileKeyStore, LocalStorageProvider } from 'chatly-sdk/node';
+export const storage: StorageProvider = new LocalStorageProvider('./files');
+export const stores = [new EncryptedFileKeyStore({ directory: 'x', passphrase: 'y' }), new IndexedDBKeyStore()];
+export const send = (sdk: ChatSDK, message: Message): Promise<string> => sdk.decryptMessage(message, sdk.getCurrentUser()!);
+// @ts-expect-error Node-only, so not part of the main package
+export type Missing = import('chatly-sdk').EncryptedFileKeyStore;
+`;
+
 try {
   for (const source of [root, join(root, 'packages', 'server')]) {
     npm(['pack', '--silent', '--pack-destination', directory], source);
@@ -45,8 +82,27 @@ try {
   const packages = readdirSync(directory).filter((name) => name.endsWith('.tgz'));
   writeFileSync(join(directory, 'package.json'), '{"private":true,"type":"module"}');
   npm(['install', '--no-audit', '--no-fund', ...packages.map((name) => `./${name}`)], directory);
+  // A copy of ws inside the server would miss security updates
+  const serverCode = readFileSync(join(directory, 'node_modules/@chatly/server/dist/index.js'), 'utf8');
+  if (!/from ["']ws["']/.test(serverCode)) throw new Error('The server was built with the wrong settings');
   writeFileSync(join(directory, 'check.mjs'), SCRIPT);
   execFileSync('node', ['check.mjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
+
+  writeFileSync(join(directory, 'check.cjs'), COMMON_JS);
+  execFileSync('node', ['check.cjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
+
+  for (const extension of ['mts', 'cts']) writeFileSync(join(directory, `types.${extension}`), TYPES);
+  const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  const options = ['--noEmit', '--strict', '--target', 'es2022', '--types', 'node', '--typeRoots', join(root, 'node_modules', '@types')];
+  execFileSync('node', [tsc, ...options, '--module', 'nodenext', 'types.mts', 'types.cts'], { cwd: directory, stdio: 'inherit' });
+  execFileSync('node', [tsc, ...options, '--module', 'esnext', '--moduleResolution', 'bundler', 'types.mts'], { cwd: directory, stdio: 'inherit' });
+
+  writeFileSync(join(directory, 'app.js'), "import { ChatSDK } from 'chatly-sdk'; console.log(ChatSDK);");
+  const { errors, warnings } = await build({
+    absWorkingDir: directory, entryPoints: ['app.js'], bundle: true, platform: 'browser', format: 'esm', write: false,
+  });
+  if (errors.length + warnings.length > 0) throw new Error('The browser bundle has problems');
+
   console.log(`OK: ${packages.join(' and ')} work when installed`);
 } finally {
   rmSync(directory, { recursive: true, force: true });

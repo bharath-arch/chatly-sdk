@@ -264,7 +264,7 @@ export class ChatSDK extends EventEmitter {
   async createUser(username: string): Promise<UserProfile> {
     validateUsername(username);
 
-    const keyPair = generateIdentityKeyPair();
+    const keyPair = await generateIdentityKeyPair();
     const user: UserProfile = {
       id: generateUUID(),
       username,
@@ -329,7 +329,7 @@ export class ChatSDK extends EventEmitter {
       identity &&
       (identity.userId !== userData.id ||
         identity.publicKey !== userData.publicKey ||
-        !isMatchingKeyPair(identity))
+        !(await isMatchingKeyPair(identity)))
     ) {
       throw new ValidationError('Identity does not match the user profile', { userId: userData.id });
     }
@@ -1033,7 +1033,6 @@ export * from "./stores/memory/groupStore.js";
 export * from "./stores/memory/keyDirectory.js";
 export * from "./keystore/adapters.js";
 export * from "./keystore/memoryKeyStore.js";
-export * from "./keystore/encryptedFileKeyStore.js";
 export * from "./keystore/indexedDBKeyStore.js";
 export * from "./transport/adapters.js";
 export * from "./transport/memoryTransport.js";
@@ -1054,6 +1053,4 @@ export * from "./utils/logger.js";
 export * from "./utils/validation.js";
 export * from "./utils/mediaUtils.js";
 export * from "./storage/adapters.js";
-export * from "./storage/localStorage.js";
-export * from "./storage/s3Storage.js";
 export * from "./constants.js";

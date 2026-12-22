@@ -155,17 +155,16 @@ describe('request limits', () => {
   });
 
   it('do not slow down confirming many waiting messages', async () => {
-    await start({ requestsPerSecond: 1, requestBurst: 1, messageBurst: Infinity });
+    await start({ requestsPerSecond: 0.01, requestBurst: 1, messageBurst: Infinity });
     const alice = await signIn('alice');
     for (let i = 0; i < 300; i++) alice.send({ type: 'message', message: message('alice') });
     await until(() => alice.frames.length === 300);
     const bob = await signIn('bob');
     await until(() => bob.frames.length === 300);
-    const started = performance.now();
     for (const { message: m } of bob.frames) bob.send({ type: 'received', id: m.id, senderId: 'alice' });
     bob.send({ type: 'ping' });
+    // If confirming counted as a request, this would take minutes
     await until(() => bob.frames.length === 301);
-    expect(performance.now() - started).toBeLessThan(900);
   });
 });
 
