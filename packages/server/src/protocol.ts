@@ -36,7 +36,7 @@ export type ClientFrame =
   | { type: "watch"; userIds: string[] }
   | { type: "ping" };
 
-export type ErrorCode = "invalid" | "forbidden" | "queue-full" | "internal";
+export type ErrorCode = "invalid" | "forbidden" | "rate-limited" | "queue-full" | "internal";
 
 export type ServerFrame =
   | { type: "ready"; userId: string }
@@ -44,12 +44,16 @@ export type ServerFrame =
   /** A message is safely queued for everyone it is for */
   | { type: "sent"; id: string }
   | { type: "presence"; userId: string; online: boolean }
-  /** `id` is the message that was refused, if it was about one */
-  | { type: "error"; code: ErrorCode; message: string; id?: string }
+  /**
+   * `id` is the message that was refused, if it was about one. `retryAfter` comes with
+   * "rate-limited", in milliseconds.
+   */
+  | { type: "error"; code: ErrorCode; message: string; id?: string; retryAfter?: number }
   | { type: "pong" };
 
 export const CLOSE_INVALID = 4000;
 export const CLOSE_UNAUTHORIZED = 4001;
+export const CLOSE_TOO_MANY_CONNECTIONS = 4002;
 
 export const MAX_WATCHED_USERS = 1000;
 const MAX_ID_LENGTH = 255;

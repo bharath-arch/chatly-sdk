@@ -1,11 +1,20 @@
-import type { Server as HttpServer } from "node:http";
+import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Server as HttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
-import { CLOSE_INVALID, CLOSE_UNAUTHORIZED, InvalidFrame, parseClientFrame } from "./protocol.js";
+import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from "./limits.js";
+import type { RateLimits } from "./limits.js";
+import {
+  CLOSE_INVALID,
+  CLOSE_TOO_MANY_CONNECTIONS,
+  CLOSE_UNAUTHORIZED,
+  InvalidFrame,
+  parseClientFrame,
+} from "./protocol.js";
 import type { ClientFrame, ErrorCode, RelayMessage, ServerFrame } from "./protocol.js";
-import { InMemoryQueue, keyOf, QueueFullError } from "./queue.js";
+import { InMemoryQueue, keyOf, QueueFullError, sizeOf } from "./queue.js";
 import type { MessageQueue } from "./queue.js";
 
 /** Who a token belongs to. */
@@ -45,6 +54,15 @@ export interface ChatServerOptions {
   /** Where messages wait for their recipients. Default: in memory, lost on restart. */
   queue?: MessageQueue;
 
+  /** Rate limits that differ from the defaults. They count within this process only. */
+  limits?: Partial<RateLimits>;
+  /**
+   * The address that a request came from, for the limit on new connections. Set this
+   * behind a reverse proxy, and only use a header that your proxy overwrites. By default
+   * the address of the connection is used, and local addresses are not limited.
+   */
+  clientAddress?: (request: IncomingMessage) => string | undefined;
+
   /** Largest frame in bytes. Default: 1 MiB. Files belong in a storage provider. */
   maxFrameSize?: number;
   /** How long a connection may take to sign in, in ms. Default: 10 seconds. */
@@ -68,6 +86,7 @@ interface Connection {
   flushing: boolean;
   flushAgain: boolean;
   watching: Set<string>;
+  requests: TokenBucket;
   expiry: NodeJS.Timeout | undefined;
 }
 
@@ -85,14 +104,30 @@ export class ChatServer {
   private readonly watchers = new Map<string, Set<Connection>>();
   private readonly queue: MessageQueue;
   private readonly heartbeat: NodeJS.Timeout;
+  /** Messages and bytes per user */
+  private readonly sending: Buckets<[TokenBucket, TokenBucket]>;
+  private readonly connects: Buckets<[TokenBucket]>;
+  private warnedAboutProxy = false;
 
   private constructor(
     private readonly options: ChatServerOptions,
+    private readonly limits: RateLimits,
     private readonly wss: WebSocketServer
   ) {
+    this.sending = new Buckets(() => [
+      new TokenBucket(limits.messagesPerSecond, limits.messageBurst),
+      new TokenBucket(limits.bytesPerSecond, limits.byteBurst),
+    ]);
+    this.connects = new Buckets(() => [
+      new TokenBucket(limits.connectsPerSecond, limits.connectBurst),
+    ]);
     this.queue = options.queue ?? new InMemoryQueue();
     wss.on("connection", (socket) => this.accept(socket));
-    this.heartbeat = setInterval(() => this.checkAlive(), options.heartbeatInterval ?? 30_000);
+    this.heartbeat = setInterval(() => {
+      this.checkAlive();
+      this.sending.prune();
+      this.connects.prune();
+    }, options.heartbeatInterval ?? 30_000);
     this.heartbeat.unref();
   }
 
@@ -105,7 +140,14 @@ export class ChatServer {
     if ((port === undefined) === (server === undefined)) {
       throw new TypeError("ChatServer needs either a port or a server");
     }
+    const limits = resolveLimits(options.limits);
+    let chat: ChatServer | undefined;
     const wss = new WebSocketServer({
+      // Before the handshake, where refusing costs least
+      verifyClient: ({ req }, done) => {
+        if (!chat || chat.mayConnect(req)) done(true);
+        else done(false, 429, "Too Many Requests");
+      },
       maxPayload: options.maxFrameSize ?? 1024 * 1024,
       ...(server ? { server } : { port }),
       ...(host !== undefined && { host }),
@@ -117,9 +159,10 @@ export class ChatServer {
         wss.once("error", reject);
       });
     }
-    const chat = new ChatServer(options, wss);
-    wss.on("error", (error) => chat.report(error));
-    return chat;
+    const started = new ChatServer(options, limits, wss);
+    chat = started;
+    wss.on("error", (error) => started.report(error));
+    return started;
   }
 
   /** The port in use, for example after starting on port 0. */
@@ -149,6 +192,33 @@ export class ChatServer {
     clearTimeout(force);
   }
 
+  private mayConnect(request: IncomingMessage): boolean {
+    let address: string | undefined;
+    if (this.options.clientAddress) {
+      try {
+        address = this.options.clientAddress(request);
+      } catch (error) {
+        this.report(error);
+      }
+      // Counted together, so that hiding the address does not avoid the limit
+      address ??= "unknown";
+    } else {
+      address = request.socket.remoteAddress ?? "unknown";
+      if (isLocalAddress(address)) {
+        // Behind a proxy, everyone would share this address and lock each other out
+        if (!this.warnedAboutProxy && request.headers["x-forwarded-for"] !== undefined) {
+          this.warnedAboutProxy = true;
+          this.report(new Error("Set clientAddress to limit connections behind a proxy"));
+        }
+        return true;
+      }
+    }
+    const [bucket] = this.connects.get(addressKey(address));
+    if (bucket.wait(1) > 0) return false;
+    bucket.take(1);
+    return true;
+  }
+
   private accept(socket: WebSocket): void {
     const connection: Connection = {
       socket,
@@ -159,6 +229,7 @@ export class ChatServer {
       flushing: false,
       flushAgain: false,
       watching: new Set(),
+      requests: new TokenBucket(this.limits.requestsPerSecond, this.limits.requestBurst),
       expiry: undefined,
     };
     this.connections.add(connection);
@@ -202,6 +273,7 @@ export class ChatServer {
       if (!connection.userId) {
         connection.socket.close(CLOSE_INVALID, "Invalid frame");
       } else {
+        await this.throttle(connection, 1);
         this.refuse(connection, "invalid", error.message, error.id);
       }
       return;
@@ -216,6 +288,15 @@ export class ChatServer {
       return;
     }
     const { userId } = connection;
+    // Messages have their own limit, and confirming a delivery is free
+    if (frame.type === "watch") {
+      await this.throttle(connection, 1 + frame.userIds.length / 10);
+    } else if (
+      frame.type !== "message" &&
+      !(frame.type === "received" && connection.inFlight.has(keyOf(frame.senderId, frame.id)))
+    ) {
+      await this.throttle(connection, 1);
+    }
     switch (frame.type) {
       case "auth":
         return this.refuse(connection, "invalid", "Already signed in");
@@ -249,6 +330,11 @@ export class ChatServer {
     if (socket.readyState !== WebSocket.OPEN) return; // Left while the token was checked
 
     const { userId } = user;
+    const connections = this.users.get(userId) ?? new Set();
+    if (connections.size >= this.limits.connectionsPerUser) {
+      socket.close(CLOSE_TOO_MANY_CONNECTIONS, "Too many connections");
+      return;
+    }
     connection.userId = userId;
     if (lifetime !== undefined) {
       connection.expiry = setTimeout(
@@ -257,7 +343,6 @@ export class ChatServer {
       );
       connection.expiry.unref();
     }
-    const connections = this.users.get(userId) ?? new Set();
     this.users.set(userId, connections.add(connection));
     this.send(connection, { type: "ready", userId });
     if (connections.size === 1) this.announce(userId, true);
@@ -267,8 +352,18 @@ export class ChatServer {
   private async relay(connection: Connection, userId: string, message: RelayMessage): Promise<void> {
     const { id, senderId, receiverId, groupId } = message;
     if (senderId !== userId) {
+      await this.throttle(connection, 1);
       return this.refuse(connection, "forbidden", "You can only send as yourself", id);
     }
+    const size = sizeOf(message);
+    const [messages, bytes] = this.sending.get(userId);
+    const retryAfter = Math.max(messages.wait(1), bytes.wait(size));
+    if (retryAfter > 0) {
+      await this.throttle(connection, 1);
+      return this.refuse(connection, "rate-limited", "Too many messages", id, retryAfter);
+    }
+    messages.take(1);
+    bytes.take(size);
 
     try {
       let recipients: string[];
@@ -389,8 +484,30 @@ export class ChatServer {
     }
   }
 
-  private refuse(connection: Connection, code: ErrorCode, message: string, id?: string): void {
-    this.send(connection, { type: "error", code, message, ...(id !== undefined && { id }) });
+  /**
+   * Slow a connection down. Its next frames wait, and once enough of them do, the socket is
+   * no longer read, so that a flood costs the sender and not the server.
+   */
+  private async throttle(connection: Connection, cost: number): Promise<void> {
+    const wait = connection.requests.wait(cost);
+    if (wait > 0) await sleep(wait, undefined, { ref: false });
+    connection.requests.take(cost);
+  }
+
+  private refuse(
+    connection: Connection,
+    code: ErrorCode,
+    message: string,
+    id?: string,
+    retryAfter?: number
+  ): void {
+    this.send(connection, {
+      type: "error",
+      code,
+      message,
+      ...(id !== undefined && { id }),
+      ...(retryAfter !== undefined && { retryAfter }),
+    });
   }
 
   private send(connection: Connection, frame: ServerFrame): void {

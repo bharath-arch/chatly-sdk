@@ -29,15 +29,22 @@ type ServerFrame =
   | { type: "message"; message: Message }
   | { type: "sent"; id: string }
   | { type: "presence"; userId: string; online: boolean }
-  | { type: "error"; code: string; message: string; id?: string }
+  | { type: "error"; code: string; message: string; id?: string; retryAfter?: number }
   | { type: "pong" };
 
 interface PendingSend {
+  /** Position in the order that messages were sent in */
+  sequence: number;
   promise: Promise<void>;
   settle: (error?: Error) => void;
+  /** Send the message, and start waiting for the server to confirm it */
+  transmit: () => void;
+  /** Stop waiting, because the server refused it for now */
+  hold: () => void;
 }
 
 const CLOSE_UNAUTHORIZED = 4001;
+const MAX_RETRY_DELAY = 60_000;
 
 /**
  * Connects to a `@chatly/server`. Signs in with a token in the first frame, never in the
@@ -55,6 +62,10 @@ export class WebSocketClient implements TransportAdapter {
   /** Whether anything arrived since the last heartbeat */
   private alive = true;
   private readonly pending = new Map<string, PendingSend>();
+  /** Messages to send later, because the server is limiting how fast we send */
+  private held: PendingSend[] = [];
+  private nextSequence = 0;
+  private heldTimer: ReturnType<typeof setTimeout> | null = null;
   private watched: string[] = [];
 
   private messageHandler: MessageHandler | null = null;
@@ -107,6 +118,8 @@ export class WebSocketClient implements TransportAdapter {
    * Send a message. Resolves once the server has it safely queued for the recipients, and
    * rejects if it refuses, does not answer in time, or the connection drops. After a
    * rejection the message may still have arrived; sending it again is safe.
+   *
+   * If the server says that this is too fast, waits as long as it asks and tries again.
    */
   async send(message: Message): Promise<void> {
     const waiting = this.pending.get(message.id);
@@ -116,21 +129,55 @@ export class WebSocketClient implements TransportAdapter {
     }
 
     let settle!: PendingSend["settle"];
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const promise = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => settle(new NetworkError("The server did not confirm the message", { messageId: message.id })),
-        this.timeout
-      );
       settle = (error) => {
         clearTimeout(timer);
         this.pending.delete(message.id);
+        this.release(entry);
         if (error) reject(error);
         else resolve();
       };
     });
-    this.pending.set(message.id, { promise, settle });
-    this.write({ type: "message", message });
+    const entry: PendingSend = {
+      sequence: this.nextSequence++,
+      promise,
+      settle,
+      transmit: () => {
+        timer = setTimeout(
+          () =>
+            settle(new NetworkError("The server did not confirm the message", { messageId: message.id })),
+          this.timeout
+        );
+        this.write({ type: "message", message });
+      },
+      hold: () => clearTimeout(timer),
+    };
+    this.pending.set(message.id, entry);
+    if (this.held.length > 0) this.held.push(entry); // Joins the back of the line
+    else entry.transmit();
     return promise;
+  }
+
+  /** Try a message again later. Until it goes through, new ones wait behind it. */
+  private holdBack(entry: PendingSend, delay: number): void {
+    entry.hold();
+    // Several can be refused while on their way. They keep the order they were sent in.
+    this.held = [...this.held.filter((other) => other !== entry), entry].sort(
+      (a, b) => a.sequence - b.sequence
+    );
+    if (this.heldTimer) clearTimeout(this.heldTimer);
+    this.heldTimer = setTimeout(() => {
+      this.heldTimer = null;
+      this.held[0]?.transmit();
+    }, delay);
+  }
+
+  /** Once the first held message is done, send the next one. */
+  private release(entry: PendingSend): void {
+    const isFirst = this.held[0] === entry;
+    this.held = this.held.filter((other) => other !== entry);
+    if (isFirst && !this.heldTimer) this.held[0]?.transmit();
   }
 
   /**
@@ -290,12 +337,17 @@ export class WebSocketClient implements TransportAdapter {
         this.pending.get(frame.id)?.settle();
         break;
       case "error": {
-        const retryable = frame.code === "internal" || frame.code === "queue-full";
+        const waiting = frame.id === undefined ? undefined : this.pending.get(frame.id);
+        if (waiting && frame.code === "rate-limited") {
+          const delay = Number(frame.retryAfter) || 1000;
+          this.holdBack(waiting, Math.min(delay, MAX_RETRY_DELAY));
+          break;
+        }
+        const retryable = ["internal", "queue-full", "rate-limited"].includes(frame.code);
         const error = new TransportError(`The server refused: ${frame.message}`, retryable, {
           code: frame.code,
           ...(frame.id !== undefined && { messageId: frame.id }),
         });
-        const waiting = frame.id === undefined ? undefined : this.pending.get(frame.id);
         if (waiting) waiting.settle(error);
         else this.handleError(error);
         break;
@@ -337,6 +389,9 @@ export class WebSocketClient implements TransportAdapter {
   }
 
   private failPending(): void {
+    if (this.heldTimer) clearTimeout(this.heldTimer);
+    this.heldTimer = null;
+    this.held = []; // First, so that settling one does not send the next
     for (const { settle } of [...this.pending.values()]) {
       settle(new NetworkError("The connection closed before the server confirmed the message"));
     }
