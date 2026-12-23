@@ -8,7 +8,7 @@ Context and rules for AI coding agents (Cursor, GitHub Copilot, Codex, Windsurf,
 
 **Chatly** is a TypeScript chat SDK published to npm as [`chatly-sdk`](https://www.npmjs.com/package/chatly-sdk). It provides 1:1 and group messaging with client-side encryption, media attachments, a message queue with retry, WebSocket transport with reconnection, and pluggable storage adapters.
 
-**Status: 2.x is beta.** It has known security gaps (in released 2.x versions, group keys derived from the group ID and private keys persisted through the user store; in 2.x, no connection auth or server). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). Do not describe the SDK as "end-to-end encrypted" or "production-ready" anywhere until those issues are closed and an external review is done ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+**Status: 2.x is beta.** It has known security gaps (in released 2.x versions, group keys derived from the group ID and private keys persisted through the user store; in 2.x, no connection auth or server). They are tracked in the [roadmap issue #24](https://github.com/bharath-arch/chatly-sdk/issues/24) and the threat model in [`SECURITY.md`](SECURITY.md). 3.0 may be described as end-to-end encrypted, always together with the fact that no third party has audited it. Never call it "production-ready" or "audited" until [#22](https://github.com/bharath-arch/chatly-sdk/issues/22) is done.
 
 ### Tech stack
 - **Language**: TypeScript 5.9, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` ([`tsconfig.json`](tsconfig.json))

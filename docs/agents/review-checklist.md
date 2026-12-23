@@ -16,7 +16,7 @@ Work through EVERY item that applies to the changed files. For each, actually tr
 6. **Transport and server**: tokens never in URLs; incoming frames validated and size-limited; group membership checked before relaying; reconnect/queue logic does not duplicate or drop messages.
 7. **Async and state**: promises awaited, no unhandled rejections, event listeners removed on disconnect, queue/retry state consistent after failures, no races between reconnect and send.
 8. **Tests** (AGENTS.md §5.C): new behaviour and bug fixes have tests; bug fixes have a regression test; crypto changes include the round-trip / tamper / wrong-key / uniqueness tests; tests would fail if the behaviour were removed.
-9. **Docs honesty**: no "production-ready", "enterprise-grade" or "end-to-end encrypted" claims added; `SECURITY.md` updated if what is protected changed.
+9. **Docs honesty**: no "production-ready", "enterprise-grade" or "audited" claims. "End-to-end encrypted" is only for 3.0, and always together with the fact that no third party has audited it ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)); `SECURITY.md` updated if what is protected changed.
 10. **Generic correctness**: null/undefined/empty handling (note `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`), off-by-one, wrong comparison, unhandled exception paths, dead code introduced by the change.
 
 ## Reporting rules

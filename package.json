@@ -101,7 +101,7 @@
   ],
   "author": "",
   "license": "MIT",
-  "description": "Encrypted chat SDK with WhatsApp-style features (beta)",
+  "description": "End-to-end encrypted chat SDK with WhatsApp-style features (beta, not audited yet)",
   "dependencies": {
     "events": "^3.3.0",
     "ws": "^8.23.4"

@@ -6,7 +6,7 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ## chatly-sdk 3.0.0-beta.1
 
-The first version of 3.0 to try out. It has not been reviewed by an outside expert, so do not use it where confidentiality matters, and expect changes before 3.0.0. Messages and keys saved with it may not be readable by later versions.
+The first version of 3.0 to try out. Messages and files are end-to-end encrypted, but no independent third party has audited this yet, so do not rely on it where a leak could seriously harm someone. Expect changes before 3.0.0. Messages and keys saved with it may not be readable by later versions.
 
 3.0 clients cannot exchange messages with 2.x clients. See the [migration guide](docs/migration-v2-to-v3.md).
 
