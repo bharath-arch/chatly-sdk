@@ -1,13 +1,15 @@
 # 🔐 Chatly SDK
 
-Encrypted chat SDK (beta) with WhatsApp-style features, event-driven architecture, and automatic reconnection.
+End-to-end encrypted chat SDK (beta) with WhatsApp-style features, event-driven architecture, and automatic reconnection.
 
-> [!WARNING]
-> **Beta: not yet safe for sensitive data.**
-> - **2.x, which `npm install chatly-sdk` gives you, has serious known problems:** anyone who knows a group's ID can read it, and private keys are stored on your server. They are fixed in 3.0.
-> - **3.0 is in beta**, and no outside expert has reviewed its encryption ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Until that has happened, do not treat messages as end-to-end encrypted.
+> [!IMPORTANT]
+> **Messages and files are end-to-end encrypted, but no independent third party has audited this yet** ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+> - They are encrypted on the sender's device, and only the recipients' devices have the keys. The server relays what it cannot read.
+> - The encryption is Olm and Megolm, from the open source library [vodozemac](https://github.com/matrix-org/vodozemac). How Chatly uses it is our own work, and that is what needs the audit.
+> - The server still sees who writes to whom and when. It also hands out keys and group members, so [verify contacts and confirm new members](#verify-contacts-and-group-members-v30).
+> - 3.0 is a beta. Do not rely on it yet where a leak could seriously harm someone.
 >
-> This page describes 3.0. Coming from 2.x? See the [migration guide](./docs/migration-v2-to-v3.md). See also the [threat model](./SECURITY.md#threat-model) and the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
+> **This is about 3.0** (`npm install chatly-sdk@beta`). **2.x, which `npm install chatly-sdk` gives you, is not safe:** anyone who knows a group's ID can read it, and private keys are stored on your server. See the [migration guide](./docs/migration-v2-to-v3.md), the [threat model](./SECURITY.md#threat-model) and the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
 You can find the sample project repository here: [Chatly SDK Sample Project](https://github.com/bharath-arch/chatly-sdk-demo.git)
 
@@ -18,7 +20,7 @@ You can find the sample project repository here: [Chatly SDK Sample Project](htt
 ## ✨ Features
 
 ### 🔐 Security
-- **Message Encryption** - Olm for 1:1 chats, Megolm for groups, AES-256-GCM for media (beta, see warning above)
+- **End-to-End Encryption** - Olm for 1:1 chats, Megolm for groups, AES-256-GCM for media (not audited yet, see above)
 - **Per-User Identity Keys** - Unique cryptographic identity
 - **Session-Based Encryption** - Encrypted 1:1 and group messaging
 - **Contact Verification** - Safety numbers that two people can compare
