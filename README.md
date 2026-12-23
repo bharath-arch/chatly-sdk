@@ -11,8 +11,7 @@ End-to-end encrypted chat SDK with WhatsApp-style features, event-driven archite
 >
 > **This is about 3.0. Versions 2.x and older are not safe:** anyone who knows a group's ID can read it, and private keys are stored on your server. See the [migration guide](./docs/migration-v2-to-v3.md), the [threat model](./SECURITY.md#threat-model) and the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/24). To report a vulnerability, see [SECURITY.md](./SECURITY.md).
 
-You can find the sample project repository here: [Chatly SDK Sample Project](https://github.com/bharath-arch/chatly-sdk-demo.git)
-
+**See it in a real app:** the [demo project](https://github.com/bharath-arch/chatly-sdk-demo) is a chat with a React client and a Node.js server, built with 3.x.
 
 [![npm version](https://img.shields.io/npm/v/chatly-sdk.svg)](https://www.npmjs.com/package/chatly-sdk)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
