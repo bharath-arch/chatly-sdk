@@ -23,7 +23,7 @@ This example demonstrates **group chat**:
 - Create a group with multiple members
 - All messages encrypted with group key
 - All members can send and receive
-- Encrypted group messaging (beta: the current group key is derived from the group ID, see [#4](https://github.com/bharath-arch/chatly-sdk/issues/4))
+- Encrypted group messaging with Megolm, using random keys
 
 ## Output
 

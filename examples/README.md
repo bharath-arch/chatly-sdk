@@ -86,7 +86,7 @@ npm start
 
 ## 💡 Key Concepts Demonstrated
 
-- ✅ **Message encryption** - All examples encrypt messages (beta)
+- ✅ **Message encryption** - All examples encrypt messages
 - ✅ **Message queue** - Automatic retry and offline support
 - ✅ **Event handling** - Real-time UI updates
 - ✅ **Database integration** - PostgreSQL and MongoDB

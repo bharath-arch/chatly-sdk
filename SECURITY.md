@@ -22,8 +22,8 @@ Issues that are already public are tracked on the [roadmap](https://github.com/b
 
 | Version | Status | Security fixes |
 |---|---|---|
-| 3.0.0-beta | For trying out | Yes, in the next beta |
-| 2.x | Beta | Best effort; the main fixes need breaking changes and are going into 3.0 |
+| 3.x | Current; not independently audited yet | Yes |
+| 2.x | Not safe, see [below](#current-state-of-2x) | No; update to 3.0 |
 | < 2.0 | Unsupported | No |
 
 ## Threat model
@@ -55,7 +55,7 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 - Denial of service against the server.
 - Applications built on Chatly that log or store decrypted content themselves.
 
-### Current state of 2.x (beta)
+### Current state of 2.x
 
 2.x **does not yet meet the goals above.** The known gaps:
 

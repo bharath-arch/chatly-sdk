@@ -81,7 +81,7 @@ export interface ChatSDKConfig {
 }
 
 /**
- * Main ChatSDK class - WhatsApp-style chat SDK (beta)
+ * Main ChatSDK class - WhatsApp-style chat SDK
  * Extends EventEmitter to provide event-driven architecture
  * 
  * Events:

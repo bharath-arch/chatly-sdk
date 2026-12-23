@@ -1,6 +1,6 @@
 {
   "name": "chatly-sdk",
-  "version": "3.0.0-beta.1",
+  "version": "3.0.0",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -101,7 +101,7 @@
   ],
   "author": "",
   "license": "MIT",
-  "description": "End-to-end encrypted chat SDK with WhatsApp-style features (beta, not audited yet)",
+  "description": "End-to-end encrypted chat SDK with WhatsApp-style features (not independently audited yet)",
   "dependencies": {
     "events": "^3.3.0",
     "ws": "^8.23.4"
