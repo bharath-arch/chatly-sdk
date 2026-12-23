@@ -322,7 +322,7 @@ Decrypt a media message in this group, as one of its members
 
 ### ChatSDK
 
-Main ChatSDK class - WhatsApp-style chat SDK (beta)
+Main ChatSDK class - WhatsApp-style chat SDK
 Extends EventEmitter to provide event-driven architecture
 
 Events:

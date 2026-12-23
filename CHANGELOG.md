@@ -4,6 +4,13 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ## Unreleased
 
+## chatly-sdk 3.0.0
+
+The same code as 3.0.0-beta.1, whose changes are listed below. Update from 2.x as soon as you can: 2.x has serious security problems.
+
+- Messages and files are end-to-end encrypted, but no independent third party has audited this yet ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Do not rely on it where a leak could seriously harm someone.
+- From this version on, later 3.x versions can read the messages and keys that it saves.
+
 ## chatly-sdk 3.0.0-beta.1
 
 The first version of 3.0 to try out. Messages and files are end-to-end encrypted, but no independent third party has audited this yet, so do not rely on it where a leak could seriously harm someone. Expect changes before 3.0.0. Messages and keys saved with it may not be readable by later versions.

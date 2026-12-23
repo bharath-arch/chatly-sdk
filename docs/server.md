@@ -3,7 +3,7 @@
 A WebSocket relay server for Node.js. It comes with [`chatly-sdk`](../README.md), as `chatly-sdk/server`. It delivers encrypted messages between signed-in users and keeps them until each recipient confirms them. It never has the keys to read them.
 
 > [!WARNING]
-> Beta. No independent third party has audited it yet.
+> No independent third party has audited it yet.
 
 ## Usage
 
