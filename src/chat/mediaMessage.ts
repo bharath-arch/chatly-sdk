@@ -36,7 +36,7 @@ export async function sealMedia(
     const uploaded = await storageProvider.upload(data, path, "application/octet-stream");
     attachment.storage = storageProvider.name as "local" | "s3";
     attachment.storageKey = uploaded.storageKey;
-    attachment.url = uploaded.url;
+    // Not `uploaded.url`: it can be a path on this device, and nothing needs it
     attachment.data = undefined; // Stored remotely instead
   }
   return { ciphertext, media: attachment };
@@ -56,7 +56,9 @@ export async function openMedia(
   const encrypted = await loadMedia(context.messageId, media, storageProvider);
   const { type, metadata, key } = content.media;
   const data = await decryptMedia(encrypted, key, context);
-  return { text: content.text, media: { ...media, type, metadata, data } };
+  // The rest of `media` was not encrypted, so a link in it could be anyone's
+  const { url: _url, ...rest } = media;
+  return { text: content.text, media: { ...rest, type, metadata, data } };
 }
 
 export async function loadMedia(

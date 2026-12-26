@@ -173,12 +173,17 @@ export class GroupMessenger {
     });
   }
 
-  /** Decrypt a group message for a member. Can be repeated. */
+  /**
+   * Decrypt a group message for a member. Can be repeated. `isMember` is asked before the
+   * first message with a new key: anyone can encrypt a key for this user, and a dishonest
+   * server would deliver it.
+   */
   async decrypt(
     userId: string,
     envelope: GroupEnvelope,
     ciphertext: string,
-    findMessage: FindMessage | undefined
+    findMessage: FindMessage | undefined,
+    isMember: (userId: string) => Promise<boolean>
   ): Promise<MessageContent> {
     const { senderId, groupId, id } = envelope;
     await loadVodozemac();
@@ -187,6 +192,9 @@ export class GroupMessenger {
       const name = inboundSecret(groupId, senderId, wire.sessionId);
       let record = await loadRecord<InboundRecord>(this.keyStore, userId, name);
       if (!record) {
+        if (senderId !== userId && !(await isMember(senderId))) {
+          throw new SessionError("The sender is not a member of this group", { groupId, messageId: id, senderId });
+        }
         await this.receiveKey(userId, envelope, wire, name, findMessage);
         record = await loadRecord<InboundRecord>(this.keyStore, userId, name);
       }

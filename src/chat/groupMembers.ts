@@ -52,6 +52,11 @@ export class GroupMembers {
     await this.locked(() => this.save(members));
   }
 
+  /** Whether someone was a member when this device last looked. */
+  async knows(memberId: string): Promise<boolean> {
+    return (await this.locked(() => this.load()))?.includes(memberId) ?? false;
+  }
+
   /** Compare with the last known members. Throws if the app refuses new ones. */
   async check(members: string[], options: GroupMembersOptions): Promise<void> {
     const change = this.compare(await this.locked(() => this.load()), members);
