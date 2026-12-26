@@ -116,8 +116,18 @@ export class GroupSession {
       user.id,
       this.envelopeOf(message),
       message.ciphertext,
-      this.options.findMessage
+      this.options.findMessage,
+      (senderId) => this.isMember(senderId, user.id)
     );
+  }
+
+  /** Now, or when this user last wrote: a message can arrive after its sender has left. */
+  private async isMember(senderId: string, userId: string): Promise<boolean> {
+    const includes = ({ members }: Group) => members.some(({ id }) => id === senderId);
+    if (includes(this.group)) return true;
+    const current = await this.options.findGroup?.(this.group.id);
+    if (current && includes(current)) return true;
+    return new GroupMembers(this.options.keyStore, userId, this.group.id).knows(senderId);
   }
 
   /** Read on every send, because someone may have joined or left since the last one. */

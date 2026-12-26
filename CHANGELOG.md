@@ -4,6 +4,19 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ## Unreleased
 
+## chatly-sdk 3.0.1
+
+Security fixes. **Update as soon as you can**, above all if a Node.js app that receives messages uses `LocalStorageProvider`. A test of 3.0.0 against dishonest contacts and servers found these. The encryption itself held, but still no independent third party has audited it ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+
+### Security
+
+- `LocalStorageProvider` refuses keys that lead outside its folder. The sender of a message chooses the key, and could make the receiving app open any file on the computer. The content was not sent back, but opening a device such as `/dev/zero` could crash the app.
+- The content of a decrypted message is checked. A contact with changed software could send something other than text, or details of a file that are not what their types promise. Such a message now fails with an `EncryptionError`.
+- A file whose MIME type does not match its media type, or is not in `SUPPORTED_MIME_TYPES`, is delivered as a `document` of type `application/octet-stream`. Before, a "picture" could be a web page, which runs scripts if an app opens it on its own origin. Slashes in file names become `_`.
+- A group message from someone who is not a member is refused. A dishonest server could deliver one. `SECURITY.md` says what this does not cover.
+- Malformed receipts are dropped. Before, the server delivered them again on every connection, and message IDs in them that were not text reached the message store.
+- `media.url` is no longer sent or returned. It told recipients and the server where `LocalStorageProvider` keeps files on the sender's disk, and the server could replace it.
+
 ## chatly-sdk 3.0.0
 
 The same code as 3.0.0-beta.1, whose changes are listed below. Update from 2.x as soon as you can: 2.x has serious security problems.

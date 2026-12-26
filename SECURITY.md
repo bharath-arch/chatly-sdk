@@ -84,7 +84,10 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 - Put rate limits and authorisation on your user and group endpoints.
 - Exchange keys through `chatly-sdk/server`, or let users publish only their own keys to your `KeyDirectoryAdapter`, and rate-limit `claimKeys()`. Signatures stop a server from mixing keys of different users, but not from publishing a whole false identity. Only comparing safety numbers reveals that, so offer it in your app, and show which contacts are verified.
 - The `keyStore` also holds a copy of every 1:1 message, because Olm can decrypt each only once, and the keys of every group message. Forward secrecy protects messages captured on the way, not a device whose key store is opened.
+- Treat what a contact sends as untrusted, even though it is encrypted. The SDK checks its form, not its meaning: never insert text into a page as HTML, and offer files of type `application/octet-stream` as downloads.
+- A custom `StorageProvider` receives keys that the sender of a message chose. Refuse those that lead outside the place for chat files. With `S3StorageProvider`, give the app a bucket, or permissions, that cover only those.
 - Leave `readLegacyMessages` off unless you have 2.x history. Whoever obtained a 2.x private key, or knows a group ID, can forge messages in that format.
 - Set `confirmNewMembers`, or at least show `group:members-changed`, so that users notice when the server adds someone to a group.
+- The SDK refuses group messages from people who were never members, as far as this device knows. Together with a dishonest server, someone who was removed can still write with a key that members received earlier.
 - Check on your server who may add and remove group members, and that a sender is a member before relaying a group message.
 - Do not log decrypted message content or key material. The SDK's own log leaves both out, but the errors it throws and emits can contain text from your adapters.

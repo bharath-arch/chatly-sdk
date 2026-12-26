@@ -1,4 +1,5 @@
-import type { MediaMetadata, MediaType } from "../models/mediaTypes.js";
+import { MediaType, SUPPORTED_MIME_TYPES } from "../models/mediaTypes.js";
+import type { MediaMetadata } from "../models/mediaTypes.js";
 import type { Message } from "../models/message.js";
 import type { KeyStore } from "../keystore/adapters.js";
 import { EncryptionError } from "../utils/errors.js";
@@ -96,12 +97,71 @@ export function parsePayload(plaintext: Uint8Array, envelope: Envelope): Payload
   }
 }
 
+// Encryption shows who wrote the content, not that it is well-formed: a contact can run
+// changed software. Everything below checks what they sent.
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isAmount = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const isOptional = (value: unknown, check: (value: unknown) => boolean) => value == null || check(value);
+
+function malformed(messageId: string): EncryptionError {
+  return new EncryptionError("The content of the message is malformed", { messageId });
+}
+
+/** The type and details of a file, safe to show and to pass on as text. */
+function checkMedia({ type, metadata, key }: MediaContent["media"], messageId: string): MediaContent["media"] {
+  const { filename, mimeType, size, width, height, duration, thumbnail } = metadata;
+  if (
+    ![type, filename, mimeType, key.key, key.iv, key.hash].every(isText) ||
+    !isAmount(size) ||
+    ![width, height, duration].every((value) => isOptional(value, isAmount)) ||
+    !isOptional(thumbnail, isText)
+  ) {
+    throw malformed(messageId);
+  }
+  // A "picture" of type text/html or SVG could run a script if the app opens it. Whatever
+  // does not match its type is still delivered, as a file that browsers do not open.
+  const plainType = mimeType.split(";", 1)[0]!;
+  const isKnown =
+    Object.values(MediaType).includes(type) && SUPPORTED_MIME_TYPES[type].includes(plainType);
+  return {
+    type: isKnown ? type : MediaType.DOCUMENT,
+    metadata: {
+      ...metadata,
+      filename: filename.replace(/[/\\\0]/g, "_"), // Not a path, in case an app saves under it
+      mimeType: isKnown ? plainType : "application/octet-stream",
+    },
+    key,
+  };
+}
+
 /** System messages are handled inside the SDK, and must never be shown as a message. */
 export function userContent({ content, envelope }: Payload): MessageContent {
   if (content.type === "system") {
     throw new EncryptionError("This is not a user message", { messageId: envelope.id });
   }
-  return content;
+  if (!isText(content.text)) throw malformed(envelope.id);
+  if (content.type !== "media") return content;
+  if (!content.media?.metadata || !content.media.key) throw malformed(envelope.id);
+  return { ...content, media: checkMedia(content.media, envelope.id) };
+}
+
+/** The content of a system message of the expected kind. */
+export function systemContent<Kind extends SystemContent["kind"]>(
+  { content, envelope }: Payload,
+  kind: Kind
+): Extract<SystemContent, { kind: Kind }> {
+  if (content.type !== "system" || content.kind !== kind) {
+    throw new EncryptionError("This is another kind of message", { messageId: envelope.id });
+  }
+  const isValid =
+    content.kind === "receipt"
+      ? ["delivered", "read"].includes(content.status) &&
+        Array.isArray(content.messageIds) &&
+        content.messageIds.every(isText)
+      : [content.groupId, content.sessionId, content.sessionKey].every(isText);
+  if (!isValid) throw malformed(envelope.id);
+  return content as Extract<SystemContent, { kind: Kind }>;
 }
 
 export async function saveRecord(

@@ -15,6 +15,7 @@ import {
   parsePayload,
   RECORD_VERSION,
   saveRecord,
+  systemContent,
   userContent,
 } from "./messagePayload.js";
 import type { DirectEnvelope, MessageContent, Payload, SystemContent } from "./messagePayload.js";
@@ -109,12 +110,7 @@ export class OlmMessenger {
     await loadVodozemac();
     const userId = envelope.receiverId;
     await exclusively(this.keyStore, userId, () =>
-      this.decryptNew(userId, envelope, ciphertext, async ({ content }) => {
-        if (content.type !== "system" || content.kind !== kind) {
-          throw new EncryptionError("This is another kind of message", { messageId: envelope.id });
-        }
-        await keep(content as Extract<SystemContent, { kind: Kind }>);
-      })
+      this.decryptNew(userId, envelope, ciphertext, async (payload) => keep(systemContent(payload, kind)))
     );
   }
 
@@ -179,7 +175,7 @@ export class OlmMessenger {
         });
       }
       const payload = await this.decryptNew(userId, envelope, ciphertext, async (payload) => {
-        userContent(payload); // Refuses a system message before it is used up
+        userContent(payload); // Refuses a system or malformed message before it is used up
         await this.archive(userId, envelope, ciphertext, payload);
       });
       return userContent(payload);

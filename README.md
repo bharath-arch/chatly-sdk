@@ -319,6 +319,8 @@ Send encrypted images, audio, video, and documents.
 | **Video** | MP4, WebM, OGG | 100 MB |
 | **Documents** | PDF, DOC, DOCX, XLS, XLSX, TXT | 100 MB |
 
+Recipients get any other type as a `document` of type `application/octet-stream`, because a web page or an SVG could run a script in your app.
+
 ### Sending Media
 
 ```typescript

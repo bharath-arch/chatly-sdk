@@ -193,6 +193,9 @@ deleteSecret(userId, name): Promise<void>;
 
 ### LocalStorageProvider
 
+Keeps files in a folder on disk. Keys name files inside it: a key from a received message
+is chosen by its sender, so one that leads outside is refused with a `StorageError`.
+
 #### Implements
 
 - [`StorageProvider`](../chatly-sdk.md#storageprovider)
