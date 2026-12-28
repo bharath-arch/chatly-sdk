@@ -34,6 +34,7 @@ End-to-end encrypted chat SDK with WhatsApp-style features, event-driven archite
 
 ### 📹 Calls (experimental)
 - **1:1 Audio and Video** - Directly between two browsers, or through a TURN server
+- **Group Calls** - Through a LiveKit server that cannot see or hear them, with active speaker and pinning
 - **Screen Sharing** - Next to the camera, by both people at once
 - **Ringing** - In every open tab, with missed calls. See the [guide](./docs/calls.md)
 
@@ -105,6 +106,7 @@ npm install chatly-sdk
 |---|---|---|
 | `chatly-sdk` | Everything for the app, except the parts below | Node.js 22+, Chrome, Firefox |
 | `chatly-sdk/calls` | [Audio and video calls](./docs/calls.md) with screen sharing (experimental) | Chrome, Firefox |
+| `chatly-sdk/calls/livekit` | [Group calls](./docs/calls.md#group-calls) through LiveKit (experimental) | Chrome, Firefox |
 | `chatly-sdk/node` | `EncryptedFileKeyStore`, `LocalStorageProvider` | Node.js 22+ |
 | `chatly-sdk/server` | [`ChatServer`](./docs/server.md), the relay server | Node.js 22+ |
 | `chatly-sdk/server/redis` | Connects several servers; also run `npm install redis` | Node.js 22+ |
@@ -665,7 +667,7 @@ It has [rate limits](./docs/server.md#rate-limits), can [run on several servers]
 
 ## 📹 Calls
 
-1:1 audio and video calls with screen sharing are a separate import. They are **experimental**, and like the rest, no independent third party has audited them ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
+Audio and video calls with screen sharing, 1:1 and in groups, are a separate import. They are **experimental**, and like the rest, no independent third party has audited them ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)).
 
 ```typescript
 import { serverIceServers } from 'chatly-sdk';
@@ -682,7 +684,7 @@ const call = await calls.call(contact.id, { video: true });
 await call.local.turnOnCamera();
 ```
 
-The [guide](./docs/calls.md) shows how to display videos, share a screen, choose devices and set up a TURN server. [Example 09](./examples/09-video-call) is a small app to try.
+The [guide](./docs/calls.md) shows how to display videos, share a screen, choose devices, make group calls and set up the servers. [Example 09](./examples/09-video-call) is a small app to try.
 
 ---
 

@@ -1,6 +1,6 @@
 # Calls
 
-1:1 audio and video calls with screen sharing, for Chrome and Firefox.
+Audio and video calls with screen sharing, between two people or in a group, for Chrome and Firefox.
 
 > [!WARNING]
 > Calls are **experimental**. The API can change in a minor version, and no independent third party has audited them. What they protect, and what others can still see, is in [SECURITY.md](../SECURITY.md#calls-experimental).
@@ -27,6 +27,7 @@ The page must be served over HTTPS, or from `localhost`. For calls between diffe
 | `relayOnly` | Send everything through TURN, so that the other person does not see the user's IP address. Without a TURN server, calls fail | `false` |
 | `allowCall(contactId)` | Whether someone may call. If not, the caller hears nothing and gives up | Everyone may |
 | `ringTimeout` | How long to call, in ms | 45 seconds |
+| `mediaServer`, `groupCalls` | For [group calls](#group-calls) | None: no group calls |
 
 Before the user signs out, call `await calls.close()`.
 
@@ -130,6 +131,98 @@ call.screen.on('change', () => updateShareButton(call.screen.isOn));
 - Phones cannot share a screen from a browser, but can watch one.
 - Sound is shared in Chrome and Edge on computers only. `call.screen.hasAudio` says whether it is.
 
+## Group calls
+
+They go through a media server, [LiveKit](https://livekit.io), which cannot see or hear them. [The server guide](./server.md#group-calls) shows how to run one.
+
+```typescript
+import { serverGroupCalls, serverIceServers } from 'chatly-sdk';
+import { CallManager } from 'chatly-sdk/calls';
+import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
+
+const calls = new CallManager(sdk, {
+  iceServers: serverIceServers(transport),
+  mediaServer: new LiveKitMediaServer(),
+  groupCalls: serverGroupCalls(transport),
+});
+
+// Joins the call of the group, or starts one
+const groupCall = await calls.joinGroupCall(groupId);
+await groupCall.local.turnOnMicrophone();
+await groupCall.local.turnOnCamera();
+groupCall.leave();
+```
+
+`local` and `screen` work as in 1:1 calls. A user can be in one call at a time, of either kind.
+
+### Who is in the call
+
+```typescript
+const groupCall = calls.activeGroupCall!;
+
+groupCall.on('participants', () => {
+  for (const { userId, streams, media } of groupCall.participants) {
+    showTile(userId, streams.camera, { isVisible: media.camera, isMuted: !media.microphone });
+  }
+});
+groupCall.on('participant', (participant) => updateTile(participant)); // Something about one of them changed
+groupCall.on('state', (state) => {
+  if (state === 'ended') showEnded(groupCall.endReason); // left, replaced, removed or failed
+});
+groupCall.on('unreachable', (userId, error) => showHint(`${userId} cannot hear you`, error));
+```
+
+- A participant has `userId`, `streams`, `media`, `isSpeaking`, `connection` (`good`, `poor` or `lost`) and `hasKey`. Until `hasKey` is true, usually for less than a second, they are silent and black.
+- Every participant needs an `<audio>` element for `streams.microphone`.
+- `replaced` means that the user joined from another tab.
+- `unreachable` comes with an `IdentityChangedError` if someone has new keys. They hear the user after `sdk.trustNewIdentity(userId)`.
+
+### Show that there is a call
+
+```typescript
+calls.on('group-call', ({ groupId, participants }) => {
+  showJoinButton(groupId, participants.length > 0);
+});
+// When the app starts
+for (const { id } of await sdk.listGroups()) await calls.groupCallParticipants(id);
+```
+
+Group calls do not ring by themselves. The event comes when a member starts one, and while it goes on when someone comes or goes.
+
+### Large calls
+
+Tell the call which videos the app shows, and how large. This matters more than anything else for calls with many people:
+
+```typescript
+const groupCall = calls.activeGroupCall!;
+
+groupCall.setQuality(userId, 'camera', 'low'); // A small tile. Or 'high', or 'off' if it is not visible
+groupCall.on('speaker', (participant) => showLarge(participant));
+groupCall.pin({ userId, source: 'screen' }); // Always in high quality, until it ends or pin(undefined)
+```
+
+Everyone sends their key to everyone else whenever someone comes or goes. We measured until all keys had arrived, with the limits of the server in place and all people on one computer:
+
+| People | One more comes | Someone leaves | All join in the same second |
+|---|---|---|---|
+| 10 | 0.5 s | 0.4 s | 1 s |
+| 25 | 0.9 s | 0.8 s | 6 s |
+| 50 | 2.7 s | 1.9 s | 36 s |
+
+Up to about 25 people work well, and up to about 50 if they do not all come at once. The picture and sound of more than three people were not measured. `node scripts/measure-group-calls.mjs` repeats the measurement.
+
+### Strict Content Security Policy
+
+Encryption runs in a worker that is made from a `blob:` address. If your policy does not allow `worker-src blob:`, serve the file `chatly-sdk/calls/livekit-worker` yourself:
+
+```typescript
+import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
+
+new LiveKitMediaServer({ createWorker: () => new Worker('/chatly/livekit-worker.js') });
+```
+
+It must come from the same version of the package.
+
 ## Not possible yet
 
-Group calls, recording, captions and other meeting features are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
+Recording, captions and other meeting features are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
