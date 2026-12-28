@@ -54,7 +54,7 @@ export default tseslint.config(
   },
   {
     files: ['**/*.cjs', '**/*.mjs', 'scripts/**'],
-    languageOptions: { globals: { module: 'writable', require: 'readonly', process: 'readonly', console: 'readonly' } },
+    languageOptions: { globals: { module: 'writable', require: 'readonly', process: 'readonly', console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' } },
   },
   {
     files: ['**/test/**/*.ts'],

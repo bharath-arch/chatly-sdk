@@ -132,6 +132,15 @@ async function check(name) {
     const open = async (context, user, query = '') => {
       const page = await context.newPage();
       page.on('pageerror', (error) => problems.push(String(error)));
+      // Playwright waits forever for a promise in the page. Say which one it is instead
+      const evaluate = page.evaluate.bind(page);
+      page.evaluate = (code, ...rest) => {
+        let timer;
+        const late = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 30_000);
+        });
+        return Promise.race([evaluate(code, ...rest), late]).finally(() => clearTimeout(timer));
+      };
       await page.goto(`http://127.0.0.1:${web.address().port}/?port=${server.port}${query}`);
       await page.waitForFunction('window.ready');
       return { page, id: await page.evaluate((user) => start(user), user) };
@@ -161,6 +170,7 @@ async function check(name) {
     }
 
     // Switching the camera, muting, and turning the camera off, as the other side sees it
+    await a.bringToFront(); // Firefox lists devices only for a page that the user looks at
     const cameras = await a.evaluate(async () => (await media.listDevices()).cameras.map(({ deviceId }) => deviceId));
     await a.evaluate((deviceId) => call.local.useCamera({ deviceId, width: 640, height: 480 }), cameras.at(-1));
     await until(b, `document.querySelector('video').videoWidth === 640`);
