@@ -1,13 +1,16 @@
 // Two people call each other in real browsers, through the real server, with fake cameras.
 // Install the browsers first: npx playwright install chromium firefox
 //
+// With coturn installed (apt install coturn), one call also goes through a TURN server.
+//
 //   node scripts/check-calls.mjs [chromium|firefox ...]
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import * as playwright from 'playwright';
 import { InMemoryKeyDirectory } from '../dist/index.js';
-import { ChatServer } from '../dist/server/index.js';
+import { ChatServer, createTurnServer } from '../dist/server/index.js';
 
 const root = join(import.meta.dirname, '..');
 const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
@@ -31,7 +34,9 @@ Object.assign(window, {
     localStorage.setItem('user', JSON.stringify(user));
     await chat.setCurrentUser(user);
     await chat.publishKeys();
-    window.calls = new CallManager(chat);
+    window.calls = new CallManager(chat, {
+      iceServers: sdk.serverIceServers(transport), relayOnly: new URLSearchParams(location.search).has('relay'),
+    });
     calls.on('incoming', (call) => { incoming.push(call); window.call = call; });
     calls.on('missed', (call) => missed.push(call));
     return user.id;
@@ -48,6 +53,14 @@ Object.assign(window, {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error('No picture from ' + source);
+  },
+  /** What kind of address this side of the connection uses: "relay" is a TURN server */
+  async route() {
+    const report = await call.connection.peer.getStats();
+    const all = [...report.values()];
+    const pair = report.get(all.find(({ type }) => type === 'transport')?.selectedCandidatePairId)
+      ?? all.find(({ type, selected }) => type === 'candidate-pair' && selected);
+    return report.get(pair.localCandidateId).candidateType;
   },
   /** Whether sound arrives that is not silence. Machines without speakers cannot play it, so this asks WebRTC */
   async hears() {
@@ -79,6 +92,15 @@ const web = createServer((request, response) => {
 });
 await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
 
+const TURN = { port: 34780, secret: 'only for this check' };
+const hasTurn = !spawnSync('turnserver', ['--version']).error;
+if (!hasTurn && process.env.CI) throw new Error('coturn is not installed');
+const turn = hasTurn && spawn('turnserver', [
+  '-n', '--use-auth-secret', `--static-auth-secret=${TURN.secret}`, '--realm=example.com', `--listening-port=${TURN.port}`,
+  '--listening-ip=127.0.0.1', '--relay-ip=127.0.0.1', '--allow-loopback-peers', '--no-tls', '--no-dtls', '--no-cli',
+  '--min-port=50000', '--max-port=50100', '--log-file=stdout', '--pidfile=/tmp/chatly-turn.pid', '--userdb=/tmp/chatly-turn.db',
+], { stdio: 'ignore' });
+
 const OPTIONS = {
   chromium: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] },
   firefox: {
@@ -99,15 +121,16 @@ function equal(actual, expected, what) {
 async function check(name) {
   const server = await ChatServer.start({
     port: 0, host: '127.0.0.1', keyDirectory: new InMemoryKeyDirectory(), authenticate: (token) => ({ userId: token }),
+    getIceServers: () => (hasTurn ? [createTurnServer({ urls: `turn:127.0.0.1:${TURN.port}?transport=udp`, secret: TURN.secret })] : []),
   });
   const executablePath = process.env[`${name.toUpperCase()}_PATH`];
   const browser = await playwright[name].launch({ ...OPTIONS[name], ...(executablePath && { executablePath }) });
   try {
     const problems = [];
-    const open = async (context, user) => {
+    const open = async (context, user, query = '') => {
       const page = await context.newPage();
       page.on('pageerror', (error) => problems.push(String(error)));
-      await page.goto(`http://127.0.0.1:${web.address().port}/?port=${server.port}`);
+      await page.goto(`http://127.0.0.1:${web.address().port}/?port=${server.port}${query}`);
       await page.waitForFunction('window.ready');
       return { page, id: await page.evaluate((user) => start(user), user) };
     };
@@ -140,8 +163,21 @@ async function check(name) {
     await a.evaluate(() => call.end());
     await until(b, 'call.state === "ended"');
     equal(await b.evaluate(() => [call.endReason, missed.length]), ['hung-up', 0], 'end');
+
+    if (hasTurn) {
+      const [{ page: c }, { page: d, id }] = [
+        await open(await browser.newContext(), 'carol', '&relay'), await open(await browser.newContext(), 'dave'),
+      ];
+      await c.evaluate(async (id) => { window.call = await calls.call(id); }, id);
+      await until(d, 'incoming.length === 1');
+      await d.evaluate(() => call.accept());
+      await Promise.all([c, d].map((page) => until(page, 'call.state === "connected"')));
+      equal(await c.evaluate(() => route()), 'relay', 'way of a call that may only use a relay');
+      await d.evaluate(() => call.end());
+      await until(c, 'call.endReason === "hung-up"');
+    }
     equal(problems, [], 'errors in the page');
-    console.log(`OK: calls in ${name} ${browser.version()}`);
+    console.log(`OK: calls in ${name} ${browser.version()}${hasTurn ? ', also through a TURN server' : ''}`);
   } finally {
     await browser.close();
     await server.close();
@@ -152,4 +188,5 @@ try {
   for (const name of browsers) await check(name);
 } finally {
   web.close();
+  if (turn) turn.kill();
 }

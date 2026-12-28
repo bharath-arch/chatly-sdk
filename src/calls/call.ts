@@ -141,7 +141,6 @@ export class Call extends EventEmitter {
       },
       ended: () => this.finish("hung-up"),
     });
-    this.change("connecting");
   }
 
   /** @internal */

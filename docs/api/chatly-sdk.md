@@ -4802,6 +4802,29 @@ Split a 2.x user into its public profile and its private identity.
 
 ***
 
+<a id="servericeservers"></a>
+
+### serverIceServers()
+
+```ts
+function serverIceServers(client): () => Promise<RTCIceServer[]>;
+```
+
+Asks a `chatly-sdk/server` for STUN and TURN servers, over the connection of a
+`WebSocketClient`. Pass the result as `iceServers` to a `CallManager`.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `client` | `Pick`\<[`WebSocketClient`](#websocketclient), `"request"`\> |
+
+#### Returns
+
+() => `Promise`\<`RTCIceServer`[]\>
+
+***
+
 <a id="encodefiletobase64"></a>
 
 ### encodeFileToBase64()

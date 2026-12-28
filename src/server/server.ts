@@ -7,6 +7,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 import { Reconciler } from "./cluster.js";
 import type { Cluster } from "./cluster.js";
+import { IceService } from "./ice.js";
+import type { IceServer } from "./ice.js";
 import { KeyService, RequestRefused } from "./keys.js";
 import type { KeyDirectory } from "./keys.js";
 import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from "./limits.js";
@@ -18,7 +20,7 @@ import {
   InvalidFrame,
   parseClientFrame,
 } from "./protocol.js";
-import type { ClientFrame, ErrorCode, KeyRequest, RelayMessage, ServerFrame } from "./protocol.js";
+import type { ClientFrame, ErrorCode, RelayMessage, ServerFrame, ServerRequest } from "./protocol.js";
 import { InMemoryQueue, keyOf, QueueFullError, sizeOf } from "./queue.js";
 import type { MessageQueue } from "./queue.js";
 
@@ -55,6 +57,12 @@ export interface ChatServerOptions {
    * Without this, they need another way to exchange keys.
    */
   keyDirectory?: KeyDirectory;
+
+  /**
+   * The STUN and TURN servers that a user should use for calls, such as from
+   * `createTurnServer()`. Without this, calls work only where a direct connection does.
+   */
+  getIceServers?: (userId: string) => IceServer[] | Promise<IceServer[]>;
 
   /** Whether someone may write to someone else, for example for block lists. Default: yes. */
   canSend?: (senderId: string, receiverId: string) => Promise<boolean> | boolean;
@@ -125,6 +133,7 @@ export class ChatServer {
   private readonly watchers = new Map<string, Set<Connection>>();
   private readonly queue: MessageQueue;
   private readonly keys: KeyService | undefined;
+  private readonly ice: IceService | undefined;
   private readonly heartbeat: NodeJS.Timeout;
   /** Messages and bytes per user */
   private readonly sending: Buckets<[TokenBucket, TokenBucket]>;
@@ -158,6 +167,7 @@ export class ChatServer {
         this.tellKeysLow(userId);
         this.tellOthers(userId, "keys-low");
       });
+    this.ice = options.getIceServers && new IceService(options.getIceServers);
     const { cluster } = options;
     this.cluster = cluster;
     // Three missed renewals mean that the server is gone
@@ -190,6 +200,7 @@ export class ChatServer {
       this.sending.prune();
       this.connects.prune();
       this.keys?.prune();
+      this.ice?.prune();
     }, options.heartbeatInterval ?? 30_000);
     this.heartbeat.unref();
   }
@@ -449,11 +460,10 @@ export class ChatServer {
     connection: Connection,
     userId: string,
     id: string,
-    request: KeyRequest
+    request: ServerRequest
   ): Promise<void> {
     try {
-      if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
-      const result = await this.keys.handle(userId, request);
+      const result = await this.handleRequest(userId, request);
       this.send(connection, { type: "response", id, result: result ?? null });
     } catch (error) {
       if (!(error instanceof RequestRefused)) this.report(error);
@@ -467,6 +477,13 @@ export class ChatServer {
         error: { code, message, ...(retryAfter !== undefined && { retryAfter }) },
       });
     }
+  }
+
+  private async handleRequest(userId: string, request: ServerRequest): Promise<unknown> {
+    // Not an error: calls also work without, on many networks
+    if (request.action === "get-ice-servers") return this.ice?.handle(userId) ?? [];
+    if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
+    return this.keys.handle(userId, request);
   }
 
   private async relay(connection: Connection, userId: string, message: RelayMessage): Promise<void> {

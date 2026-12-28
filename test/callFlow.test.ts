@@ -473,6 +473,43 @@ describe('the connection', () => {
     expect(incoming.isAccepted).toBe(true);
   });
 
+  it('uses the STUN and TURN servers of the app, and asks once per call', async () => {
+    const iceServers = jest.fn(async () => [{ urls: 'turn:turn.example.com', username: 'u', credential: 'c' }]);
+    const { bob, alice, outgoing, incoming } = await ringing({ iceServers, relayOnly: true });
+    await incoming.accept();
+    await until(() => outgoing.isAccepted && FakePeer.all.length === 2);
+    expect(FakePeer.all[0]!.configuration).toMatchObject({ iceServers: await iceServers.mock.results[0]!.value, iceTransportPolicy: 'relay' });
+    expect(FakePeer.all[1]!.configuration).toMatchObject({ iceServers: [], iceTransportPolicy: 'all' });
+    expect(iceServers).toHaveBeenCalledTimes(1);
+    expect([alice.missed, bob.missed]).toEqual([[], []]);
+  });
+
+  it('tries a direct connection if the servers cannot be found', async () => {
+    const { incoming } = await ringing({ iceServers: async () => { throw new Error('offline'); } });
+    await incoming.accept();
+    expect(incoming.isAccepted).toBe(true);
+    expect(FakePeer.all[0]!.configuration).toMatchObject({ iceServers: [] });
+  });
+
+  it('never connects directly if only a relay is allowed', async () => {
+    const { incoming, outgoing } = await ringing({ iceServers: [{ urls: ['stun:stun.example.com'] }], relayOnly: true });
+    await expect(incoming.accept()).rejects.toThrow('The call ended');
+    expect(incoming.endReason).toBe('failed');
+    expect(FakePeer.all).toEqual([]);
+    await until(() => outgoing.state === 'ended');
+  });
+
+  it('is not made if the call ended while the servers were looked up', async () => {
+    let answer!: (servers: []) => void;
+    const { incoming } = await ringing({ iceServers: () => new Promise((resolve) => (answer = resolve)) });
+    const accepting = incoming.accept();
+    expect(incoming.state).toBe('connecting');
+    incoming.end();
+    answer([]);
+    await expect(accepting).rejects.toThrow('The call ended');
+    expect(FakePeer.all).toEqual([]);
+  });
+
   it('needs WebRTC', async () => {
     const { alice, bob } = await setUp();
     Object.assign(globalThis, { RTCPeerConnection: undefined });

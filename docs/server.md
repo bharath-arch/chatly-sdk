@@ -52,6 +52,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `authenticate(token)` | Return `{ userId, expiresAt? }`, or `undefined` to refuse | Required |
 | `getGroupMembers(groupId)` | Current member IDs, or `undefined` | Group messages are refused |
 | `keyDirectory` | Where users' public encryption keys are stored | Key requests are refused |
+| `getIceServers(userId)` | STUN and TURN servers for calls, see [below](#calls) | None |
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
 | `queue` | Where waiting messages are kept | In memory |
@@ -87,6 +88,51 @@ const sdk = new ChatSDK({ transport, keyDirectory: new ServerKeyDirectory(transp
 - Someone who keeps claiming one person's keys gets the reusable fallback key instead, so they cannot use up the keys that others need.
 
 The server stores public keys only. It could still hand out false ones: clients check that keys belong together, but only [comparing safety numbers](../README.md#verify-contacts-and-group-members-v30) shows who owns them.
+
+## Calls
+
+> [!NOTE]
+> Calls are in development, and not part of a release yet.
+
+In a 1:1 call, two browsers connect directly. Many networks do not allow that, so calls need a TURN server, which passes the encrypted media on and cannot hear or see it. [coturn](https://github.com/coturn/coturn) is one that you can run yourself:
+
+```ini
+# /etc/turnserver.conf
+listening-port=3478
+tls-listening-port=5349
+cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
+realm=turn.example.com
+use-auth-secret
+static-auth-secret=a-long-random-secret
+# Nobody may use it to reach your own network
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+```
+
+Open ports 3478 (UDP and TCP), 5349 (TCP) and 49152 to 65535 (UDP). The server gives every signed-in user a password that expires:
+
+```typescript
+import { ChatServer, createTurnServer } from 'chatly-sdk/server';
+
+const server = await ChatServer.start({
+  ...options,
+  getIceServers: () => [
+    createTurnServer({
+      urls: ['turn:turn.example.com:3478', 'turns:turn.example.com:5349?transport=tcp'],
+      secret: process.env.TURN_SECRET!, // The static-auth-secret. It never leaves the server
+    }),
+  ],
+});
+```
+
+- The password works for 12 hours. Set `lifetime`, in seconds, to change that; it must cover the longest call.
+- The user name for the TURN server is random, so its logs do not show who called.
+- A user can ask 20 times at once, and then every 10 seconds.
+- A TURN server carries all media of the calls that need it. Plan for about 2 to 4 Mbit/s for each video call, in each direction.
 
 ## Rate limits
 
