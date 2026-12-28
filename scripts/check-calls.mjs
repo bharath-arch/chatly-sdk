@@ -131,6 +131,15 @@ async function check(name) {
     const open = async (context, user, query = '') => {
       const page = await context.newPage();
       page.on('pageerror', (error) => problems.push(String(error)));
+      // Playwright waits forever for a promise in the page. Say which one it is instead
+      const evaluate = page.evaluate.bind(page);
+      page.evaluate = (code, ...rest) => {
+        let timer;
+        const late = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 30_000);
+        });
+        return Promise.race([evaluate(code, ...rest), late]).finally(() => clearTimeout(timer));
+      };
       await page.goto(`http://127.0.0.1:${web.address().port}/?port=${server.port}${query}`);
       await page.waitForFunction('window.ready');
       return { page, id: await page.evaluate((user) => start(user), user) };
