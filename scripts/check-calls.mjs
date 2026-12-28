@@ -17,7 +17,8 @@ const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 
 
 const PAGE = `
 import * as sdk from './src/index.ts';
-import { CallManager } from './src/calls/index.ts';
+import * as media from './src/calls/index.ts';
+const { CallManager } = media;
 const port = new URLSearchParams(location.search).get('port');
 const transport = new sdk.WebSocketClient('ws://127.0.0.1:' + port, { getToken: (id) => id });
 const chat = new sdk.ChatSDK({
@@ -27,7 +28,7 @@ const chat = new sdk.ChatSDK({
 });
 chat.on('error', () => {});
 Object.assign(window, {
-  chat, transport, incoming: [], missed: [],
+  chat, media, transport, incoming: [], missed: [],
   async start(name) {
     const saved = localStorage.getItem('user');
     const user = saved ? JSON.parse(saved) : await chat.createUser(name);
@@ -149,9 +150,7 @@ async function check(name) {
 
     for (const page of [a, b]) {
       await page.evaluate(async () => {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-        await call.connection.setTrack('microphone', stream.getAudioTracks()[0]);
-        await call.connection.setTrack('camera', stream.getVideoTracks()[0]);
+        await Promise.all([call.local.turnOnMicrophone(), call.local.turnOnCamera()]);
       });
     }
     for (const page of [a, b]) {
@@ -160,8 +159,22 @@ async function check(name) {
       equal(await page.evaluate(() => hears()), true, 'sound arrives');
     }
 
+    // Switching the camera, muting, and turning the camera off, as the other side sees it
+    const cameras = await a.evaluate(async () => (await media.listDevices()).cameras.map(({ deviceId }) => deviceId));
+    await a.evaluate((deviceId) => call.local.useCamera({ deviceId, width: 640, height: 480 }), cameras.at(-1));
+    await until(b, `document.querySelector('video').videoWidth === 640`);
+    await a.evaluate(() => Promise.all([call.local.mute(), call.local.turnOffCamera()]));
+    await until(b, '!call.remoteMedia.camera && !call.remoteMedia.microphone');
+    await a.evaluate(() => call.local.turnOnMicrophone());
+    await until(b, 'call.remoteMedia.microphone');
+    const reason = await a.evaluate(() => call.local.useMicrophone({ deviceId: 'missing' }).catch((error) => error.reason));
+    equal(reason, 'not-found', 'a microphone that does not exist');
+    equal(await a.evaluate(() => call.local.isMicrophoneOn), true, 'the old microphone stays on');
+
+    const microphone = await a.evaluateHandle(() => call.local.microphoneTrack);
     await a.evaluate(() => call.end());
     await until(b, 'call.state === "ended"');
+    equal(await microphone.evaluate(({ readyState }) => readyState), 'ended', 'microphone after the call');
     equal(await b.evaluate(() => [call.endReason, missed.length]), ['hung-up', 0], 'end');
 
     if (hasTurn) {

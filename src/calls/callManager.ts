@@ -5,6 +5,7 @@ import { ConfigError, SDKError, SessionError, ValidationError } from "../utils/e
 import { logger } from "../utils/logger.js";
 import { Call } from "./call.js";
 import type { CallEndReason } from "./call.js";
+import { LocalMedia } from "./localMedia.js";
 import type { CallSignal } from "./signals.js";
 import { TabChannel } from "./tabs.js";
 
@@ -26,6 +27,13 @@ export interface CallManagerOptions {
    * user's IP address. Calls fail if there is none. Default: false.
    */
   relayOnly?: boolean;
+}
+
+export interface CallOptions {
+  /** Tell the contact that this is a video call. Does not turn the camera on. Default: false */
+  video?: boolean;
+  /** Go on with the microphone and camera of a preview */
+  local?: LocalMedia;
 }
 
 /** A call that came while the user could not answer it. */
@@ -107,12 +115,14 @@ export class CallManager extends EventEmitter {
   }
 
   /** Call a contact. Resolves once the invite was sent, not when they answer. */
-  async call(contactId: string, options: { video?: boolean } = {}): Promise<Call> {
+  async call(contactId: string, options: CallOptions = {}): Promise<Call> {
     if (this.closed) throw new SessionError("This CallManager is closed");
     if (typeof RTCPeerConnection === "undefined") throw new ConfigError("Calls need WebRTC, which only browsers have");
     if (contactId === this.userId) throw new ValidationError("You cannot call yourself");
     if (this.activeCall) throw new SessionError("There is already a call", { callId: this.activeCall.id });
-    const call = this.create(generateUUID(), contactId, "outgoing", options.video ?? false);
+    const { video = false, local } = options;
+    local?.claim(); // Throws if it is in use, before anything starts
+    const call = this.create(generateUUID(), contactId, "outgoing", video, local);
     this.timeout(call, this.options.ringTimeout ?? RING_TIMEOUT, () => call.finish("no-answer", { action: "end" }));
     void this.findServers(call); // Already now, so that they are there when the contact accepts
     try {
@@ -144,8 +154,8 @@ export class CallManager extends EventEmitter {
     return direction === "incoming" && state === "ringing";
   }
 
-  private create(callId: string, contactId: string, direction: Call["direction"], video: boolean): Call {
-    const call: Call = new Call(callId, contactId, direction, video, {
+  private create(callId: string, contactId: string, direction: Call["direction"], video: boolean, local = new LocalMedia()): Call {
+    const call: Call = new Call(callId, contactId, direction, video, local, {
       accept: (accepted) => this.accept(accepted),
       ended: (ended, tell) => this.ended(ended, tell),
     });

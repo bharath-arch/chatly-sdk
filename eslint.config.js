@@ -50,7 +50,7 @@ export default tseslint.config(
   {
     // Parts of it run in the page
     files: ['scripts/check-browsers.mjs', 'scripts/check-calls.mjs'],
-    languageOptions: { globals: { URL: 'readonly', window: 'readonly', chat: 'readonly', start: 'readonly', events: 'readonly', received: 'readonly', groupStore: 'readonly', sdk: 'readonly', calls: 'readonly', call: 'readonly', missed: 'readonly', plays: 'readonly', hears: 'readonly', route: 'readonly', navigator: 'readonly' } },
+    languageOptions: { globals: { URL: 'readonly', window: 'readonly', chat: 'readonly', start: 'readonly', events: 'readonly', received: 'readonly', groupStore: 'readonly', sdk: 'readonly', calls: 'readonly', call: 'readonly', missed: 'readonly', plays: 'readonly', hears: 'readonly', route: 'readonly', media: 'readonly', document: 'readonly' } },
   },
   {
     files: ['**/*.cjs', '**/*.mjs', 'scripts/**'],

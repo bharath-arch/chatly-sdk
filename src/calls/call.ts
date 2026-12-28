@@ -1,7 +1,9 @@
 import { EventEmitter } from "events";
 import { SessionError } from "../utils/errors.js";
+import { logger } from "../utils/logger.js";
 import { CallConnection, NOTHING } from "./connection.js";
 import type { MediaState, RemoteStreams } from "./connection.js";
+import type { LocalMedia } from "./localMedia.js";
 import type { CallSignal } from "./signals.js";
 
 /**
@@ -47,7 +49,7 @@ export class Call extends EventEmitter {
   private current: CallState;
   private reason: CallEndReason | undefined;
   private connection: CallConnection | undefined;
-  private media: MediaState = { ...NOTHING };
+  private others: MediaState = { ...NOTHING };
 
   /** @internal */
   constructor(
@@ -56,6 +58,7 @@ export class Call extends EventEmitter {
     readonly direction: "outgoing" | "incoming",
     /** Whether the caller asked for a video call */
     readonly video: boolean,
+    private media: LocalMedia,
     private readonly handlers: CallHandlers
   ) {
     super();
@@ -82,6 +85,14 @@ export class Call extends EventEmitter {
 
   /** What the other person has turned on. */
   get remoteMedia(): Readonly<MediaState> {
+    return this.others;
+  }
+
+  /**
+   * The user's own microphone and camera. They are off until the app turns them on, which
+   * also works while it rings. Released when the call ends.
+   */
+  get local(): LocalMedia {
     return this.media;
   }
 
@@ -90,10 +101,15 @@ export class Call extends EventEmitter {
     return ["connecting", "connected", "reconnecting"].includes(this.current);
   }
 
-  /** Answer an incoming call. */
-  async accept(): Promise<void> {
+  /** Answer an incoming call. Pass `local` to go on with the devices of a preview. */
+  async accept(options: { local?: LocalMedia } = {}): Promise<void> {
     if (this.direction !== "incoming" || this.current !== "ringing") {
       throw new SessionError("Only an incoming call that is ringing can be accepted", { state: this.current });
+    }
+    if (options.local) {
+      options.local.claim();
+      this.media.stop();
+      this.media = options.local;
     }
     await this.handlers.accept(this);
   }
@@ -136,10 +152,14 @@ export class Call extends EventEmitter {
       connected: (isConnected) => this.change(isConnected ? "connected" : "reconnecting"),
       failed: () => this.finish("failed", { action: "end" }),
       remoteMedia: (state) => {
-        this.media = state;
+        this.others = state;
         this.emit("remote-media", state);
       },
       ended: () => this.finish("hung-up"),
+    });
+    const { connection } = this;
+    this.media.attach((source, track) => connection.setTrack(source, track)).catch((error) => {
+      logger.error("Could not send the microphone or camera", error);
     });
   }
 
@@ -154,6 +174,7 @@ export class Call extends EventEmitter {
     this.current = "ended";
     this.reason = reason;
     this.connection?.close(tell !== undefined);
+    this.media.stop();
     // First, because a listener could throw
     this.handlers.ended(this, tell);
     this.emit("state", "ended");

@@ -2,7 +2,14 @@
 export class FakeTrack {
   enabled = true;
   readyState = 'live';
-  constructor(readonly kind: string) {}
+  onended: (() => void) | null = null;
+  constructor(readonly kind: string, readonly constraints: Record<string, unknown> = {}) {}
+  stop() { this.readyState = 'ended'; }
+  /** What happens when it is unplugged */
+  unplug() {
+    this.stop();
+    this.onended?.();
+  }
 }
 class FakeStream {
   readonly tracks: FakeTrack[] = [];
@@ -87,4 +94,28 @@ export function installWebRTC() {
   FakePeer.all = [];
   FakePeer.network = true;
   Object.assign(globalThis, { RTCPeerConnection: FakePeer, MediaStream: FakeStream });
+}
+
+/** Cameras and microphones. `next` decides what the user or the browser does. */
+export function installDevices() {
+  const opened: FakeTrack[] = [];
+  const devices = {
+    opened,
+    next: async () => {},
+    listeners: new Set<() => void>(),
+    live: () => opened.filter(({ readyState }) => readyState === 'live'),
+  };
+  const mediaDevices = {
+    getUserMedia: async (constraints: { audio?: Record<string, unknown>; video?: Record<string, unknown> }) => {
+      await devices.next();
+      const track = new FakeTrack(constraints.audio ? 'audio' : 'video', constraints.audio ?? constraints.video);
+      opened.push(track);
+      return { getTracks: () => [track] };
+    },
+    enumerateDevices: async () => ['audioinput', 'videoinput', 'videoinput', 'audiooutput'].map((kind, i) => ({ kind, deviceId: String(i) })),
+    addEventListener: (_name: string, listener: () => void) => devices.listeners.add(listener),
+    removeEventListener: (_name: string, listener: () => void) => devices.listeners.delete(listener),
+  };
+  Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices }, configurable: true });
+  return devices;
 }
