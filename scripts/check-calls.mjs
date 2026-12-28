@@ -49,21 +49,20 @@ Object.assign(window, {
     }
     throw new Error('No picture from ' + source);
   },
-  /** How loud the microphone of the other person is */
+  /** Whether sound arrives that is not silence. Machines without speakers cannot play it, so this asks WebRTC */
   async hears() {
-    const audio = new Audio(); // Chrome decodes remote sound only for an element that plays it
+    const audio = new Audio(); // Browsers decode remote sound only for an element that plays it
     audio.srcObject = call.remoteStreams.microphone;
     await audio.play();
-    const context = new AudioContext();
-    const analyser = context.createAnalyser();
-    context.createMediaStreamSource(call.remoteStreams.microphone).connect(analyser);
-    const samples = new Float32Array(analyser.fftSize);
+    const [track] = call.remoteStreams.microphone.getAudioTracks();
+    let stats;
     for (let i = 0; i < 100; i++) {
-      analyser.getFloatTimeDomainData(samples);
-      if (samples.some((sample) => Math.abs(sample) > 0.01)) return true;
+      const report = await call.connection.peer.getReceivers().find((receiver) => receiver.track === track).getStats();
+      stats = [...report.values()].find(({ type }) => type === 'inbound-rtp');
+      if (stats?.totalAudioEnergy > 0) return true;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    return false;
+    throw new Error('Silence: ' + JSON.stringify({ stats, muted: track.muted, played: audio.currentTime }));
   },
 });
 window.ready = true;
