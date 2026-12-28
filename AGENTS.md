@@ -29,6 +29,7 @@ chatly-sdk/
 │   ├── index.ts              # ChatSDK class: the public entry point
 │   ├── node.ts, s3.ts        # Entry points for Node-only and AWS code
 │   ├── constants.ts          # Enums and defaults
+│   ├── calls/                # Audio and video calls, in development (docs/adr/0002-calls.md)
 │   ├── chat/                 # ChatSession (1:1), GroupSession, outbox, receipts, group members
 │   ├── crypto/               # Messengers, keys, safety numbers, media; legacy.ts reads 2.x messages
 │   │   └── vodozemac/        # Internal boundary around Olm/Megolm (index.ts); generated/ is build output

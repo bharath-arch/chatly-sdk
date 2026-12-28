@@ -74,32 +74,22 @@ export class ReceiptSender {
   }
 }
 
-/** Decrypt a receipt, and keep only what its sender may confirm. */
-export async function openReceipt(
-  message: Message,
+/** The user's messages that a receipt confirms. Leaves out what its sender may not confirm. */
+export async function readReceipt(
+  { messageIds }: ReceiptContent,
+  { senderId, timestamp }: Message,
   userId: string,
-  messenger: OlmMessenger,
   messages: MessageStoreAdapter,
   groups: GroupStoreAdapter
-): Promise<{ status: ReceiptStatus; receipts: MessageReceipt[] }> {
-  const { id, senderId, timestamp, ciphertext } = message;
+): Promise<MessageReceipt[]> {
   const receipts: MessageReceipt[] = [];
-  let status!: ReceiptStatus;
-  await messenger.receiveSystem(
-    { id, senderId, receiverId: userId, timestamp, type: "system" },
-    ciphertext,
-    "receipt",
-    async (content) => {
-      status = content.status;
-      for (const messageId of new Set(content.messageIds.slice(0, MAX_IDS))) {
-        const original = await messages.findById(messageId);
-        if (original?.senderId !== userId) continue;
-        const isRecipient = original.groupId
-          ? (await groups.findById(original.groupId))?.members.some((member) => member.id === senderId)
-          : original.receiverId === senderId;
-        if (isRecipient) receipts.push({ messageId, userId: senderId, timestamp: Number(timestamp) });
-      }
-    }
-  );
-  return { status, receipts };
+  for (const messageId of new Set(messageIds.slice(0, MAX_IDS))) {
+    const original = await messages.findById(messageId);
+    if (original?.senderId !== userId) continue;
+    const isRecipient = original.groupId
+      ? (await groups.findById(original.groupId))?.members.some((member) => member.id === senderId)
+      : original.receiverId === senderId;
+    if (isRecipient) receipts.push({ messageId, userId: senderId, timestamp: Number(timestamp) });
+  }
+  return receipts;
 }
