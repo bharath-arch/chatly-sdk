@@ -392,6 +392,28 @@ describe('hands and reactions', () => {
     expect(Buffer.concat(media.data).toString()).not.toMatch(/hand|raised/);
   });
 
+  it('arrive in the end, also if the media server lost them at first', async () => {
+    const { media, bob, calls } = await twoPeople();
+    media.losesData = true;
+    calls[1].raiseHand();
+    await pass(1);
+    expect(calls[0].raisedHands).toEqual([]);
+    media.losesData = false;
+    await pass(4);
+    expect(calls[0].raisedHands).toEqual([bob.id]);
+    media.losesData = true;
+    calls[1].lowerHand();
+    await pass(1);
+    media.losesData = false;
+    await pass(4);
+    expect(calls[0].raisedHands).toEqual([]);
+    // And nothing is sent anymore once everyone is gone
+    calls[1].leave();
+    const { length } = media.data;
+    await pass(10);
+    expect(media.data.length).toBe(length);
+  });
+
   it('show an emoji to everyone, but not too often', async () => {
     const { alice, calls, roomOf } = await twoPeople();
     const seen: Array<[string, string]> = [];
