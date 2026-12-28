@@ -402,6 +402,36 @@ Called when events may have been missed, such as after losing the connection
 
 ***
 
+<a id="iceserver"></a>
+
+### IceServer
+
+A STUN or TURN server, in the form that browsers take.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-urls"></a> `urls` | `string` \| `string`[] |
+| <a id="property-username"></a> `username?` | `string` |
+| <a id="property-credential"></a> `credential?` | `string` |
+
+***
+
+<a id="turnoptions"></a>
+
+### TurnOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-urls-1"></a> `urls` | `string` \| `string`[] | Such as `turn:turn.example.com:3478` and `turns:turn.example.com:5349` |
+| <a id="property-secret"></a> `secret` | `string` | The `static-auth-secret` of coturn. Never send it to clients |
+| <a id="property-lifetime"></a> `lifetime?` | `number` | How long the password works, in seconds. Must cover the longest call. Default: 12 hours |
+
+***
+
 <a id="keydirectory"></a>
 
 ### KeyDirectory
@@ -755,6 +785,7 @@ Who a token belongs to.
 | <a id="property-authenticate"></a> `authenticate` | (`token`) => \| [`Authenticated`](#authenticated) \| `Promise`\<[`Authenticated`](#authenticated) \| `undefined`\> \| `undefined` | Check a token and say who it belongs to. Return `undefined`, or throw, to refuse it. The token comes from the client's `getToken` option. |
 | <a id="property-getgroupmembers"></a> `getGroupMembers?` | (`groupId`) => `Promise`\<`string`[] \| `undefined`\> | The current members of a group, or `undefined` if it does not exist. Decides who may send to a group and who receives it. Without this, group messages are refused. |
 | <a id="property-keydirectory"></a> `keyDirectory?` | [`KeyDirectory`](#keydirectory) | Where users' public encryption keys are stored. Lets clients use `ServerKeyDirectory`. Without this, they need another way to exchange keys. |
+| <a id="property-geticeservers"></a> `getIceServers?` | (`userId`) => [`IceServer`](#iceserver)[] \| `Promise`\<[`IceServer`](#iceserver)[]\> | The STUN and TURN servers that a user should use for calls, such as from `createTurnServer()`. Without this, calls work only where a direct connection does. |
 | <a id="property-cansend"></a> `canSend?` | (`senderId`, `receiverId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may write to someone else, for example for block lists. Default: yes. |
 | <a id="property-canseepresence"></a> `canSeePresence?` | (`viewerId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may see if someone else is online. Default: no. |
 | <a id="property-queue"></a> `queue?` | [`MessageQueue`](#messagequeue) | Where messages wait for their recipients. Default: in memory, lost on restart. |
@@ -767,6 +798,38 @@ Who a token belongs to.
 | <a id="property-onerror"></a> `onError?` | (`error`) => `void` | Called when one of the functions above or the queue fails. Default: writes the type and location of the error, but not its text, which can contain user data. |
 
 ## Type Aliases
+
+<a id="serverrequest"></a>
+
+### ServerRequest
+
+```ts
+type ServerRequest = 
+  | KeyRequest
+  | {
+  action: "get-ice-servers";
+};
+```
+
+Requests that get a `response`.
+
+#### Union Members
+
+[`KeyRequest`](#keyrequest)
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "get-ice-servers";
+}
+```
+
+Which STUN and TURN servers to use for a call
+
+***
 
 <a id="keyrequest"></a>
 
@@ -796,7 +859,7 @@ type KeyRequest =
 };
 ```
 
-Requests that get a `response`. The last three are always about the sender's own keys.
+The last three are always about the sender's own keys.
 
 ***
 
@@ -826,7 +889,7 @@ type ClientFrame =
   | {
   type: "request";
   id: string;
-  request: KeyRequest;
+  request: ServerRequest;
 }
   | {
   type: "ping";
@@ -890,7 +953,7 @@ Replaces the users whose presence this connection follows
 {
   type: "request";
   id: string;
-  request: KeyRequest;
+  request: ServerRequest;
 }
 ```
 
@@ -1081,3 +1144,27 @@ The user should upload more one-time keys
   type: "pong";
 }
 ```
+
+## Functions
+
+<a id="createturnserver"></a>
+
+### createTurnServer()
+
+```ts
+function createTurnServer(__namedParameters): IceServer;
+```
+
+Makes a password for a TURN server that expires. Works with coturn and other servers that
+support `use-auth-secret`, which check it without asking anyone. The user name is random,
+so that the TURN server does not learn who is calling.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `__namedParameters` | [`TurnOptions`](#turnoptions) |
+
+#### Returns
+
+[`IceServer`](#iceserver)

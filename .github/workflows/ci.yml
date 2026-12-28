@@ -81,7 +81,9 @@ jobs:
       - name: Chat between two people in each browser
         run: node scripts/check-browsers.mjs chromium firefox
       - name: Call between two people in each browser
-        run: node scripts/check-calls.mjs chromium firefox
+        run: |
+          sudo apt-get install -y coturn
+          node scripts/check-calls.mjs chromium firefox
 
   audit:
     name: Known vulnerabilities

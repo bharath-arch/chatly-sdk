@@ -47,7 +47,13 @@ export interface ClaimedKeys {
   oneTimeKey?: SignedKey;
 }
 
-/** Requests that get a `response`. The last three are always about the sender's own keys. */
+/** Requests that get a `response`. */
+export type ServerRequest =
+  | KeyRequest
+  /** Which STUN and TURN servers to use for a call */
+  | { action: "get-ice-servers" };
+
+/** The last three are always about the sender's own keys. */
 export type KeyRequest =
   | { action: "get-keys"; userId: string }
   | { action: "claim-keys"; userId: string }
@@ -62,7 +68,7 @@ export type ClientFrame =
   | { type: "received"; id: string; senderId: string }
   /** Replaces the users whose presence this connection follows */
   | { type: "watch"; userIds: string[] }
-  | { type: "request"; id: string; request: KeyRequest }
+  | { type: "request"; id: string; request: ServerRequest }
   | { type: "ping" };
 
 export type ErrorCode = "invalid" | "forbidden" | "rate-limited" | "queue-full" | "internal";
@@ -158,7 +164,7 @@ export function parseClientFrame(text: string): ClientFrame {
   }
 }
 
-function parseRequest(id: string, value: unknown): KeyRequest {
+function parseRequest(id: string, value: unknown): ServerRequest {
   const invalid = () => new InvalidFrame("Invalid request", id);
   if (!isFields(value)) throw invalid();
   switch (value.action) {
@@ -181,6 +187,8 @@ function parseRequest(id: string, value: unknown): KeyRequest {
     }
     case "count-one-time-keys":
       return { action: "count-one-time-keys" };
+    case "get-ice-servers":
+      return { action: "get-ice-servers" };
     default:
       throw invalid();
   }

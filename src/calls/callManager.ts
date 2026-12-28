@@ -16,8 +16,16 @@ export interface CallManagerOptions {
   allowCall?: (contactId: string) => boolean | Promise<boolean>;
   /** How long to call before giving up, in ms. Default: 45 seconds. */
   ringTimeout?: number;
-  /** Settings for the connection, such as `iceServers` */
-  rtcConfiguration?: RTCConfiguration;
+  /**
+   * STUN and TURN servers, or a function that is asked for every call, such as
+   * `serverIceServers(transport)`. Without them, calls work only in the same network.
+   */
+  iceServers?: RTCIceServer[] | (() => RTCIceServer[] | Promise<RTCIceServer[]>);
+  /**
+   * Send everything through a TURN server, so that the other person does not see this
+   * user's IP address. Calls fail if there is none. Default: false.
+   */
+  relayOnly?: boolean;
 }
 
 /** A call that came while the user could not answer it. */
@@ -64,6 +72,7 @@ export class CallManager extends EventEmitter {
   private readonly invites = new Map<string, Invite>();
   /** The calls that ring or go on in this tab. At most one is not an incoming, ringing one */
   private readonly calls = new Set<Call>();
+  private readonly servers = new WeakMap<Call, Promise<RTCIceServer[]>>();
   private readonly timers = new Map<Call, ReturnType<typeof setTimeout>>();
   /** Signals are sent one after the other, per call */
   private readonly sending = new Map<string, Promise<void>>();
@@ -105,6 +114,7 @@ export class CallManager extends EventEmitter {
     if (this.activeCall) throw new SessionError("There is already a call", { callId: this.activeCall.id });
     const call = this.create(generateUUID(), contactId, "outgoing", options.video ?? false);
     this.timeout(call, this.options.ringTimeout ?? RING_TIMEOUT, () => call.finish("no-answer", { action: "end" }));
+    void this.findServers(call); // Already now, so that they are there when the contact accepts
     try {
       await this.send(contactId, call.id, { action: "invite", video: call.video });
     } catch (error) {
@@ -175,7 +185,8 @@ export class CallManager extends EventEmitter {
         return call.change("ringing");
       case "accept":
         if (!isCalling) return;
-        return this.connect(call, true);
+        void this.connect(call, true);
+        return;
       case "description":
       case "candidates":
       case "restart":
@@ -246,8 +257,10 @@ export class CallManager extends EventEmitter {
       this.forget(contactId, activeCall.id);
       activeCall.adopt(callId);
       this.tabs?.post({ kind: "answered", callId, missed: false });
-      this.sendOrFail(activeCall, { action: "accept" });
-      return this.connect(activeCall, false);
+      void this.connect(activeCall, false).then((isReady) => {
+        if (isReady) this.sendOrFail(activeCall, { action: "accept" });
+      });
+      return;
     }
     // They would not call again if the call was still going on for them
     activeCall?.finish("hung-up", { action: "end" });
@@ -259,8 +272,9 @@ export class CallManager extends EventEmitter {
 
   private async accept(call: Call): Promise<void> {
     if (this.activeCall) throw new SessionError("End the other call first", { callId: this.activeCall.id });
-    this.connect(call, false); // First, so that it is ready when the offer comes
     this.tabs?.post({ kind: "answered", callId: call.id, missed: false });
+    // First, so that it is ready when the offer comes
+    if (!(await this.connect(call, false))) throw new SessionError("The call ended", { reason: call.endReason });
     try {
       await this.send(call.contactId, call.id, { action: "accept" });
     } catch (error) {
@@ -269,17 +283,40 @@ export class CallManager extends EventEmitter {
     }
   }
 
-  private connect(call: Call, isCaller: boolean): void {
+  /** Returns whether the call is ready to exchange descriptions. Never throws. */
+  private async connect(call: Call, isCaller: boolean): Promise<boolean> {
     clearTimeout(this.timers.get(call));
+    call.change("connecting");
+    const iceServers = await this.findServers(call);
+    if (call.state === "ended") return false;
+    const { relayOnly = false } = this.options;
     try {
-      call.connect(isCaller, this.options.rtcConfiguration ?? {}, (signal) => {
+      if (relayOnly && !iceServers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/.test(url)))) {
+        throw new ConfigError("relayOnly needs a TURN server");
+      }
+      call.connect(isCaller, { iceServers, iceTransportPolicy: relayOnly ? "relay" : "all" }, (signal) => {
         // The connection goes on without the chat server, and gives up by itself
         this.send(call.contactId, call.id, signal).catch(() => {});
       });
+      return true;
     } catch (error) {
+      logger.error("Could not start a call connection", error);
       call.finish("failed", { action: "end" });
-      throw error;
+      return false;
     }
+  }
+
+  /** Asks once per call. Without servers, a direct connection may still work. */
+  private findServers(call: Call): Promise<RTCIceServer[]> {
+    const known = this.servers.get(call);
+    if (known) return known;
+    const { iceServers = [] } = this.options;
+    const servers = (async () => (typeof iceServers === "function" ? iceServers() : iceServers))().catch((error) => {
+      logger.warn("Could not get STUN and TURN servers", error);
+      return [];
+    });
+    this.servers.set(call, servers);
+    return servers;
   }
 
   private answeredElsewhere(callId: string, missed: boolean): void {
