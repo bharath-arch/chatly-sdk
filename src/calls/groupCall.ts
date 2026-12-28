@@ -6,6 +6,8 @@ import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
 import type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 import { GroupData } from "./groupData.js";
+import { Polls } from "./polls.js";
+import { Questions } from "./questions.js";
 import { GroupKeys } from "./groupKeys.js";
 import { isEmoji, parseGroupCallMessage } from "./groupMessages.js";
 import type { GroupCallMessage } from "./groupMessages.js";
@@ -83,6 +85,8 @@ export interface GroupCallHandlers {
 const CHECK_INTERVAL = 30_000;
 /** How often to say again what everyone must know, for those whom it did not reach */
 const REPEAT_INTERVAL = 3_000;
+/** And how many times, after something changed or someone came */
+const REPEATS = 5;
 /** At least this long between two reactions of the user */
 const REACTION_PAUSE = 250;
 /** Of someone else, no more than this many are shown in 5 seconds */
@@ -132,10 +136,13 @@ export class GroupCall extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | undefined;
   /** Whether there is something that the others must know. A lowered hand can get lost too */
   private hasState = false;
+  private repeats = 0;
   private repeating: ReturnType<typeof setInterval> | undefined;
 
   /** Shares the user's screen, once connected. */
   readonly screen = new ScreenShare();
+  readonly polls: Polls;
+  readonly questions: Questions;
 
   /** @internal */
   constructor(
@@ -146,6 +153,8 @@ export class GroupCall extends EventEmitter {
     private readonly handlers: GroupCallHandlers
   ) {
     super();
+    this.polls = new Polls(userId, () => this.sendState());
+    this.questions = new Questions(userId, () => this.sendState());
     this.keys = new GroupKeys({
       userId,
       send: (contactId, index, key) =>
@@ -319,7 +328,14 @@ export class GroupCall extends EventEmitter {
    * loses messages to people who are still connecting, and does not say so.
    */
   private sendState(): void {
+    this.repeats = REPEATS;
+    this.tellState();
+  }
+
+  private tellState(): void {
+    if (this.isOver()) return;
     if (this.hasState) this.tell({ type: "hand", raisedAt: this.hands.get(this.userId) ?? null });
+    for (const message of [...this.polls.messages(), ...this.questions.messages()]) this.tell(message);
   }
 
   private told(contactId: string, message: GroupCallMessage | undefined): void {
@@ -343,7 +359,14 @@ export class GroupCall extends EventEmitter {
         if (recent.length >= MAX_REACTIONS) return;
         this.reactions.set(contactId, [...recent, now]);
         this.emit("reaction", { userId: contactId, emoji: message.emoji } satisfies Reaction);
+        return;
       }
+      case "poll":
+      case "votes":
+        return this.polls.told(contactId, message);
+      case "question":
+      case "marks":
+        return this.questions.told(contactId, message);
     }
   }
 
@@ -415,7 +438,9 @@ export class GroupCall extends EventEmitter {
     this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
     this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
     this.repeating = setInterval(() => {
-      if (this.present.size > 0) this.sendState();
+      if (this.repeats === 0 || this.present.size === 0) return;
+      this.repeats--;
+      this.tellState();
     }, REPEAT_INTERVAL);
     this.check();
   }

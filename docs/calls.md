@@ -204,6 +204,27 @@ groupCall.on('reaction', ({ userId, emoji }) => showForAMoment(userId, emoji));
 
 They are end-to-end encrypted. Those who join later see which hands are raised, but no earlier reactions. The order of hands follows the clocks of the devices.
 
+### Polls and questions
+
+```typescript
+const groupCall = calls.activeGroupCall!;
+
+const pollId = groupCall.polls.create({ question: 'Lunch?', options: ['Pizza', 'Soup'] }); // Or isMultiple: true
+groupCall.polls.vote(pollId, 1); // Soup. Voting again replaces the vote, and [] takes it back
+groupCall.polls.close(pollId); // Only the one who started it can
+groupCall.polls.on('changed', () => showPolls(groupCall.polls.all));
+
+const questionId = groupCall.questions.ask('When do we ship?');
+groupCall.questions.on('changed', () => showQuestions(groupCall.questions.all)); // Most votes first
+// For questions of others: questions.upvote(questionId)
+groupCall.questions.markAnswered(questionId);
+```
+
+- **Votes are not secret from the others in the call.** `counts` shows only numbers, but the vote of each person reaches every device, so a changed app can show who voted for what. The server sees neither polls nor votes, only that something was sent.
+- Each person counts once, in polls and for questions. The one who closes a poll announces the final result, and could announce a wrong one. Until then every device counts by itself.
+- Everyone can mark a question as answered, and `answeredBy` says who did. If only hosts should, show the button to them only.
+- Nothing is saved. Polls and questions are gone when the call is over, and also for someone who leaves and comes back, unless the one who started them is still there. Save what you want to keep.
+
 ### Hosts
 
 [Your server decides](./server.md#group-calls) who is a host. There can be several.

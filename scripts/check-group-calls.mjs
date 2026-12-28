@@ -373,6 +373,12 @@ async function checkCall(open) {
     await c.evaluate(() => { window.reactions = []; call.on('reaction', ({ emoji }) => reactions.push(emoji)); });
     await b.evaluate(() => call.react('🎉'));
     await until(c, 'reactions.join() === "🎉"');
+    await a.evaluate(() => { call.polls.create({ question: 'Lunch?', options: ['Pizza', 'Soup'] }); call.questions.ask('When?'); });
+    for (const page of [b, c]) {
+      await until(page, 'call.polls.all.length === 1 && call.questions.all.length === 1');
+      await page.evaluate(() => { call.polls.vote(call.polls.all[0].id, 1); call.questions.upvote(call.questions.all[0].id); });
+    }
+    for (const page of pages) await until(page, 'call.polls.all[0].counts.join() === "0,2" && call.questions.all[0].upvotes === 2');
 
     // Carol is removed. She is put out, and the others go on
     members.set(group.id, ids.slice(0, 2));
