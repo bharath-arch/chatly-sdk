@@ -89,7 +89,7 @@ const bundle = await build({
 const web = createServer((request, response) => {
   const isScript = request.url === '/page.js';
   response.writeHead(200, { 'Content-Type': isScript ? 'text/javascript' : 'text/html' });
-  response.end(isScript ? bundle.outputFiles[0].text : '<!doctype html><link rel="icon" href="data:,"><script type="module" src="/page.js"></script>');
+  response.end(isScript ? bundle.outputFiles[0].text : '<!doctype html><title>Calls</title><link rel="icon" href="data:,"><script type="module" src="/page.js"></script>');
 });
 await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
 
@@ -103,7 +103,8 @@ const turn = hasTurn && spawn('turnserver', [
 ], { stdio: 'ignore' });
 
 const OPTIONS = {
-  chromium: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] },
+  chromium: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+    '--auto-select-desktop-capture-source=Calls'] },
   firefox: {
     firefoxUserPrefs: {
       'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true, 'media.autoplay.default': 0,
@@ -180,6 +181,38 @@ async function check(name) {
     const reason = await a.evaluate(() => call.local.useMicrophone({ deviceId: 'missing' }).catch((error) => error.reason));
     equal(reason, 'not-found', 'a microphone that does not exist');
     equal(await a.evaluate(() => call.local.isMicrophoneOn), true, 'the old microphone stays on');
+
+    // Both share a screen at the same time. That needs a click
+    for (const page of [a, b]) {
+      // Without a display, Firefox has no screen to choose, so it shares a drawing instead
+      if (name === 'firefox') {
+        await page.evaluate(() => {
+          navigator.mediaDevices.getDisplayMedia = async () => {
+            const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+            const context = canvas.getContext('2d');
+            setInterval(() => {
+              context.fillStyle = `hsl(${performance.now() / 10} 80% 50%)`;
+              context.fillRect(0, 0, 640, 360);
+            }, 50);
+            return canvas.captureStream();
+          };
+        });
+      }
+      await page.evaluate(() => {
+        const button = Object.assign(document.createElement('button'), { textContent: 'Share' });
+        button.onclick = () => call.screen.start().then(() => { window.shared = true; }, (error) => { window.shared = String(error); });
+        document.body.prepend(button);
+      });
+    }
+    await Promise.all([a, b].map((page) => page.click('button')));
+    for (const page of [a, b]) {
+      await until(page, 'window.shared');
+      equal(await page.evaluate(() => window.shared), true, 'sharing a screen');
+      await until(page, 'call.remoteMedia.screen');
+      if (!((await page.evaluate(() => plays('screen'))) > 0)) throw new Error('No screen');
+    }
+    await a.evaluate(() => call.screen.stop());
+    await until(b, '!call.remoteMedia.screen');
 
     const microphone = await a.evaluateHandle(() => call.local.microphoneTrack);
     await a.evaluate(() => call.end());

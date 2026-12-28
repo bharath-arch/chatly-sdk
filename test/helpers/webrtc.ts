@@ -3,6 +3,7 @@ export class FakeTrack {
   enabled = true;
   readyState = 'live';
   onended: (() => void) | null = null;
+  contentHint = '';
   constructor(readonly kind: string, readonly constraints: Record<string, unknown> = {}) {}
   stop() { this.readyState = 'ended'; }
   /** What happens when it is unplugged */
@@ -15,6 +16,8 @@ class FakeStream {
   readonly tracks: FakeTrack[] = [];
   addTrack(track: FakeTrack) { this.tracks.push(track); }
   getTracks() { return this.tracks; }
+  getAudioTracks() { return this.tracks.filter(({ kind }) => kind === 'audio'); }
+  getVideoTracks() { return this.tracks.filter(({ kind }) => kind === 'video'); }
 }
 class FakeTransceiver {
   readonly receiver: { track: FakeTrack };
@@ -102,6 +105,7 @@ export function installDevices() {
   const devices = {
     opened,
     next: async () => {},
+    hasScreenAudio: true,
     listeners: new Set<() => void>(),
     live: () => opened.filter(({ readyState }) => readyState === 'live'),
   };
@@ -111,6 +115,14 @@ export function installDevices() {
       const track = new FakeTrack(constraints.audio ? 'audio' : 'video', constraints.audio ?? constraints.video);
       opened.push(track);
       return { getTracks: () => [track] };
+    },
+    getDisplayMedia: async ({ audio, video }: { audio: Record<string, unknown> | false; video: Record<string, unknown> }) => {
+      await devices.next();
+      const stream = new FakeStream();
+      stream.addTrack(new FakeTrack('video', video));
+      if (audio && devices.hasScreenAudio) stream.addTrack(new FakeTrack('audio', audio));
+      opened.push(...stream.tracks);
+      return stream;
     },
     enumerateDevices: async () => ['audioinput', 'videoinput', 'videoinput', 'audiooutput'].map((kind, i) => ({ kind, deviceId: String(i) })),
     addEventListener: (_name: string, listener: () => void) => devices.listeners.add(listener),
