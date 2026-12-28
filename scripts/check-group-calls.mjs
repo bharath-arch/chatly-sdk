@@ -4,12 +4,12 @@
 //
 //   docker run --rm --network host livekit/livekit-server --dev --bind 0.0.0.0 --node-ip <IP address of this computer>
 //   LIVEKIT_URL=ws://127.0.0.1:7880 node scripts/check-group-calls.mjs [chromium|firefox ...]
-import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import * as playwright from 'playwright';
+import { LiveKitRooms } from '../dist/server/index.js';
 
 const root = join(import.meta.dirname, '..');
 const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
@@ -154,14 +154,8 @@ function equal(actual, expected, what) {
   }
 }
 
-/** A token as `livekit-server --dev` accepts it */
-function tokenFor(userId) {
-  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const content = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
-    iss: 'devkey', sub: userId, exp: Math.floor(Date.now() / 1000) + 60, video: { roomJoin: true, room: `check ${process.pid}` },
-  })}`;
-  return `${content}.${createHmac('sha256', 'secret').update(content).digest('base64url')}`;
-}
+// The key and secret of `livekit-server --dev`
+const rooms = LIVEKIT_URL && new LiveKitRooms({ url: LIVEKIT_URL, apiKey: 'devkey', apiSecret: 'secret' });
 
 async function checkWorker(page) {
   const [own, original] = ['/chatly.js', '/original.js'];
@@ -174,12 +168,13 @@ async function checkWorker(page) {
   equal(await heard({ receiveUrl: own, calledEncrypted: true, sayAgain: true }), false, 'unencrypted sound is heard later');
 }
 
-async function checkRoom(browser, open) {
+async function checkRoom(name, open) {
+  const roomName = `check ${name} ${process.pid}`;
   const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 20_000 }).catch(async () => {
     throw new Error(`Never happened: ${condition}. State: ${await page.evaluate(() => JSON.stringify({ events, people }))}`);
   });
   const join = (page, userId, key) =>
-    page.evaluate(([options, key]) => enter(options, key), [{ url: LIVEKIT_URL, token: tokenFor(userId), userId }, key]);
+    page.evaluate(([options, key]) => enter(options, key), [{ ...rooms.createAccess(roomName, userId), userId }, key]);
   const [a, b] = [await open(), await open()];
   await join(a, 'alice', 1);
   await a.evaluate(async () => {
@@ -218,6 +213,12 @@ async function checkRoom(browser, open) {
   await again.evaluate(() => room.leave());
   await until(b, 'events.includes("left alice")');
   equal(await a.evaluate(() => mic.readyState), 'live', 'the track belongs to the app');
+
+  equal(await rooms.participants(roomName), ['bob'], 'who the server sees');
+  await rooms.remove(roomName, 'bob');
+  await until(b, 'events.includes("ended removed")');
+  await rooms.remove(roomName, 'nobody');
+  equal(await rooms.participants('no such room'), [], 'people in a room that does not exist');
 }
 
 async function check(name) {
@@ -241,7 +242,7 @@ async function check(name) {
       return page;
     };
     await checkWorker(await open());
-    if (LIVEKIT_URL) await checkRoom(browser, open);
+    if (LIVEKIT_URL) await checkRoom(name, open);
     equal(problems, [], 'errors in the page');
     console.log(`OK: encryption of group calls in ${name} ${browser.version()}${LIVEKIT_URL ? ', also through LiveKit' : ''}`);
   } finally {

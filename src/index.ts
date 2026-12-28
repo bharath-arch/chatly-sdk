@@ -1137,6 +1137,7 @@ export * from "./transport/memoryTransport.js";
 export * from "./transport/websocketClient.js";
 export * from "./transport/serverKeyDirectory.js";
 export * from "./transport/serverIceServers.js";
+export * from "./transport/serverGroupCalls.js";
 export * from "./models/user.js";
 export * from "./models/deviceKeys.js";
 export type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";

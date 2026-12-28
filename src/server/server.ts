@@ -7,6 +7,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 import { Reconciler } from "./cluster.js";
 import type { Cluster } from "./cluster.js";
+import { GroupCallService } from "./groupCalls.js";
+import type { CallRooms } from "./groupCalls.js";
 import { IceService } from "./ice.js";
 import type { IceServer } from "./ice.js";
 import { KeyService, RequestRefused } from "./keys.js";
@@ -63,6 +65,12 @@ export interface ChatServerOptions {
    * `createTurnServer()`. Without this, calls work only where a direct connection does.
    */
   getIceServers?: (userId: string) => IceServer[] | Promise<IceServer[]>;
+
+  /**
+   * The media server for group calls, such as `LiveKitRooms`. Members of a group may join
+   * its call. Needs `getGroupMembers`. Without this, there are no group calls.
+   */
+  groupCalls?: CallRooms;
 
   /** Whether someone may write to someone else, for example for block lists. Default: yes. */
   canSend?: (senderId: string, receiverId: string) => Promise<boolean> | boolean;
@@ -134,6 +142,7 @@ export class ChatServer {
   private readonly queue: MessageQueue;
   private readonly keys: KeyService | undefined;
   private readonly ice: IceService | undefined;
+  private readonly groupCalls: GroupCallService | undefined;
   private readonly heartbeat: NodeJS.Timeout;
   /** Messages and bytes per user */
   private readonly sending: Buckets<[TokenBucket, TokenBucket]>;
@@ -168,7 +177,10 @@ export class ChatServer {
         this.tellOthers(userId, "keys-low");
       });
     this.ice = options.getIceServers && new IceService(options.getIceServers);
-    const { cluster } = options;
+    const { cluster, groupCalls, getGroupMembers } = options;
+    if (groupCalls && getGroupMembers) {
+      this.groupCalls = new GroupCallService(groupCalls, getGroupMembers, (error) => this.report(error));
+    }
     this.cluster = cluster;
     // Three missed renewals mean that the server is gone
     this.presenceTtl = 3 * (options.heartbeatInterval ?? 30_000);
@@ -201,12 +213,17 @@ export class ChatServer {
       this.connects.prune();
       this.keys?.prune();
       this.ice?.prune();
+      this.groupCalls?.prune();
+      this.groupCalls?.checkAll();
     }, options.heartbeatInterval ?? 30_000);
     this.heartbeat.unref();
   }
 
   /** Start a server. Rejects if it cannot listen. */
   static async start(options: ChatServerOptions): Promise<ChatServer> {
+    if (options.groupCalls && !options.getGroupMembers) {
+      throw new TypeError("groupCalls needs getGroupMembers, to know who may join");
+    }
     const { port, host, server, path } = options;
     if (typeof options.authenticate !== "function") {
       throw new TypeError("ChatServer needs an authenticate function");
@@ -267,6 +284,14 @@ export class ChatServer {
     }
   }
 
+  /**
+   * Put people out of the call of a group who are not members anymore. This happens every 30
+   * seconds by itself; call it after removing a member, to do it at once.
+   */
+  async checkGroupCall(groupId: string): Promise<void> {
+    await this.groupCalls?.check(groupId);
+  }
+
   async close(): Promise<void> {
     clearInterval(this.heartbeat);
     const closed = new Promise<void>((resolve) => this.wss.close(() => resolve()));
@@ -276,6 +301,7 @@ export class ChatServer {
     }, 2000);
     await closed;
     clearTimeout(force);
+    await this.groupCalls?.idle();
     await Promise.all([this.userChannels, this.presenceChannels, this.memberships].map((r) => r.idle()));
   }
 
@@ -482,6 +508,10 @@ export class ChatServer {
   private async handleRequest(userId: string, request: ServerRequest): Promise<unknown> {
     // Not an error: calls also work without, on many networks
     if (request.action === "get-ice-servers") return this.ice?.handle(userId) ?? [];
+    if (request.action === "join-group-call" || request.action === "get-group-call") {
+      if (!this.groupCalls) throw new RequestRefused("invalid", "This server has no group calls");
+      return this.groupCalls.handle(userId, request);
+    }
     if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
     return this.keys.handle(userId, request);
   }
