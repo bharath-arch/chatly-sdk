@@ -105,12 +105,8 @@ Object.assign(window, {
   },
   /** Whether sound of someone can be heard within some seconds */
   async hears(id, seconds) {
-    const context = new AudioContext();
-    const analyser = context.createAnalyser();
-    const track = people[id].tracks.microphone;
-    const element = play(track);
-    const receiver = room.room.engine.pcManager.subscriber.getReceivers?.().find((one) => one.track === track)
-      ?? room.room.engine.pcManager.subscriber._pc.getReceivers().find((one) => one.track === track);
+    const { receiver, mediaStreamTrack } = room.room.remoteParticipants.get(id).getTrackPublication('microphone').track;
+    const element = play(mediaStreamTrack);
     const before = await energy(receiver);
     await wait(seconds * 1000);
     element.remove();

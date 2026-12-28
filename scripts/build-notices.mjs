@@ -20,6 +20,8 @@ const names = new Set(files.flatMap((file) => {
   return [inModules.split('/').slice(0, inModules.startsWith('@') ? 2 : 1).join('/')];
 }));
 
+names.add('@livekit/protocol'); // Compiled in, but not listed in the source maps
+
 const notices = [];
 for (const name of [...names].sort()) {
   const directory = [join(root, 'node_modules', name), join(root, 'node_modules/livekit-client/node_modules', name)].find(existsSync);
