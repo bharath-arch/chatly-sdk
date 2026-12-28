@@ -908,6 +908,8 @@ function listDevices(): Promise<Devices>;
 The devices of this computer. Before the user allowed a camera or microphone, browsers
 leave out the names, so ask again afterwards.
 
+Browsers can wait with the answer until the user looks at the page.
+
 #### Returns
 
 `Promise`\<[`Devices`](#devices)\>
