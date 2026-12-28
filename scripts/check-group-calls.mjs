@@ -177,7 +177,9 @@ async function checkWorker(page) {
 }
 
 async function checkRoom(browser, open) {
-  const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 20_000 });
+  const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 20_000 }).catch(async () => {
+    throw new Error(`Never happened: ${condition}. State: ${await page.evaluate(() => JSON.stringify({ events, people }))}`);
+  });
   const join = (page, userId, key) =>
     page.evaluate(([options, key]) => enter(options, key), [{ url: LIVEKIT_URL, token: tokenFor(userId), userId }, key]);
   const [a, b] = [await open(), await open()];

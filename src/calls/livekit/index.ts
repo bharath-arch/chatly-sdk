@@ -114,6 +114,7 @@ class LiveKitRoom implements MediaRoom {
       .on(RoomEvent.ParticipantDisconnected, ({ identity }) => handlers.left(identity))
       .on(RoomEvent.TrackSubscribed, (_track, _publication, participant) => changed(participant))
       .on(RoomEvent.TrackUnsubscribed, (_track, _publication, participant) => changed(participant))
+      .on(RoomEvent.TrackUnpublished, (_publication, participant) => changed(participant))
       .on(RoomEvent.Reconnecting, () => handlers.connected(false))
       .on(RoomEvent.Reconnected, () => handlers.connected(true))
       .on(RoomEvent.Disconnected, (reason) => this.disconnected(reason));
