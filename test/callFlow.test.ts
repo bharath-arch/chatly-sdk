@@ -551,3 +551,80 @@ describe('the microphone and camera in a call', () => {
     expect(alice.calls.activeCall).toBeUndefined();
   });
 });
+
+describe('sharing a screen', () => {
+  const inCall = async () => {
+    const devices = installDevices();
+    FakePeer.network = true;
+    const all = await ringing();
+    await all.incoming.accept();
+    await until(() => all.outgoing.state === 'connected' && all.incoming.state === 'connected');
+    return { ...all, devices };
+  };
+
+  it('happens next to the camera, and the other side can tell them apart', async () => {
+    const { devices, outgoing, incoming } = await inCall();
+    await outgoing.local.turnOnCamera();
+    await outgoing.screen.start();
+    expect(incoming.remoteMedia).toEqual({ microphone: false, camera: true, screen: true, screenAudio: true });
+    const [, screen] = devices.opened;
+    expect(screen!.contentHint).toBe('detail');
+    await outgoing.screen.stop();
+    expect(incoming.remoteMedia).toEqual({ microphone: false, camera: true, screen: false, screenAudio: false });
+    expect(devices.live()).toEqual([devices.opened[0]]); // Only the camera
+    await outgoing.screen.start({ audio: false, content: 'motion' });
+    expect(outgoing.screen.hasAudio).toBe(false);
+    expect(devices.opened.at(-1)!.contentHint).toBe('motion');
+  });
+
+  it('stops with the button of the browser', async () => {
+    const { devices, outgoing, incoming } = await inCall();
+    const changed = jest.fn();
+    outgoing.screen.on('change', changed);
+    await outgoing.screen.start();
+    devices.opened[0]!.unplug();
+    await until(() => !incoming.remoteMedia.screen);
+    expect(outgoing.screen.isOn).toBe(false);
+    expect(devices.live()).toEqual([]); // The sound stops too
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it('works without sound where the browser has none', async () => {
+    const { devices, outgoing, incoming } = await inCall();
+    devices.hasScreenAudio = false;
+    await outgoing.screen.start();
+    expect(outgoing.screen.hasAudio).toBe(false);
+    expect(incoming.remoteMedia).toMatchObject({ screen: true, screenAudio: false });
+  });
+
+  it('says why it did not start, and can be tried again', async () => {
+    const { devices, outgoing } = await inCall();
+    devices.next = async () => { throw new DOMException('', 'NotAllowedError'); };
+    await expect(outgoing.screen.start()).rejects.toMatchObject({ reason: 'cancelled' });
+    devices.next = async () => {};
+    await outgoing.screen.start();
+    await expect(outgoing.screen.start()).rejects.toThrow('already');
+    delete (navigator.mediaDevices as Partial<MediaDevices>).getDisplayMedia; // A phone
+    await outgoing.screen.stop();
+    await expect(outgoing.screen.start()).rejects.toMatchObject({ reason: 'not-supported' });
+  });
+
+  it('ends with the call, also while the user still chooses', async () => {
+    const { devices, outgoing, incoming } = await inCall();
+    await incoming.screen.start();
+    let choose!: () => void;
+    devices.next = () => new Promise((resolve) => (choose = resolve));
+    const starting = outgoing.screen.start();
+    outgoing.end();
+    choose();
+    await expect(starting).rejects.toThrow('ended');
+    await until(() => incoming.state === 'ended');
+    expect(devices.live()).toEqual([]);
+  });
+
+  it('is not possible before the call was accepted', async () => {
+    installDevices();
+    const { outgoing } = await ringing();
+    await expect(outgoing.screen.start()).rejects.toThrow('accepted');
+  });
+});

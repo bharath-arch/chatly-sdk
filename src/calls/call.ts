@@ -3,7 +3,8 @@ import { SessionError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { CallConnection, NOTHING } from "./connection.js";
 import type { MediaState, RemoteStreams } from "./connection.js";
-import type { LocalMedia } from "./localMedia.js";
+import type { LocalMedia, SendTrack } from "./localMedia.js";
+import { ScreenShare } from "./screenShare.js";
 import type { CallSignal } from "./signals.js";
 
 /**
@@ -96,6 +97,9 @@ export class Call extends EventEmitter {
     return this.media;
   }
 
+  /** Shares the user's screen, once the call was accepted. */
+  readonly screen = new ScreenShare();
+
   /** Whether both agreed to the call, and it is not over. */
   get isAccepted(): boolean {
     return ["connecting", "connected", "reconnecting"].includes(this.current);
@@ -158,7 +162,9 @@ export class Call extends EventEmitter {
       ended: () => this.finish("hung-up"),
     });
     const { connection } = this;
-    this.media.attach((source, track) => connection.setTrack(source, track)).catch((error) => {
+    const sendTrack: SendTrack = (source, track) => connection.setTrack(source, track);
+    this.screen.attach(sendTrack);
+    this.media.attach(sendTrack).catch((error) => {
       logger.error("Could not send the microphone or camera", error);
     });
   }
@@ -175,6 +181,7 @@ export class Call extends EventEmitter {
     this.reason = reason;
     this.connection?.close(tell !== undefined);
     this.media.stop();
+    this.screen.end();
     // First, because a listener could throw
     this.handlers.ended(this, tell);
     this.emit("state", "ended");

@@ -7,3 +7,5 @@ export { LocalMedia } from "./localMedia.js";
 export type { DeviceOptions, LocalSource } from "./localMedia.js";
 export { listDevices, MediaError, onDevicesChanged } from "./media.js";
 export type { Devices, MediaErrorReason } from "./media.js";
+export { canShareScreen, ScreenShare } from "./screenShare.js";
+export type { ScreenShareOptions } from "./screenShare.js";
