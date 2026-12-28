@@ -26,6 +26,7 @@ import type { MediaSource } from "../connection.js";
 import { NOTHING } from "../connection.js";
 import { KEY_SLOTS } from "../mediaServer.js";
 import type { JoinRoomOptions, MediaRoom, MediaServer, RemoteMedia, RoomEndReason } from "../mediaServer.js";
+import { GuardedPeerConnection } from "./guardedPeerConnection.js";
 import workerCode from "./worker.js?inline";
 
 const SOURCES: Record<MediaSource, Track.Source> = {
@@ -97,6 +98,7 @@ class LiveKitRoom implements MediaRoom {
     private readonly options: JoinRoomOptions
   ) {
     const { handlers } = options;
+    GuardedPeerConnection.worker = worker;
     this.room = new Room({
       encryption: { keyProvider: this.keys, worker },
       adaptiveStream: false,

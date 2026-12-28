@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { build } from 'esbuild';
 import type { Plugin } from 'esbuild';
@@ -23,6 +24,20 @@ const inlineWorker: Plugin = {
   },
 };
 
+/** Makes LiveKit's client use `GuardedPeerConnection`. Fails if an update changed the place. */
+const guardLiveKit: Plugin = {
+  name: 'guard-livekit',
+  setup({ onLoad }) {
+    onLoad({ filter: /livekit-client[\\/]dist[\\/]livekit-client\.esm\.mjs$/ }, async ({ path }) => {
+      const code = await readFile(path, 'utf8');
+      const parts = code.split('new RTCPeerConnection(');
+      if (parts.length !== 2) throw new Error(`LiveKit makes connections in ${parts.length - 1} places, not in 1`);
+      const guard = JSON.stringify(join(import.meta.dirname, 'src/calls/livekit/guardedPeerConnection.ts'));
+      return { contents: `import { GuardedPeerConnection } from ${guard};\n${parts.join('new GuardedPeerConnection(')}`, loader: 'js' };
+    });
+  },
+};
+
 export default defineConfig([
   {
     entry: {
@@ -35,7 +50,7 @@ export default defineConfig([
       'server/redis': 'src/server/redis.ts',
     },
     format: ['esm', 'cjs'],
-    esbuildPlugins: [inlineWorker],
+    esbuildPlugins: [inlineWorker, guardLiveKit],
     dts: true,
     // Shared code exists once, so that `instanceof` works across the entry points
     splitting: true,

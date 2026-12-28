@@ -19,6 +19,7 @@ if (!LIVEKIT_URL && process.env.CI) throw new Error('LIVEKIT_URL is not set');
 const PAGE = `
 import { createKeyMaterialFromBuffer } from 'livekit-client';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
+import { GuardedPeerConnection } from './src/calls/livekit/guardedPeerConnection.ts';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A fake microphone, which makes a sound. Web Audio is silent on machines without a sound card */
@@ -82,8 +83,37 @@ async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
   return result > 0.001;
 }
 
+/** Sends unencrypted media, while the encryption is connected late. Returns what got through */
+async function early(isGuarded) {
+  const worker = await workerFrom('/chatly.js', 1);
+  GuardedPeerConnection.worker = worker;
+  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)()];
+  from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
+  to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
+  const elements = {};
+  const receivers = {};
+  to.ontrack = ({ track, receiver }) => {
+    elements[track.kind] = play(track);
+    receivers[track.kind] = receiver;
+    setTimeout(() => {
+      receiver.transform = new RTCRtpScriptTransform(worker, { participantIdentity: 'alice', trackId: track.kind, hasPacketTrailer: false, kind: 'decode', encrypted: false });
+    }, 2000);
+  };
+  from.addTrack(await tone());
+  from.addTrack(picture());
+  await from.setLocalDescription(await from.createOffer());
+  await to.setRemoteDescription(from.localDescription);
+  await to.setLocalDescription(await to.createAnswer());
+  await from.setRemoteDescription(to.localDescription);
+  await wait(4000);
+  const result = { sound: (await energy(receivers.audio)) > 0.001, picture: elements.video.videoWidth > 0 };
+  from.close();
+  to.close();
+  return result;
+}
+
 Object.assign(window, {
-  heard, picture, tone,
+  heard, early, picture, tone,
   room: undefined,
   events: [],
   people: {},
@@ -166,6 +196,9 @@ async function checkWorker(page) {
   equal(await heard({ receiveUrl: original, calledEncrypted: false }), true, 'LiveKit plays unencrypted sound');
   equal(await heard({ receiveUrl: own, calledEncrypted: false }), false, 'unencrypted sound is heard');
   equal(await heard({ receiveUrl: own, calledEncrypted: true, sayAgain: true }), false, 'unencrypted sound is heard later');
+  // The same before the encryption is connected. Again, the first line shows that it is possible
+  equal(await page.evaluate(() => early(false)), { sound: true, picture: true }, 'what passes without the guard');
+  equal(await page.evaluate(() => early(true)), { sound: false, picture: false }, 'what passes with the guard');
 }
 
 async function checkRoom(name, open) {
