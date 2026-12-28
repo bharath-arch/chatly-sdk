@@ -150,7 +150,7 @@ These protect what the SDK promises. Do not weaken them to make a change pass:
 ## 6. Git workflow
 
 - **Default branch**: `main` (the branch PRs target). Until December 2026 it was called `2.0.0`.
-- **Issues**: work is tracked in [GitHub issues](https://github.com/bharath-arch/chatly-sdk/issues); the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
+- **Issues**: work is tracked in [GitHub issues](https://github.com/bharath-arch/chatly-sdk/issues); the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24), and [#78](https://github.com/bharath-arch/chatly-sdk/issues/78) for calls.
 - **Branch naming**: `<type>/<issue-number>-<short-kebab-description>`, e.g. `fix/4-random-group-keys`, `docs/2-security-policy`.
 - **Commits**: [Conventional Commits](https://www.conventionalcommits.org/), `<type>(<scope>): <imperative summary>`, e.g. `fix(crypto): derive 1:1 keys with HKDF`. Scopes: `crypto`, `chat`, `transport`, `stores`, `storage`, `models`, `server`, `sdk`, `examples`, `docs`. Use `Closes #<n>` in the body when a commit finishes an issue.
 - **PR size**: keep PRs under about 25 changed files and focused on one issue.
@@ -162,6 +162,7 @@ These protect what the SDK promises. Do not weaken them to make a change pass:
 ## 7. Key documentation
 
 - **Crypto foundation ADR (`vodozemac`)**: [`docs/adr/0001-crypto-foundation.md`](docs/adr/0001-crypto-foundation.md)
+- **Calls ADR**: [`docs/adr/0002-calls.md`](docs/adr/0002-calls.md)
 - **Crypto and security guide for agents**: [`docs/agents/crypto-security-guide.md`](docs/agents/crypto-security-guide.md)
 - **Pre-push review checklist**: [`docs/agents/review-checklist.md`](docs/agents/review-checklist.md)
 - **PR body standard**: [`docs/agents/pr-body-guide.md`](docs/agents/pr-body-guide.md)
