@@ -1,0 +1,272 @@
+import { EventEmitter } from "events";
+import { base64ToBytes, bytesToBase64 } from "../crypto/utils.js";
+import { logger } from "../utils/logger.js";
+import { NOTHING } from "./connection.js";
+import type { MediaState, RemoteStreams } from "./connection.js";
+import { GroupKeys } from "./groupKeys.js";
+import type { LocalMedia, SendTrack } from "./localMedia.js";
+import type { MediaRoom, MediaServer, RemoteMedia, RoomAccess, RoomEndReason } from "./mediaServer.js";
+import { ScreenShare } from "./screenShare.js";
+import type { CallSignal } from "./signals.js";
+
+export type GroupCallState = "connecting" | "connected" | "reconnecting" | "ended";
+
+/**
+ * - `left`: the user left
+ * - `replaced`: the user joined from another tab
+ * - `removed`: the user was put out, for example because they are not a member anymore
+ * - `failed`: the connection was lost and could not be restored
+ */
+export type GroupCallEndReason = "left" | RoomEndReason;
+
+/** Someone else in a group call. The same object for as long as they are in it. */
+export interface GroupCallParticipant {
+  readonly userId: string;
+  /** What they send. The streams stay the same */
+  readonly streams: RemoteStreams;
+  /** What they have turned on. Said by the media server, which could be wrong */
+  readonly media: Readonly<MediaState>;
+  /** Whether their key arrived. Until then they are silent and black */
+  readonly hasKey: boolean;
+}
+
+interface Participant extends GroupCallParticipant {
+  media: MediaState;
+  hasKey: boolean;
+}
+
+/** What a group call needs from the `CallManager`. */
+export interface GroupCallHandlers {
+  /** Who may be in the call and get the user's key */
+  members(): Promise<string[]>;
+  send(contactId: string, signal: CallSignal): Promise<void>;
+  ended(call: GroupCall): void;
+}
+
+/** How often to look if everyone is still a member, and to send keys again that got lost */
+const CHECK_INTERVAL = 30_000;
+
+/**
+ * The call of a group, which the user is in.
+ *
+ * Events:
+ * - `state` with the new `GroupCallState`; on `ended`, `endReason` is already set
+ * - `participants` when someone comes or goes
+ * - `participant` with a `GroupCallParticipant` whose media changed or whose key arrived
+ * - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
+ *   `IdentityChangedError`, they can after `trustNewIdentity()`
+ */
+export class GroupCall extends EventEmitter {
+  private current: GroupCallState = "connecting";
+  private reason: GroupCallEndReason | undefined;
+  private readonly people = new Map<string, Participant>();
+  /** What the media server says. Can contain people who are not members */
+  private readonly present = new Map<string, RemoteMedia | undefined>();
+  /** Keys that arrived before their sender was seen, or was known to be a member */
+  private readonly arrivedKeys = new Map<string, Array<{ index: number; key: string }>>();
+  private readonly keys: GroupKeys;
+  private room: MediaRoom | undefined;
+  private isChecking = false;
+  private mustCheckAgain = false;
+  private timer: ReturnType<typeof setInterval> | undefined;
+
+  /** Shares the user's screen, once connected. */
+  readonly screen = new ScreenShare();
+
+  /** @internal */
+  constructor(
+    readonly groupId: string,
+    private readonly userId: string,
+    /** The user's own microphone and camera. Off until the app turns them on */
+    readonly local: LocalMedia,
+    private readonly handlers: GroupCallHandlers
+  ) {
+    super();
+    this.keys = new GroupKeys({
+      userId,
+      send: (contactId, index, key) =>
+        handlers.send(contactId, { action: "group-key", groupId, index, key: bytesToBase64(key) }),
+      use: async (id, index, key) => this.room?.setKey(id, index, key),
+      failed: (contactId, error) => {
+        if (this.current !== "ended") this.emit("unreachable", contactId, error);
+      },
+    });
+  }
+
+  get state(): GroupCallState {
+    return this.current;
+  }
+
+  get endReason(): GroupCallEndReason | undefined {
+    return this.reason;
+  }
+
+  /** The others in the call. Only members of the group, whatever the media server says. */
+  get participants(): GroupCallParticipant[] {
+    return [...this.people.values()];
+  }
+
+  leave(): void {
+    this.finish("left");
+  }
+
+  /** @internal */
+  async start(server: MediaServer, access: RoomAccess, configuration: RTCConfiguration): Promise<void> {
+    const { iceServers = [], iceTransportPolicy } = configuration;
+    const room = await server.join({
+      ...access,
+      userId: this.userId,
+      iceServers,
+      relayOnly: iceTransportPolicy === "relay",
+      handlers: {
+        joined: (id) => {
+          this.present.set(id, this.present.get(id));
+          this.keys.arrived(id);
+          this.check();
+        },
+        left: (id) => {
+          this.present.delete(id);
+          this.arrivedKeys.delete(id);
+          this.check();
+        },
+        media: (id, media) => {
+          this.present.set(id, media);
+          const person = this.people.get(id);
+          if (person) this.show(person, media);
+        },
+        connected: (isConnected) => this.change(isConnected ? "connected" : "reconnecting"),
+        ended: (reason) => this.finish(reason),
+      },
+    });
+    this.room = room;
+    if (this.isOver()) return room.leave(); // While it was connecting
+    // In this order: nothing is sent before there is a key
+    await this.keys.start();
+    if (this.isOver()) return;
+    const send: SendTrack = (source, track) => room.setTrack(source, track);
+    this.screen.attach(send);
+    this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
+    this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
+    this.check();
+  }
+
+  /** @internal */
+  receive(contactId: string, signal: CallSignal): void {
+    if (signal.action !== "group-key" || contactId === this.userId || this.current === "ended") return;
+    const { index, key } = signal;
+    const waiting = this.arrivedKeys.get(contactId) ?? [];
+    // One per slot, so that nobody can fill the memory
+    this.arrivedKeys.set(contactId, [...waiting.filter((one) => one.index !== index), { index, key }]);
+    const person = this.people.get(contactId);
+    if (person) this.useKeys(person);
+  }
+
+  /**
+   * Compare who is there with who may be. Also called when the group changed.
+   *
+   * @internal
+   */
+  check(): void {
+    if (this.isChecking) {
+      this.mustCheckAgain = true;
+      return;
+    }
+    this.isChecking = true;
+    void (async () => {
+      do {
+        this.mustCheckAgain = false;
+        try {
+          await this.checkMembers();
+        } catch (error) {
+          // Those who are there stay. Tried again at the latest after CHECK_INTERVAL
+          logger.warn("Could not check the members of a group call", error);
+        }
+      } while (this.mustCheckAgain && this.current !== "ended");
+      this.isChecking = false;
+    })();
+  }
+
+  private async checkMembers(): Promise<void> {
+    if (!this.room || this.isOver()) return;
+    const members = new Set(await this.handlers.members());
+    if (this.isOver()) return;
+    const allowed = [...this.present.keys()].filter((id) => id !== this.userId && members.has(id));
+    let hasChanged = false;
+    for (const id of [...this.people.keys()]) {
+      if (allowed.includes(id)) continue;
+      this.people.delete(id);
+      hasChanged = true;
+    }
+    for (const id of allowed) {
+      if (this.people.has(id)) continue;
+      const streams = { microphone: new MediaStream(), camera: new MediaStream(), screen: new MediaStream() };
+      const person: Participant = { userId: id, streams, media: { ...NOTHING }, hasKey: false };
+      this.people.set(id, person);
+      const media = this.present.get(id);
+      if (media) this.show(person, media, false);
+      this.useKeys(person);
+      hasChanged = true;
+    }
+    // Not awaited: it can take seconds, and handles changes in the meantime itself
+    this.keys.update(allowed).catch((error) => logger.error("Could not change the key of a group call", error));
+    if (hasChanged) this.emit("participants");
+  }
+
+  private useKeys(person: Participant): void {
+    const keys = this.arrivedKeys.get(person.userId) ?? [];
+    this.arrivedKeys.delete(person.userId);
+    for (const { index, key } of keys) {
+      this.room?.setKey(person.userId, index, base64ToBytes(key)).then(
+        () => {
+          if (person.hasKey || this.people.get(person.userId) !== person) return;
+          person.hasKey = true;
+          this.emit("participant", person);
+        },
+        (error) => logger.error("Could not use a key of a group call", error)
+      );
+    }
+  }
+
+  private show(person: Participant, { state, tracks }: RemoteMedia, tell = true): void {
+    person.media = { ...state };
+    const { microphone, camera, screen } = person.streams;
+    setTracks(microphone, [tracks.microphone]);
+    setTracks(camera, [tracks.camera]);
+    setTracks(screen, [tracks.screen, tracks.screenAudio]);
+    if (tell) this.emit("participant", person);
+  }
+
+  /** A method, because TypeScript does not expect the state to change while waiting */
+  private isOver(): boolean {
+    return this.current === "ended";
+  }
+
+  private change(state: Exclude<GroupCallState, "ended">): void {
+    if (this.isOver() || this.current === state) return;
+    this.current = state;
+    this.emit("state", state);
+  }
+
+  /** @internal */
+  finish(reason: GroupCallEndReason): void {
+    if (this.isOver()) return;
+    this.current = "ended";
+    this.reason = reason;
+    clearInterval(this.timer);
+    this.keys.stop();
+    this.local.stop();
+    this.screen.end();
+    this.people.clear();
+    this.present.clear();
+    this.arrivedKeys.clear();
+    this.room?.leave().catch((error) => logger.warn("Could not leave a room properly", error));
+    this.handlers.ended(this);
+    this.emit("state", "ended");
+  }
+}
+
+function setTracks(stream: MediaStream, tracks: Array<MediaStreamTrack | undefined>): void {
+  const wanted = tracks.filter((track) => track !== undefined);
+  for (const track of stream.getTracks()) if (!wanted.includes(track)) stream.removeTrack(track);
+  for (const track of wanted) if (!stream.getTracks().includes(track)) stream.addTrack(track);
+}

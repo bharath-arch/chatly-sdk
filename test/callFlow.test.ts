@@ -5,44 +5,16 @@ import type { Call } from '../src/calls/call.js';
 import { ChatSDK, ConfigError, EVENTS, InMemoryKeyStore, InMemoryMessageStore, LogLevel, NetworkError } from '../src/index.js';
 import { newServer, newUser } from './helpers/devices.js';
 import { Network } from './helpers/network.js';
+import { closeAll, fakeTimers, settle, until } from './helpers/time.js';
 import { FakePeer, FakeTrack, installDevices, installWebRTC } from './helpers/webrtc.js';
-
-const tick = () => new Promise((resolve) => setImmediate(resolve));
-/** Waits in real time, also while the timers of the calls are fake */
-async function until(condition: () => boolean, what = String(condition)) {
-  for (let i = 0; i < 10_000; i++) {
-    if (condition()) return;
-    await tick();
-    if (i % 100 === 99) jest.advanceTimersByTime(100); // Tabs wait for each other a little
-  }
-  throw new Error(`Never happened: ${what}`);
-}
-const settle = async () => {
-  for (let i = 0; i < 300; i++) {
-    await tick();
-    if (i === 100) jest.advanceTimersByTime(100);
-  }
-};
 
 const open: Array<{ close(): Promise<void> }> = [];
 beforeEach(() => {
   installWebRTC();
   FakePeer.network = false; // Calls stay at `connecting`, unless a test is about more
-  // Only what the calls wait for, so that everything else runs normally
-  jest.useFakeTimers({
-    doNotFake: ['setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance', 'setInterval', 'clearInterval'],
-  });
+  fakeTimers();
 });
-afterEach(async () => {
-  let isDone = false;
-  const closing = Promise.all(open.splice(0).map(({ close }) => close())).then(() => (isDone = true));
-  while (!isDone) {
-    await tick();
-    jest.advanceTimersByTime(100); // Signals that are being tried again
-  }
-  await closing;
-  jest.useRealTimers();
-});
+afterEach(() => closeAll(open));
 
 function listen(sdk: ChatSDK, options?: CallManagerOptions) {
   const calls = new CallManager(sdk, options);

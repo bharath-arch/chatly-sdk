@@ -225,6 +225,22 @@ The call that the user is in, or is making. `undefined` while calls only ring.
 
 [`Call`](#call) \| `undefined`
 
+<a id="activegroupcall"></a>
+
+##### activeGroupCall
+
+###### Get Signature
+
+```ts
+get activeGroupCall(): GroupCall | undefined;
+```
+
+The group call that the user is in, or is joining.
+
+###### Returns
+
+[`GroupCall`](#groupcall) \| `undefined`
+
 #### Constructors
 
 <a id="constructor"></a>
@@ -251,6 +267,29 @@ new CallManager(sdk, options?): CallManager;
 `EventEmitter.constructor`
 
 #### Methods
+
+<a id="joingroupcall"></a>
+
+##### joinGroupCall()
+
+```ts
+joinGroupCall(groupId, options?): Promise<GroupCall>;
+```
+
+Join the call of a group, or start it if there is none. The media is end-to-end
+encrypted, or joining fails: there is no other way to take part.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `options?` | \{ `local?`: [`LocalMedia`](#localmedia); \} |
+| `options.local?` | [`LocalMedia`](#localmedia) |
+
+###### Returns
+
+`Promise`\<[`GroupCall`](#groupcall)\>
 
 <a id="call-1"></a>
 
@@ -286,6 +325,93 @@ End all calls and stop listening, for example before the user signs out.
 ###### Returns
 
 `Promise`\<`void`\>
+
+***
+
+<a id="groupcall"></a>
+
+### GroupCall
+
+The call of a group, which the user is in.
+
+Events:
+- `state` with the new `GroupCallState`; on `ended`, `endReason` is already set
+- `participants` when someone comes or goes
+- `participant` with a `GroupCallParticipant` whose media changed or whose key arrived
+- `unreachable` with a user ID and an error, when someone cannot hear the user. With an
+  `IdentityChangedError`, they can after `trustNewIdentity()`
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="state-1"></a>
+
+##### state
+
+###### Get Signature
+
+```ts
+get state(): GroupCallState;
+```
+
+###### Returns
+
+[`GroupCallState`](#groupcallstate)
+
+<a id="endreason-1"></a>
+
+##### endReason
+
+###### Get Signature
+
+```ts
+get endReason(): GroupCallEndReason | undefined;
+```
+
+###### Returns
+
+[`GroupCallEndReason`](#groupcallendreason) \| `undefined`
+
+<a id="participants"></a>
+
+##### participants
+
+###### Get Signature
+
+```ts
+get participants(): GroupCallParticipant[];
+```
+
+The others in the call. Only members of the group, whatever the media server says.
+
+###### Returns
+
+[`GroupCallParticipant`](#groupcallparticipant)[]
+
+#### Methods
+
+<a id="leave"></a>
+
+##### leave()
+
+```ts
+leave(): void;
+```
+
+###### Returns
+
+`void`
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="screen-1"></a> `screen` | `readonly` | [`ScreenShare`](#screenshare) | Shares the user's screen, once connected. |
+| <a id="groupid"></a> `groupId` | `readonly` | `string` | - |
+| <a id="local-1"></a> `local` | `readonly` | [`LocalMedia`](#localmedia) | The user's own microphone and camera. Off until the app turns them on |
 
 ***
 
@@ -715,6 +841,8 @@ Does nothing if nothing is shared.
 | <a id="property-ringtimeout"></a> `ringTimeout?` | `number` | How long to call before giving up, in ms. Default: 45 seconds. |
 | <a id="property-iceservers"></a> `iceServers?` | \| `RTCIceServer`[] \| (() => `RTCIceServer`[] \| `Promise`\<`RTCIceServer`[]\>) | STUN and TURN servers, or a function that is asked for every call, such as `serverIceServers(transport)`. Without them, calls work only in the same network. |
 | <a id="property-relayonly"></a> `relayOnly?` | `boolean` | Send everything through a TURN server, so that the other person does not see this user's IP address. Calls fail if there is none. Default: false. |
+| <a id="property-mediaserver"></a> `mediaServer?` | [`MediaServer`](#mediaserver) | The media server for group calls, such as `new LiveKitMediaServer()`. |
+| <a id="property-groupcalls"></a> `groupCalls?` | [`GroupCallDirectory`](../chatly-sdk.md#groupcalldirectory) | Asks your server about group calls, such as `serverGroupCalls(transport)`. |
 
 ***
 
@@ -777,6 +905,23 @@ What the other person sends. Each stream stays the same for the whole call.
 | <a id="property-microphone-1"></a> `microphone` | `MediaStream` | - |
 | <a id="property-camera-1"></a> `camera` | `MediaStream` | - |
 | <a id="property-screen-1"></a> `screen` | `MediaStream` | Picture and sound of a shared screen |
+
+***
+
+<a id="groupcallparticipant"></a>
+
+### GroupCallParticipant
+
+Someone else in a group call. The same object for as long as they are in it.
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="property-userid"></a> `userId` | `readonly` | `string` | - |
+| <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
+| <a id="property-media"></a> `media` | `readonly` | `Readonly`\<[`MediaState`](#mediastate)\> | What they have turned on. Said by the media server, which could be wrong |
+| <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
 
 ***
 
@@ -877,7 +1022,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-1"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -1057,7 +1202,7 @@ sending from then on. Keys of others are kept by `index`, from 0 to `KEY_SLOTS -
 
 `Promise`\<`void`\>
 
-<a id="leave"></a>
+<a id="leave-1"></a>
 
 ##### leave()
 
@@ -1138,6 +1283,31 @@ type CallEndReason =
 ```ts
 type MediaSource = keyof MediaState;
 ```
+
+***
+
+<a id="groupcallstate"></a>
+
+### GroupCallState
+
+```ts
+type GroupCallState = "connecting" | "connected" | "reconnecting" | "ended";
+```
+
+***
+
+<a id="groupcallendreason"></a>
+
+### GroupCallEndReason
+
+```ts
+type GroupCallEndReason = "left" | RoomEndReason;
+```
+
+- `left`: the user left
+- `replaced`: the user joined from another tab
+- `removed`: the user was put out, for example because they are not a member anymore
+- `failed`: the connection was lost and could not be restored
 
 ***
 

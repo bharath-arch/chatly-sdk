@@ -278,6 +278,37 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
+   * Used by `chatly-sdk/calls`. The members of a group who may get keys. Someone new is
+   * left out if `confirmNewMembers` refuses them, and added to `refused`, so that the app is
+   * not asked again. Rejects if the user is not a member.
+   *
+   * @internal
+   */
+  async callMembers(userId: string, groupId: string, refused: Set<string>): Promise<string[]> {
+    if (this.requireUser() !== userId) throw new SessionError('Another user is signed in now', { userId });
+    const group = await this.config.groupStore.findById(groupId);
+    const memberIds = group?.members.map(({ id }) => id) ?? [];
+    if (!memberIds.includes(userId)) throw new SessionError('You are not a member of this group', { groupId });
+    const { keyStore, confirmNewMembers } = this.config;
+    const members = new GroupMembers(keyStore, userId, groupId);
+    const accepted = () => memberIds.filter((id) => !refused.has(id));
+    try {
+      await members.check(accepted(), {
+        confirmNewMembers: confirmNewMembers && (async (change) => {
+          const isConfirmed = (await confirmNewMembers(change)) === true;
+          if (!isConfirmed) for (const id of change.added) refused.add(id);
+          return isConfirmed;
+        }),
+        onMembersChanged: (change) => void this.emit(EVENTS.GROUP_MEMBERS_CHANGED, change),
+      });
+    } catch (error) {
+      // Refused. Everyone else can still take part
+      if (!(error instanceof SessionError)) throw error;
+    }
+    return accepted();
+  }
+
+  /**
    * Used by `chatly-sdk/calls`. Replaces the handler. It gets signals of any contact that
    * the server lets through, in the order they arrive.
    *

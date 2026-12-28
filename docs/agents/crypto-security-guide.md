@@ -10,6 +10,7 @@ How AI coding agents should change anything in **chatly-sdk** that touches keys,
 | :--- | :--- | :--- |
 | 1:1 messages | [`src/crypto/olmMessenger.ts`](../../src/crypto/olmMessenger.ts) | Olm sessions, envelope binding, contact identities and the on-device copy of messages. |
 | Call signals | [`src/calls/signals.ts`](../../src/calls/signals.ts), [`src/crypto/olmMessenger.ts`](../../src/crypto/olmMessenger.ts) | One Olm session per call, apart from the chat. Never put signals in the session of the chat: messages that wait would become unreadable ([ADR 0002](../adr/0002-calls.md)). |
+| Group call keys | [`src/calls/groupKeys.ts`](../../src/calls/groupKeys.ts), [`src/calls/groupCall.ts`](../../src/calls/groupCall.ts) | One random key per person, replaced whenever someone comes or goes. Only `callMembers()` decides who gets it, never the media server. |
 | Group call media | [`src/calls/livekit/`](../../src/calls/livekit/) | LiveKit encrypts frames in a worker. [`alwaysEncrypted.ts`](../../src/calls/livekit/alwaysEncrypted.ts) stops the media server from declaring media unencrypted. After updating `livekit-client`, read its worker again, and run `node scripts/build-notices.mjs`. |
 | Media | [`src/crypto/mediaCipher.ts`](../../src/crypto/mediaCipher.ts) | A new AES-256-GCM key per file, sent inside the message. |
 | 2.x messages | [`src/crypto/legacy.ts`](../../src/crypto/legacy.ts) | Static keys. Only to read 2.x messages when `readLegacyMessages` is set; never encrypt with them. |

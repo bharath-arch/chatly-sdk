@@ -1,0 +1,86 @@
+import type { JoinRoomOptions, MediaRoom, MediaServer, RoomEndReason } from '../../src/calls/mediaServer.js';
+import type { GroupCallDirectory } from '../../src/index.js';
+
+type Source = Parameters<MediaRoom['setTrack']>[0];
+const hex = (key: Uint8Array) => Buffer.from(key).toString('hex');
+
+/** One user's side of a room. Remembers every key, so that a test can say who can decrypt what. */
+class FakeRoom implements MediaRoom {
+  /** What the user encrypts with now, and everything they used before */
+  readonly used: string[] = [];
+  readonly keysOf = new Map<string, Map<number, string>>();
+  readonly tracks = new Map<Source, MediaStreamTrack>();
+  index = -1;
+  constructor(readonly server: FakeMediaServer, readonly name: string, readonly options: JoinRoomOptions) {}
+
+  async setTrack(source: Source, track: MediaStreamTrack | null) {
+    if (this.used.length === 0) throw new Error('Something was sent before there was a key');
+    if (track) this.tracks.set(source, track);
+    else this.tracks.delete(source);
+    this.server.tell(this);
+  }
+  async setKey(userId: string, index: number, key: Uint8Array) {
+    if (key.length !== 32) throw new Error('Not a key');
+    if (userId === this.options.userId) {
+      this.used.push(hex(key));
+      this.index = index;
+    }
+    this.keysOf.set(userId, (this.keysOf.get(userId) ?? new Map()).set(index, hex(key)));
+  }
+  async leave() { this.server.exit(this); }
+  get media() {
+    const isOn = (source: Source) => this.tracks.get(source)?.enabled ?? false;
+    const state = { microphone: isOn('microphone'), camera: isOn('camera'), screen: isOn('screen'), screenAudio: isOn('screenAudio') };
+    return { state, tracks: Object.fromEntries(this.tracks) };
+  }
+}
+
+/** A media server in memory. Does what it is told, but a test can also make it lie. */
+export class FakeMediaServer implements MediaServer {
+  supported = true;
+  readonly rooms = new Map<string, FakeRoom[]>();
+  isSupported() { return this.supported; }
+
+  async join(options: JoinRoomOptions) {
+    if (options.token !== `token for ${options.userId}`) throw new Error('Wrong token');
+    const others = this.rooms.get(options.url) ?? [];
+    const before = others.find((other) => other.options.userId === options.userId);
+    if (before) this.end(before, 'replaced');
+    const room = new FakeRoom(this, options.url, options);
+    for (const other of this.others(room)) {
+      other.options.handlers.joined(options.userId);
+      options.handlers.joined(other.options.userId);
+      options.handlers.media(other.options.userId, other.media);
+    }
+    this.rooms.set(options.url, [...(this.rooms.get(options.url) ?? []), room]);
+    options.handlers.connected(true);
+    return room;
+  }
+  others(room: FakeRoom) { return (this.rooms.get(room.name) ?? []).filter((other) => other !== room); }
+  tell(room: FakeRoom) { for (const other of this.others(room)) other.options.handlers.media(room.options.userId, room.media); }
+  exit(room: FakeRoom) {
+    if (!this.rooms.get(room.name)?.includes(room)) return;
+    this.rooms.set(room.name, this.others(room));
+    for (const other of this.others(room)) other.options.handlers.left(room.options.userId);
+  }
+  end(room: FakeRoom, reason: RoomEndReason) {
+    this.exit(room);
+    room.options.handlers.ended(reason);
+  }
+  find(groupId: string, userId: string) {
+    return this.rooms.get(`wss://media/${groupId}`)?.find(({ options }) => options.userId === userId);
+  }
+  /** Whether someone could decrypt what someone else sends now, with any key they ever got */
+  canHear(listener: FakeRoom, speaker: FakeRoom) {
+    return [...(listener.keysOf.get(speaker.options.userId)?.values() ?? [])].includes(speaker.used.at(-1)!);
+  }
+
+  /** What `serverGroupCalls()` would be. */
+  directory(userId: string): GroupCallDirectory {
+    return {
+      join: async (groupId) => ({ url: `wss://media/${groupId}`, token: `token for ${userId}` }),
+      participants: async (groupId) => (this.rooms.get(`wss://media/${groupId}`) ?? []).map(({ options }) => options.userId),
+    };
+  }
+}
+export type { FakeRoom };
