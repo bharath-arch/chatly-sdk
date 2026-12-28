@@ -1,10 +1,11 @@
 import { CallManager } from '../src/calls/callManager.js';
 import type { CallManagerOptions, MissedCall } from '../src/calls/callManager.js';
+import { LocalMedia } from '../src/calls/localMedia.js';
 import type { Call } from '../src/calls/call.js';
 import { ChatSDK, ConfigError, EVENTS, InMemoryKeyStore, InMemoryMessageStore, LogLevel, NetworkError } from '../src/index.js';
 import { newServer, newUser } from './helpers/devices.js';
 import { Network } from './helpers/network.js';
-import { FakePeer, FakeTrack, installWebRTC } from './helpers/webrtc.js';
+import { FakePeer, FakeTrack, installDevices, installWebRTC } from './helpers/webrtc.js';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 /** Waits in real time, also while the timers of the calls are fake */
@@ -514,5 +515,39 @@ describe('the connection', () => {
     const { alice, bob } = await setUp();
     Object.assign(globalThis, { RTCPeerConnection: undefined });
     await expect(alice.calls.call(bob.id)).rejects.toThrow(ConfigError);
+  });
+});
+
+describe('the microphone and camera in a call', () => {
+  it('can be turned on while it rings, are sent once connected, and are released at the end', async () => {
+    const devices = installDevices();
+    FakePeer.network = true;
+    const { outgoing, incoming } = await ringing();
+    await outgoing.local.turnOnMicrophone();
+    await incoming.accept();
+    await until(() => incoming.remoteMedia.microphone);
+    await incoming.local.turnOnCamera();
+    expect(outgoing.remoteMedia).toMatchObject({ camera: true, microphone: false });
+    await outgoing.local.mute();
+    expect(incoming.remoteMedia.microphone).toBe(false);
+    expect(devices.live()).toHaveLength(2);
+    outgoing.end();
+    expect(devices.live()).toEqual([]);
+  });
+
+  it('go on from a preview, which only one call can use', async () => {
+    const devices = installDevices();
+    const { alice, bob } = await setUp();
+    const local = new LocalMedia();
+    await local.turnOnCamera();
+    const call = await alice.calls.call(bob.id, { local });
+    expect(call.local).toBe(local);
+    await until(() => bob.incoming.length === 1);
+    await expect(bob.incoming[0]!.accept({ local })).rejects.toThrow('another call');
+    expect(bob.incoming[0]!.state).toBe('ringing');
+    call.end();
+    expect(devices.live()).toEqual([]);
+    await expect(alice.calls.call(bob.id, { local })).rejects.toThrow('stopped');
+    expect(alice.calls.activeCall).toBeUndefined();
   });
 });
