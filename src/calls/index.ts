@@ -9,10 +9,20 @@ export { CallManager } from "./callManager.js";
 export type { CallManagerOptions, CallOptions, MissedCall } from "./callManager.js";
 export { Call } from "./call.js";
 export type { CallEndReason, CallState } from "./call.js";
-export type { MediaState, RemoteStreams } from "./connection.js";
+export type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 export { LocalMedia } from "./localMedia.js";
 export type { DeviceOptions, LocalSource } from "./localMedia.js";
 export { listDevices, MediaError, onDevicesChanged } from "./media.js";
 export type { Devices, MediaErrorReason } from "./media.js";
+export { KEY_SLOTS } from "./mediaServer.js";
+export type {
+  JoinRoomOptions,
+  MediaRoom,
+  MediaRoomHandlers,
+  MediaServer,
+  RemoteMedia,
+  RoomAccess,
+  RoomEndReason,
+} from "./mediaServer.js";
 export { canShareScreen, ScreenShare } from "./screenShare.js";
 export type { ScreenShareOptions } from "./screenShare.js";

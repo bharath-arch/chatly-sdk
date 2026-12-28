@@ -65,6 +65,7 @@ try {
       paths: {
         'chatly-sdk': [join(root, 'dist/index.d.ts')], 'chatly-sdk/*': [join(root, 'dist/*.d.ts')],
         'chatly-sdk/calls': [join(root, 'dist/calls/index.d.ts')],
+        'chatly-sdk/calls/livekit': [join(root, 'dist/calls/livekit.d.ts')],
         'chatly-sdk/server': [join(root, 'dist/server/index.d.ts')],
       },
     },

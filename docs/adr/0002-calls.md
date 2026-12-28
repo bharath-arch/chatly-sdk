@@ -58,7 +58,8 @@ Without a `ring` soon after `received`, the recipient sees a missed call. The ca
 
 Without a media server, everyone would send their video to everyone, which stops working beyond a few people. We use [LiveKit](https://github.com/livekit/livekit) (Apache-2.0), which can be self-hosted.
 
-- It is behind a small interface, and `livekit-client` is an optional peer dependency. 1:1 calls do not need it.
+- It is behind a small interface, `MediaServer`, so that another one can be used. The adapter is a separate import, `chatly-sdk/calls/livekit`. 1:1 calls do not load it.
+- LiveKit's client is part of that file, in one exact version. The first plan was an optional peer dependency. But its client accepts unencrypted media if the media server calls it that, so a dishonest server could put its own sound into a call. We change what its worker is told, which is only safe with a version that was checked. `scripts/check-group-calls.mjs` shows both: LiveKit's worker plays such sound, and ours drops it.
 - `ChatServer` issues the tokens to join a room, after it asked `getGroupMembers`.
 - The media server forwards media that it cannot decrypt. Every participant has a random key, and sends it to the others over Olm. The keys change when someone joins or leaves.
 - If a browser cannot do this, joining fails. There is no fallback to media that the server could read.

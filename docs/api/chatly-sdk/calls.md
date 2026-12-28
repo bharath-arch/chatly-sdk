@@ -794,6 +794,283 @@ What the other person sends. Each stream stays the same for the whole call.
 
 ***
 
+<a id="mediaserver"></a>
+
+### MediaServer
+
+A media server passes on the sound and pictures of a group call, so that nobody has to
+send them to everyone. It must not be trusted: it never gets the keys, and what it says
+about participants can be wrong.
+
+`LiveKitMediaServer` from `chatly-sdk/calls/livekit` is one. Implement this to use another.
+
+#### Methods
+
+<a id="issupported"></a>
+
+##### isSupported()
+
+```ts
+isSupported(): boolean;
+```
+
+Whether this browser can encrypt media end-to-end. If not, joining fails.
+
+###### Returns
+
+`boolean`
+
+<a id="join"></a>
+
+##### join()
+
+```ts
+join(options): Promise<MediaRoom>;
+```
+
+Connect to a room. Rejects if that is not possible.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`JoinRoomOptions`](#joinroomoptions) |
+
+###### Returns
+
+`Promise`\<[`MediaRoom`](#mediaroom)\>
+
+***
+
+<a id="roomaccess"></a>
+
+### RoomAccess
+
+What the chat server gives a member who wants to join.
+
+#### Extended by
+
+- [`JoinRoomOptions`](#joinroomoptions)
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-url"></a> `url` | `string` |
+| <a id="property-token"></a> `token` | `string` |
+
+***
+
+<a id="joinroomoptions"></a>
+
+### JoinRoomOptions
+
+What the chat server gives a member who wants to join.
+
+#### Extends
+
+- [`RoomAccess`](#roomaccess)
+
+#### Properties
+
+| Property | Type | Description | Inherited from |
+| ------ | ------ | ------ | ------ |
+| <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
+| <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
+| <a id="property-userid"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
+| <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
+| <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
+
+***
+
+<a id="remotemedia-1"></a>
+
+### RemoteMedia
+
+What someone in the room sends.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-state"></a> `state` | [`MediaState`](#mediastate) | - |
+| <a id="property-tracks"></a> `tracks` | `Partial`\<`Record`\<[`MediaSource`](#mediasource), `MediaStreamTrack`\>\> | Their tracks, already decrypted. Silent or black until their key is known |
+
+***
+
+<a id="mediaroomhandlers"></a>
+
+### MediaRoomHandlers
+
+#### Methods
+
+<a id="joined"></a>
+
+##### joined()
+
+```ts
+joined(userId): void;
+```
+
+Also called for those who were there before
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+
+###### Returns
+
+`void`
+
+<a id="left"></a>
+
+##### left()
+
+```ts
+left(userId): void;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+
+###### Returns
+
+`void`
+
+<a id="media"></a>
+
+##### media()
+
+```ts
+media(userId, media): void;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `media` | [`RemoteMedia`](#remotemedia-1) |
+
+###### Returns
+
+`void`
+
+<a id="connected"></a>
+
+##### connected()
+
+```ts
+connected(isConnected): void;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `isConnected` | `boolean` |
+
+###### Returns
+
+`void`
+
+<a id="ended"></a>
+
+##### ended()
+
+```ts
+ended(reason): void;
+```
+
+Not called after `leave()`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `reason` | [`RoomEndReason`](#roomendreason) |
+
+###### Returns
+
+`void`
+
+***
+
+<a id="mediaroom"></a>
+
+### MediaRoom
+
+#### Methods
+
+<a id="settrack"></a>
+
+##### setTrack()
+
+```ts
+setTrack(source, track): Promise<void>;
+```
+
+Send a track, or stop with `null`. Called again with the same track when it was muted
+or unmuted. Must not stop the track itself, and must not send before there is a key.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `source` | keyof [`MediaState`](#mediastate) |
+| `track` | `MediaStreamTrack` \| `null` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="setkey"></a>
+
+##### setKey()
+
+```ts
+setKey(
+   userId, 
+   index, 
+   key
+): Promise<void>;
+```
+
+Set the key of a person, which is 32 random bytes. The user's own key is used for
+sending from then on. Keys of others are kept by `index`, from 0 to `KEY_SLOTS - 1`.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `index` | `number` |
+| `key` | `Uint8Array` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="leave"></a>
+
+##### leave()
+
+```ts
+leave(): Promise<void>;
+```
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
+
 <a id="screenshareoptions"></a>
 
 ### ScreenShareOptions
@@ -854,6 +1131,16 @@ type CallEndReason =
 
 ***
 
+<a id="mediasource"></a>
+
+### MediaSource
+
+```ts
+type MediaSource = keyof MediaState;
+```
+
+***
+
 <a id="localsource"></a>
 
 ### LocalSource
@@ -894,6 +1181,20 @@ type MediaErrorReason =
 - `in-use`: another program uses it, or it does not work
 - `cancelled`: the user closed the dialog to choose a screen
 - `not-supported`: this browser cannot do it, or the page is not served over HTTPS
+
+***
+
+<a id="roomendreason"></a>
+
+### RoomEndReason
+
+```ts
+type RoomEndReason = "replaced" | "removed" | "failed";
+```
+
+- `replaced`: the user joined from another tab or device
+ - `removed`: the server put the user out
+ - `failed`: the connection was lost and could not be restored
 
 ## Functions
 
@@ -951,3 +1252,15 @@ Whether this browser can share a screen. Phones cannot, but can watch one.
 #### Returns
 
 `boolean`
+
+## Variables
+
+<a id="key_slots"></a>
+
+### KEY\_SLOTS
+
+```ts
+const KEY_SLOTS: 16 = 16;
+```
+
+How many keys of one person can be known at a time.
