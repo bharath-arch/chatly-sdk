@@ -1,5 +1,5 @@
 // Two people call each other in real browsers, through the real server, with fake cameras.
-// Install the browsers first: npx playwright install chromium firefox
+// Build first, and install the browsers: npx playwright install chromium firefox
 //
 // With coturn installed (apt install coturn), one call also goes through a TURN server.
 //
@@ -16,8 +16,8 @@ const root = join(import.meta.dirname, '..');
 const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
 
 const PAGE = `
-import * as sdk from './src/index.ts';
-import * as media from './src/calls/index.ts';
+import * as sdk from 'chatly-sdk';
+import * as media from 'chatly-sdk/calls';
 const { CallManager } = media;
 const port = new URLSearchParams(location.search).get('port');
 const transport = new sdk.WebSocketClient('ws://127.0.0.1:' + port, { getToken: (id) => id });

@@ -1,0 +1,951 @@
+# chatly-sdk/calls
+
+Audio and video calls with screen sharing, in browsers. Experimental, and not independently
+audited. Start with [CallManager](#callmanager), and read the
+[guide](https://github.com/bharath-arch/chatly-sdk/blob/main/docs/calls.md).
+
+## Classes
+
+<a id="call"></a>
+
+### Call
+
+A call with one other person. Emits `state` with the new `CallState` on every change;
+on `ended`, `endReason` is already set. Emits `remote-media` with a `MediaState` when the
+other person turns something on or off.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="id"></a>
+
+##### id
+
+###### Get Signature
+
+```ts
+get id(): string;
+```
+
+Changes once if both people call each other at the same time.
+
+###### Returns
+
+`string`
+
+<a id="state"></a>
+
+##### state
+
+###### Get Signature
+
+```ts
+get state(): CallState;
+```
+
+###### Returns
+
+[`CallState`](#callstate)
+
+<a id="endreason"></a>
+
+##### endReason
+
+###### Get Signature
+
+```ts
+get endReason(): CallEndReason | undefined;
+```
+
+###### Returns
+
+[`CallEndReason`](#callendreason) \| `undefined`
+
+<a id="remotestreams"></a>
+
+##### remoteStreams
+
+###### Get Signature
+
+```ts
+get remoteStreams(): RemoteStreams | undefined;
+```
+
+What the other person sends, once the call was accepted.
+
+###### Returns
+
+[`RemoteStreams`](#remotestreams-1) \| `undefined`
+
+<a id="remotemedia"></a>
+
+##### remoteMedia
+
+###### Get Signature
+
+```ts
+get remoteMedia(): Readonly<MediaState>;
+```
+
+What the other person has turned on.
+
+###### Returns
+
+`Readonly`\<[`MediaState`](#mediastate)\>
+
+<a id="local"></a>
+
+##### local
+
+###### Get Signature
+
+```ts
+get local(): LocalMedia;
+```
+
+The user's own microphone and camera. They are off until the app turns them on, which
+also works while it rings. Released when the call ends.
+
+###### Returns
+
+[`LocalMedia`](#localmedia)
+
+<a id="isaccepted"></a>
+
+##### isAccepted
+
+###### Get Signature
+
+```ts
+get isAccepted(): boolean;
+```
+
+Whether both agreed to the call, and it is not over.
+
+###### Returns
+
+`boolean`
+
+#### Methods
+
+<a id="accept"></a>
+
+##### accept()
+
+```ts
+accept(options?): Promise<void>;
+```
+
+Answer an incoming call. Pass `local` to go on with the devices of a preview.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options?` | \{ `local?`: [`LocalMedia`](#localmedia); \} |
+| `options.local?` | [`LocalMedia`](#localmedia) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="decline"></a>
+
+##### decline()
+
+```ts
+decline(): void;
+```
+
+Refuse an incoming call. Does nothing if it is over.
+
+###### Returns
+
+`void`
+
+<a id="end"></a>
+
+##### end()
+
+```ts
+end(): void;
+```
+
+Hang up, stop calling, or decline. Does nothing if the call is over.
+
+###### Returns
+
+`void`
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="contactid"></a> `contactId` | `readonly` | `string` | - |
+| <a id="direction"></a> `direction` | `readonly` | `"outgoing"` \| `"incoming"` | - |
+| <a id="video"></a> `video` | `readonly` | `boolean` | Whether the caller asked for a video call |
+| <a id="screen"></a> `screen` | `readonly` | [`ScreenShare`](#screenshare) | Shares the user's screen, once the call was accepted. |
+
+***
+
+<a id="callmanager"></a>
+
+### CallManager
+
+Makes and receives 1:1 calls. Create one per `ChatSDK`, after `setCurrentUser()`.
+
+Events:
+- `incoming` with a `Call` that rings on this device
+- `missed` with a `MissedCall`, also for calls while the user was offline
+
+With several tabs, a call rings in all of them, and stops when one answers.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="activecall"></a>
+
+##### activeCall
+
+###### Get Signature
+
+```ts
+get activeCall(): Call | undefined;
+```
+
+The call that the user is in, or is making. `undefined` while calls only ring.
+
+###### Returns
+
+[`Call`](#call) \| `undefined`
+
+#### Constructors
+
+<a id="constructor"></a>
+
+##### Constructor
+
+```ts
+new CallManager(sdk, options?): CallManager;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `sdk` | [`ChatSDK`](../chatly-sdk.md#chatsdk) |
+| `options?` | [`CallManagerOptions`](#callmanageroptions) |
+
+###### Returns
+
+[`CallManager`](#callmanager)
+
+###### Overrides
+
+`EventEmitter.constructor`
+
+#### Methods
+
+<a id="call-1"></a>
+
+##### call()
+
+```ts
+call(contactId, options?): Promise<Call>;
+```
+
+Call a contact. Resolves once the invite was sent, not when they answer.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `contactId` | `string` |
+| `options?` | [`CallOptions`](#calloptions) |
+
+###### Returns
+
+`Promise`\<[`Call`](#call)\>
+
+<a id="close"></a>
+
+##### close()
+
+```ts
+close(): Promise<void>;
+```
+
+End all calls and stop listening, for example before the user signs out.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
+
+<a id="localmedia"></a>
+
+### LocalMedia
+
+The user's own microphone and camera. Works without a call, for a preview, and can then
+be handed to a call, which takes care of it from there.
+
+Events:
+- `change` when something was turned on or off
+- `lost` with `"microphone"` or `"camera"`, when it stopped by itself, for example because
+  it was unplugged or the user took back the permission. It is then off.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="ismicrophoneon"></a>
+
+##### isMicrophoneOn
+
+###### Get Signature
+
+```ts
+get isMicrophoneOn(): boolean;
+```
+
+Whether others can hear the user.
+
+###### Returns
+
+`boolean`
+
+<a id="iscameraon"></a>
+
+##### isCameraOn
+
+###### Get Signature
+
+```ts
+get isCameraOn(): boolean;
+```
+
+###### Returns
+
+`boolean`
+
+<a id="cameratrack"></a>
+
+##### cameraTrack
+
+###### Get Signature
+
+```ts
+get cameraTrack(): MediaStreamTrack | undefined;
+```
+
+The user's own picture, to show it in a muted `<video>`.
+
+###### Returns
+
+`MediaStreamTrack` \| `undefined`
+
+<a id="microphonetrack"></a>
+
+##### microphoneTrack
+
+###### Get Signature
+
+```ts
+get microphoneTrack(): MediaStreamTrack | undefined;
+```
+
+###### Returns
+
+`MediaStreamTrack` \| `undefined`
+
+#### Constructors
+
+<a id="constructor-1"></a>
+
+##### Constructor
+
+```ts
+new LocalMedia(options?): LocalMedia;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options?` | `EventEmitterOptions` |
+
+###### Returns
+
+[`LocalMedia`](#localmedia)
+
+###### Inherited from
+
+`EventEmitter.constructor`
+
+#### Methods
+
+<a id="turnonmicrophone"></a>
+
+##### turnOnMicrophone()
+
+```ts
+turnOnMicrophone(): Promise<void>;
+```
+
+Turn the microphone on, or unmute it. Throws a `MediaError` if that is not possible.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="usemicrophone"></a>
+
+##### useMicrophone()
+
+```ts
+useMicrophone(options): Promise<void>;
+```
+
+Choose a microphone. If it is on, switches at once, and stays muted if it was. If not,
+the choice is for the next time. If the new one does not work, the old one stays on.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | `MediaTrackConstraints` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="mute"></a>
+
+##### mute()
+
+```ts
+mute(): Promise<void>;
+```
+
+Mute. The microphone stays open, so that turning it on again is instant and the browser
+does not ask again. Only silence is sent.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="turnoncamera"></a>
+
+##### turnOnCamera()
+
+```ts
+turnOnCamera(): Promise<void>;
+```
+
+Turn the camera on. Throws a `MediaError` if that is not possible.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="usecamera"></a>
+
+##### useCamera()
+
+```ts
+useCamera(options): Promise<void>;
+```
+
+Choose a camera, like `useMicrophone()`.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | `MediaTrackConstraints` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="turnoffcamera"></a>
+
+##### turnOffCamera()
+
+```ts
+turnOffCamera(): Promise<void>;
+```
+
+Turn the camera off, and its light too.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="stop"></a>
+
+##### stop()
+
+```ts
+stop(): void;
+```
+
+Release the microphone and camera for good. A call does this when it ends.
+
+###### Returns
+
+`void`
+
+***
+
+<a id="mediaerror"></a>
+
+### MediaError
+
+The camera, microphone or screen cannot be used. `reason` says what to tell the user.
+
+#### Extends
+
+- [`SDKError`](../chatly-sdk.md#sdkerror)
+
+#### Constructors
+
+<a id="constructor-2"></a>
+
+##### Constructor
+
+```ts
+new MediaError(message, reason): MediaError;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `message` | `string` |
+| `reason` | [`MediaErrorReason`](#mediaerrorreason) |
+
+###### Returns
+
+[`MediaError`](#mediaerror)
+
+###### Overrides
+
+[`SDKError`](../chatly-sdk.md#sdkerror).[`constructor`](../chatly-sdk.md#constructor-12)
+
+#### Methods
+
+<a id="tojson"></a>
+
+##### toJSON()
+
+```ts
+toJSON(): object;
+```
+
+###### Returns
+
+`object`
+
+| Name | Type |
+| ------ | ------ |
+| `name` | `string` |
+| `message` | `string` |
+| `code` | `string` |
+| `retryable` | `boolean` |
+| `details` | `Record`\<`string`, `unknown`\> \| `undefined` |
+
+###### Inherited from
+
+[`SDKError`](../chatly-sdk.md#sdkerror).[`toJSON`](../chatly-sdk.md#tojson)
+
+#### Properties
+
+| Property | Modifier | Type | Default value | Inherited from |
+| ------ | ------ | ------ | ------ | ------ |
+| <a id="reason"></a> `reason` | `readonly` | [`MediaErrorReason`](#mediaerrorreason) | `undefined` | - |
+| <a id="code"></a> `code` | `public readonly` | `string` | `undefined` | [`SDKError`](../chatly-sdk.md#sdkerror).[`code`](../chatly-sdk.md#code) |
+| <a id="retryable"></a> `retryable` | `public readonly` | `boolean` | `false` | [`SDKError`](../chatly-sdk.md#sdkerror).[`retryable`](../chatly-sdk.md#retryable) |
+| <a id="details"></a> `details?` | `public readonly` | `Record`\<`string`, `unknown`\> | `undefined` | [`SDKError`](../chatly-sdk.md#sdkerror).[`details`](../chatly-sdk.md#details) |
+
+***
+
+<a id="screenshare"></a>
+
+### ScreenShare
+
+Shares a screen, window or tab, next to the camera. The browser lets the user choose.
+
+Emits `change` when it starts and stops, also when the user stops it with the button of
+the browser.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="ison"></a>
+
+##### isOn
+
+###### Get Signature
+
+```ts
+get isOn(): boolean;
+```
+
+###### Returns
+
+`boolean`
+
+<a id="hasaudio"></a>
+
+##### hasAudio
+
+###### Get Signature
+
+```ts
+get hasAudio(): boolean;
+```
+
+Whether sound is shared too.
+
+###### Returns
+
+`boolean`
+
+<a id="localstream"></a>
+
+##### localStream
+
+###### Get Signature
+
+```ts
+get localStream(): MediaStream | undefined;
+```
+
+What is shared, for a preview. Mute it, or it echoes.
+
+###### Returns
+
+`MediaStream` \| `undefined`
+
+#### Constructors
+
+<a id="constructor-3"></a>
+
+##### Constructor
+
+```ts
+new ScreenShare(options?): ScreenShare;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options?` | `EventEmitterOptions` |
+
+###### Returns
+
+[`ScreenShare`](#screenshare)
+
+###### Inherited from
+
+`EventEmitter.constructor`
+
+#### Methods
+
+<a id="start"></a>
+
+##### start()
+
+```ts
+start(__namedParameters?): Promise<void>;
+```
+
+Ask the user what to share. Browsers allow this only right after a click. Throws a
+`MediaError` with the reason `cancelled` if the user changes their mind.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `__namedParameters?` | [`ScreenShareOptions`](#screenshareoptions) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="stop-1"></a>
+
+##### stop()
+
+```ts
+stop(): Promise<void>;
+```
+
+Does nothing if nothing is shared.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+## Interfaces
+
+<a id="callmanageroptions"></a>
+
+### CallManagerOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-allowcall"></a> `allowCall?` | (`contactId`) => `boolean` \| `Promise`\<`boolean`\> | Whether a contact may call this user. If not, the call is ignored, and the caller hears nothing. Default: everyone whom the server lets through may. |
+| <a id="property-ringtimeout"></a> `ringTimeout?` | `number` | How long to call before giving up, in ms. Default: 45 seconds. |
+| <a id="property-iceservers"></a> `iceServers?` | \| `RTCIceServer`[] \| (() => `RTCIceServer`[] \| `Promise`\<`RTCIceServer`[]\>) | STUN and TURN servers, or a function that is asked for every call, such as `serverIceServers(transport)`. Without them, calls work only in the same network. |
+| <a id="property-relayonly"></a> `relayOnly?` | `boolean` | Send everything through a TURN server, so that the other person does not see this user's IP address. Calls fail if there is none. Default: false. |
+
+***
+
+<a id="calloptions"></a>
+
+### CallOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-video"></a> `video?` | `boolean` | Tell the contact that this is a video call. Does not turn the camera on. Default: false |
+| <a id="property-local"></a> `local?` | [`LocalMedia`](#localmedia) | Go on with the microphone and camera of a preview |
+
+***
+
+<a id="missedcall"></a>
+
+### MissedCall
+
+A call that came while the user could not answer it.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-callid"></a> `callId` | `string` | The same in every tab, so that an app can store it once |
+| <a id="property-contactid"></a> `contactId` | `string` | - |
+| <a id="property-video-1"></a> `video` | `boolean` | - |
+
+***
+
+<a id="mediastate"></a>
+
+### MediaState
+
+What someone can send in a call.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-microphone"></a> `microphone` | `boolean` | - |
+| <a id="property-camera"></a> `camera` | `boolean` | - |
+| <a id="property-screen"></a> `screen` | `boolean` | - |
+| <a id="property-screenaudio"></a> `screenAudio` | `boolean` | Sound of the shared screen |
+
+***
+
+<a id="remotestreams-1"></a>
+
+### RemoteStreams
+
+What the other person sends. Each stream stays the same for the whole call.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-microphone-1"></a> `microphone` | `MediaStream` | - |
+| <a id="property-camera-1"></a> `camera` | `MediaStream` | - |
+| <a id="property-screen-1"></a> `screen` | `MediaStream` | Picture and sound of a shared screen |
+
+***
+
+<a id="devices"></a>
+
+### Devices
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-microphones"></a> `microphones` | `MediaDeviceInfo`[] | - |
+| <a id="property-cameras"></a> `cameras` | `MediaDeviceInfo`[] | - |
+| <a id="property-speakers"></a> `speakers` | `MediaDeviceInfo`[] | Empty where the browser does not let pages choose, such as in Safari |
+
+***
+
+<a id="screenshareoptions"></a>
+
+### ScreenShareOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-audio"></a> `audio?` | `boolean` | Also share sound. Works in Chrome and Edge on computers, mostly for tabs. Elsewhere only the picture is shared; `hasAudio` says which it was. Default: true. |
+| <a id="property-content"></a> `content?` | `"detail"` \| `"motion"` | `detail` keeps text sharp, and shows fewer pictures per second if the connection is slow. `motion` is for videos, and does the opposite. Default: `detail`. |
+
+## Type Aliases
+
+<a id="callstate"></a>
+
+### CallState
+
+```ts
+type CallState = 
+  | "calling"
+  | "ringing"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "ended";
+```
+
+- `calling`: the invite is on its way
+- `ringing`: the other person's device rings, or this one
+- `connecting`: accepted, and being connected
+- `connected`: both can hear and see each other
+- `reconnecting`: the connection was lost, and is being restored
+- `ended`: over, see `endReason`
+
+***
+
+<a id="callendreason"></a>
+
+### CallEndReason
+
+```ts
+type CallEndReason = 
+  | "hung-up"
+  | "cancelled"
+  | "declined"
+  | "busy"
+  | "no-answer"
+  | "answered-elsewhere"
+  | "failed";
+```
+
+- `hung-up`: one of the two ended a call that was accepted
+- `cancelled`: the caller gave up before it was accepted
+- `declined`, `busy`: by the person who was called
+- `no-answer`: nobody answered in time
+- `answered-elsewhere`: accepted or declined in another tab of this user
+- `failed`: the call could not be set up, for example because the connection was lost
+
+***
+
+<a id="localsource"></a>
+
+### LocalSource
+
+```ts
+type LocalSource = "microphone" | "camera";
+```
+
+***
+
+<a id="deviceoptions"></a>
+
+### DeviceOptions
+
+```ts
+type DeviceOptions = MediaTrackConstraints;
+```
+
+`deviceId` is one from `listDevices()`; other constraints are passed to the browser.
+
+***
+
+<a id="mediaerrorreason"></a>
+
+### MediaErrorReason
+
+```ts
+type MediaErrorReason = 
+  | "permission-denied"
+  | "not-found"
+  | "in-use"
+  | "cancelled"
+  | "not-supported";
+```
+
+- `permission-denied`: the user or the browser's settings refused it
+- `not-found`: there is no such device, or it was unplugged
+- `in-use`: another program uses it, or it does not work
+- `cancelled`: the user closed the dialog to choose a screen
+- `not-supported`: this browser cannot do it, or the page is not served over HTTPS
+
+## Functions
+
+<a id="listdevices"></a>
+
+### listDevices()
+
+```ts
+function listDevices(): Promise<Devices>;
+```
+
+The devices of this computer. Before the user allowed a camera or microphone, browsers
+leave out the names, so ask again afterwards.
+
+#### Returns
+
+`Promise`\<[`Devices`](#devices)\>
+
+***
+
+<a id="ondeviceschanged"></a>
+
+### onDevicesChanged()
+
+```ts
+function onDevicesChanged(listener): () => void;
+```
+
+Calls the listener when a device is plugged in or out. Returns a function that stops it.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `listener` | () => `void` |
+
+#### Returns
+
+() => `void`
+
+***
+
+<a id="cansharescreen"></a>
+
+### canShareScreen()
+
+```ts
+function canShareScreen(): boolean;
+```
+
+Whether this browser can share a screen. Phones cannot, but can watch one.
+
+#### Returns
+
+`boolean`

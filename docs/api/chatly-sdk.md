@@ -2610,6 +2610,7 @@ Base SDK Error class
 - [`IdentityChangedError`](#identitychangederror)
 - [`TransportError`](#transporterror)
 - [`ConfigError`](#configerror)
+- [`MediaError`](chatly-sdk/calls.md#mediaerror)
 
 #### Constructors
 

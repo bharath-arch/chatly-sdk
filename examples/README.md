@@ -27,6 +27,8 @@ Asynchronous messaging without WebSocket
 - [`04-live-chat/`](./04-live-chat/) - Live chat with WebSocket (WhatsApp-style)
 - [`05-hybrid-messaging/`](./05-hybrid-messaging/) - Hybrid online/offline messaging
 
+- [`09-video-call/`](./09-video-call/) - 1:1 video calls with screen sharing, in the browser (experimental)
+
 ### 3. **Database Integration**
 - [`06-postgresql-integration/`](./06-postgresql-integration/) - PostgreSQL storage adapter
 
