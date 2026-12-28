@@ -169,6 +169,7 @@ async function check(name) {
     }
 
     // Switching the camera, muting, and turning the camera off, as the other side sees it
+    await a.bringToFront(); // Firefox lists devices only for a page that the user looks at
     const cameras = await a.evaluate(async () => (await media.listDevices()).cameras.map(({ deviceId }) => deviceId));
     await a.evaluate((deviceId) => call.local.useCamera({ deviceId, width: 640, height: 480 }), cameras.at(-1));
     await until(b, `document.querySelector('video').videoWidth === 640`);
