@@ -4,6 +4,7 @@ export default defineConfig([
   {
     entry: {
       index: 'src/index.ts',
+      'calls/index': 'src/calls/index.ts',
       node: 'src/node.ts',
       s3: 'src/s3.ts',
       'server/index': 'src/server/index.ts',

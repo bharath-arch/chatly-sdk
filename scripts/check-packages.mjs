@@ -54,6 +54,7 @@ try {
 } catch (error) {
   if (!(error instanceof sdk.ConfigError)) throw error;
 }
+if (typeof require('chatly-sdk/calls').CallManager !== 'function') throw new Error('No CallManager');
 (async () => {
   const esm = await import('chatly-sdk');
   const { EncryptedFileKeyStore: FromEsm } = await import('chatly-sdk/node');
@@ -72,7 +73,9 @@ import { ChatSDK, IndexedDBKeyStore } from 'chatly-sdk';
 import type { Message, StorageProvider } from 'chatly-sdk';
 import { EncryptedFileKeyStore, LocalStorageProvider } from 'chatly-sdk/node';
 import { ChatServer } from 'chatly-sdk/server';
+import { CallManager } from 'chatly-sdk/calls';
 import { RedisQueue } from 'chatly-sdk/server/redis';
+export const callsOf = (sdk: ChatSDK): CallManager => new CallManager(sdk);
 export const start = () => ChatServer.start({ port: 1, authenticate: () => undefined, queue: new RedisQueue({ sendCommand: async () => 1 }) });
 export const storage: StorageProvider = new LocalStorageProvider('./files');
 export const stores = [new EncryptedFileKeyStore({ directory: 'x', passphrase: 'y' }), new IndexedDBKeyStore()];
@@ -90,6 +93,7 @@ try {
   const code = (file) => readFileSync(join(directory, 'node_modules/chatly-sdk/dist', file), 'utf8');
   if (!/from ["']ws["']/.test(code('server/index.js'))) throw new Error('The server has its own copy of ws');
   if (/["']ws["']/.test(code('index.js'))) throw new Error('The main package loads the server');
+  if (/RTCPeerConnection/.test(code('index.js'))) throw new Error('The main package loads calls');
   writeFileSync(join(directory, 'check.mjs'), SCRIPT);
   execFileSync('node', ['check.mjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
 
@@ -102,7 +106,7 @@ try {
   execFileSync('node', [tsc, ...options, '--module', 'nodenext', 'types.mts', 'types.cts'], { cwd: directory, stdio: 'inherit' });
   execFileSync('node', [tsc, ...options, '--module', 'esnext', '--moduleResolution', 'bundler', 'types.mts'], { cwd: directory, stdio: 'inherit' });
 
-  writeFileSync(join(directory, 'app.js'), "import { ChatSDK } from 'chatly-sdk'; console.log(ChatSDK);");
+  writeFileSync(join(directory, 'app.js'), "import { ChatSDK } from 'chatly-sdk'; import { CallManager } from 'chatly-sdk/calls'; console.log(ChatSDK, CallManager);");
   const { errors, warnings } = await build({
     absWorkingDir: directory, entryPoints: ['app.js'], bundle: true, platform: 'browser', format: 'esm', write: false,
   });

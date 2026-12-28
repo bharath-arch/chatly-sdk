@@ -92,7 +92,7 @@ The server stores public keys only. It could still hand out false ones: clients 
 ## Calls
 
 > [!NOTE]
-> Calls are in development, and not part of a release yet.
+> [Calls](./calls.md) are experimental, and not independently audited.
 
 In a 1:1 call, two browsers connect directly. Many networks do not allow that, so calls need a TURN server, which passes the encrypted media on and cannot hear or see it. [coturn](https://github.com/coturn/coturn) is one that you can run yourself:
 

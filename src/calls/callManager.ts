@@ -1,7 +1,8 @@
 import { EventEmitter } from "events";
 import { generateUUID } from "../crypto/uuid.js";
 import type { ChatSDK, ReceivedCallSignal } from "../index.js";
-import { ConfigError, SDKError, SessionError, ValidationError } from "../utils/errors.js";
+import type { SDKError } from "../utils/errors.js";
+import { ConfigError, SessionError, ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { Call } from "./call.js";
 import type { CallEndReason } from "./call.js";
@@ -408,7 +409,8 @@ export class CallManager extends EventEmitter {
         try {
           return await this.sdk.sendCallSignal(this.userId, contactId, callId, signal);
         } catch (error) {
-          const canRetry = error instanceof SDKError && error.retryable && Date.now() < giveUpAt;
+          // Not `instanceof`, because an app can load the main package as another module format
+          const canRetry = (error as Partial<SDKError> | undefined)?.retryable === true && Date.now() < giveUpAt;
           // The user is told at once that they cannot call, and nobody waits for a sign-out
           if (!canRetry || signal.action === "invite" || this.closed) {
             logger.warn("Could not send a call signal", error);

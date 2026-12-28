@@ -34,7 +34,7 @@ try {
   const files = tracked.split('\n').filter((file) => file && existsSync(join(root, file)));
 
   const origins = new Map();
-  for (const file of files.filter((name) => /^(README|docs\/migration.*|docs\/server|SECURITY)\.md$/.test(name))) {
+  for (const file of files.filter((name) => /^(README|docs\/migration.*|docs\/server|docs\/calls|SECURITY)\.md$/.test(name))) {
     const text = readFileSync(join(root, file), 'utf8');
     for (const match of text.matchAll(/^( *)```(?:typescript|tsx)\n(.*?)^ *```/gms)) {
       const line = text.slice(0, match.index).split('\n').length;
@@ -46,11 +46,13 @@ try {
   // What examples use without making it, so that wrong calls are noticed
   writeFileSync(join(directory, 'globals.d.ts'), `
     import type * as C from 'chatly-sdk';
+    import type { Call, CallManager } from 'chatly-sdk/calls';
     declare global {
       const sdk: C.ChatSDK, transport: C.WebSocketClient, options: any;
       const session: C.ChatSession, groupSession: C.GroupSession, message: C.Message;
       const user: C.UserProfile, currentUser: C.UserProfile, contact: C.UserProfile;
       const keyStore: C.KeyStore, keyDirectory: C.KeyDirectoryAdapter, storage: C.StorageProvider;
+      const calls: CallManager, call: Call;
       const file: File, legacyUser: C.LegacyUser & { createdAt: number }, visibleMessages: C.Message[];
       const getToken: () => Promise<string>;
     }
@@ -62,6 +64,7 @@ try {
       skipLibCheck: true, types: ['node'], lib: ['es2023', 'dom'],
       paths: {
         'chatly-sdk': [join(root, 'dist/index.d.ts')], 'chatly-sdk/*': [join(root, 'dist/*.d.ts')],
+        'chatly-sdk/calls': [join(root, 'dist/calls/index.d.ts')],
         'chatly-sdk/server': [join(root, 'dist/server/index.d.ts')],
       },
     },

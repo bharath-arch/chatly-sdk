@@ -55,9 +55,9 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 - Denial of service against the server.
 - Applications built on Chatly that log or store decrypted content themselves.
 
-### Calls (in development)
+### Calls (experimental)
 
-Calls are not part of a release yet. This is what they are designed to protect, see the [design record](docs/adr/0002-calls.md):
+1:1 calls are new, and nobody but their authors has reviewed them. This is what they are designed to protect, see the [design record](docs/adr/0002-calls.md):
 
 | Asset | Goal |
 |---|---|
@@ -68,7 +68,7 @@ What stays visible:
 
 - **The chat server** sees who exchanges system messages with whom, and when. It can guess from this that they are calling.
 - **A TURN or media server** sees the IP addresses of the participants, when they are in a call, and how much they send. That can reveal who is speaking.
-- **The other person in a 1:1 call** sees the user's IP address, unless all media goes through TURN.
+- **The other person in a 1:1 call** sees the user's IP address, unless all media goes through TURN (`relayOnly`).
 - **Participants** can record a call. Nothing can prevent that.
 
 As with messages, a server that hands out false keys could take part in a call with a contact who was not verified. Comparing safety numbers reveals it.

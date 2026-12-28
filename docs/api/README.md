@@ -2,6 +2,7 @@
 
 ## Modules
 
+- [chatly-sdk/calls](chatly-sdk/calls.md)
 - [chatly-sdk](chatly-sdk.md)
 - [chatly-sdk/node](chatly-sdk/node.md)
 - [chatly-sdk/s3](chatly-sdk/s3.md)

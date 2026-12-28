@@ -6,6 +6,7 @@
   ],
   "entryPoints": [
     "src/index.ts",
+    "src/calls/index.ts",
     "src/node.ts",
     "src/s3.ts",
     "src/server/index.ts",

@@ -1,0 +1,13 @@
+{
+  "name": "chatly-sdk-video-call-example",
+  "version": "1.0.0",
+  "description": "1:1 video calls with screen sharing, using Chatly SDK",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "chatly-sdk": "file:../..",
+    "esbuild": "^0.28.2"
+  }
+}

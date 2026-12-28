@@ -6,7 +6,8 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ### Added
 
-- `getIceServers` and `createTurnServer()` in `chatly-sdk/server`, and `serverIceServers()`: STUN and TURN servers with passwords that expire, for calls. Calls themselves are in development ([#78](https://github.com/bharath-arch/chatly-sdk/issues/78)).
+- **1:1 audio and video calls with screen sharing, as `chatly-sdk/calls`.** Experimental: the API can change in a minor version, and no independent third party has audited it. Runs in Chrome and Firefox. Setting up a call is end-to-end encrypted, and the media goes directly between the two browsers, or through a TURN server that cannot read it. See the [guide](docs/calls.md).
+- `getIceServers` and `createTurnServer()` in `chatly-sdk/server`, and `serverIceServers()`: STUN and TURN servers with passwords that expire
 
 ## chatly-sdk 3.0.1
 

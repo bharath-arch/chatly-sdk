@@ -1,3 +1,10 @@
+/**
+ * Audio and video calls with screen sharing, in browsers. Experimental, and not independently
+ * audited. Start with {@link CallManager}, and read the
+ * [guide](https://github.com/bharath-arch/chatly-sdk/blob/main/docs/calls.md).
+ *
+ * @module chatly-sdk/calls
+ */
 export { CallManager } from "./callManager.js";
 export type { CallManagerOptions, CallOptions, MissedCall } from "./callManager.js";
 export { Call } from "./call.js";

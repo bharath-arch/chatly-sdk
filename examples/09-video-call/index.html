@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Chatly video call</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { font: 16px system-ui; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+    video { width: 100%; background: #222; border-radius: 8px; }
+    #videos { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; margin: 1rem 0; }
+    figure { margin: 0; }
+    [hidden] { display: none !important; }
+    button { font: inherit; padding: .5rem 1rem; }
+  </style>
+  <h1>Chatly video call</h1>
+  <p id="status" role="status">Connecting…</p>
+  <p>
+    <button id="call" hidden>Call</button>
+    <button id="accept" hidden>Accept</button>
+    <button id="microphone" class="in-call" hidden>Mute</button>
+    <button id="camera" class="in-call" hidden>Turn camera off</button>
+    <button id="screen" class="in-call" hidden>Share screen</button>
+    <button id="end" hidden>End</button>
+  </p>
+  <div id="videos">
+    <figure id="own" hidden><video autoplay playsinline muted></video><figcaption>You</figcaption></figure>
+    <figure id="their-camera" hidden><video autoplay playsinline></video><figcaption>Their camera</figcaption></figure>
+    <figure id="their-screen" hidden><video autoplay playsinline></video><figcaption>Their screen</figcaption></figure>
+  </div>
+  <audio id="sound" autoplay></audio>
+  <script type="module" src="/app.js"></script>
+</html>

@@ -56,6 +56,16 @@
         "default": "./dist/server/redis.cjs"
       }
     },
+    "./calls": {
+      "import": {
+        "types": "./dist/calls/index.d.ts",
+        "default": "./dist/calls/index.js"
+      },
+      "require": {
+        "types": "./dist/calls/index.d.cts",
+        "default": "./dist/calls/index.cjs"
+      }
+    },
     "./browser": {
       "types": "./dist/index.d.ts",
       "default": "./dist/chatly.browser.js"
