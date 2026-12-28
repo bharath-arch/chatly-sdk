@@ -1,9 +1,10 @@
 // Runs in a web worker of its own. LiveKit's worker sets its handlers when it is imported.
 import "livekit-client/e2ee-worker";
+import { BLOCK } from "./block.js";
 import { alwaysEncrypted } from "./alwaysEncrypted.js";
 
 interface Transformer {
-  readable: unknown;
+  readable: ReadableStream;
   writable: unknown;
   options: Record<string, unknown>;
 }
@@ -21,6 +22,11 @@ scope.onmessage = ({ data }) => {
   if (message) onmessage({ data: message });
 };
 if (onrtctransform) {
-  scope.onrtctransform = ({ transformer: { readable, writable, options } }) =>
+  scope.onrtctransform = ({ transformer: { readable, writable, options } }) => {
+    if (options.kind === BLOCK) {
+      readable.pipeTo(new WritableStream()).catch(() => {}); // Ends when LiveKit takes over
+      return;
+    }
     onrtctransform({ transformer: { readable, writable, options: { ...options, encrypted: true } } });
+  };
 }

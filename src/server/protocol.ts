@@ -5,6 +5,8 @@
  * A connection starts with `auth`, and nothing else is accepted before `ready`.
  */
 
+import type { GroupCallRequest } from "./groupCalls.js";
+
 /** An encrypted message. The server can read who it is from and to, not what it says. */
 export interface RelayMessage {
   id: string;
@@ -51,7 +53,8 @@ export interface ClaimedKeys {
 export type ServerRequest =
   | KeyRequest
   /** Which STUN and TURN servers to use for a call */
-  | { action: "get-ice-servers" };
+  | { action: "get-ice-servers" }
+  | GroupCallRequest;
 
 /** The last three are always about the sender's own keys. */
 export type KeyRequest =
@@ -189,6 +192,10 @@ function parseRequest(id: string, value: unknown): ServerRequest {
       return { action: "count-one-time-keys" };
     case "get-ice-servers":
       return { action: "get-ice-servers" };
+    case "join-group-call":
+    case "get-group-call":
+      if (!isId(value.groupId)) throw invalid();
+      return { action: value.action, groupId: value.groupId };
     default:
       throw invalid();
   }

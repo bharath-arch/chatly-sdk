@@ -4607,6 +4607,62 @@ Check if transport is connected
 
 ***
 
+<a id="groupcalldirectory"></a>
+
+### GroupCallDirectory
+
+Asks a server about the calls of groups.
+
+#### Methods
+
+<a id="join"></a>
+
+##### join()
+
+```ts
+join(groupId): Promise<{
+  url: string;
+  token: string;
+}>;
+```
+
+What is needed to join the call of a group. Rejects if the user is not a member.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<\{
+  `url`: `string`;
+  `token`: `string`;
+\}\>
+
+<a id="participants"></a>
+
+##### participants()
+
+```ts
+participants(groupId): Promise<string[]>;
+```
+
+Who is in the call of a group. Empty if there is none.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+***
+
 <a id="websocketclientoptions"></a>
 
 ### WebSocketClientOptions
@@ -4800,6 +4856,29 @@ Split a 2.x user into its public profile and its private identity.
 | ------ | ------ |
 | `profile` | [`UserProfile`](#userprofile) |
 | `identity` | [`LocalIdentity`](#localidentity) |
+
+***
+
+<a id="servergroupcalls"></a>
+
+### serverGroupCalls()
+
+```ts
+function serverGroupCalls(client): GroupCallDirectory;
+```
+
+Asks a `chatly-sdk/server` with the option `groupCalls`, over the connection of a
+`WebSocketClient`. Pass the result as `groupCalls` to a `CallManager`.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `client` | `Pick`\<[`WebSocketClient`](#websocketclient), `"request"`\> |
+
+#### Returns
+
+[`GroupCallDirectory`](#groupcalldirectory)
 
 ***
 

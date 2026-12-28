@@ -139,7 +139,7 @@ remove(
 
 ###### Implementation of
 
-[`MessageQueue`](../server.md#messagequeue).[`remove`](../server.md#remove)
+[`MessageQueue`](../server.md#messagequeue).[`remove`](../server.md#remove-2)
 
 ***
 

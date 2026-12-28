@@ -59,9 +59,13 @@ Without a `ring` soon after `received`, the recipient sees a missed call. The ca
 Without a media server, everyone would send their video to everyone, which stops working beyond a few people. We use [LiveKit](https://github.com/livekit/livekit) (Apache-2.0), which can be self-hosted.
 
 - It is behind a small interface, `MediaServer`, so that another one can be used. The adapter is a separate import, `chatly-sdk/calls/livekit`. 1:1 calls do not load it.
-- LiveKit's client is part of that file, in one exact version. The first plan was an optional peer dependency. But its client accepts unencrypted media if the media server calls it that, so a dishonest server could put its own sound into a call. We change what its worker is told, which is only safe with a version that was checked. `scripts/check-group-calls.mjs` shows both: LiveKit's worker plays such sound, and ours drops it.
+- LiveKit's client is part of that file, in one exact version. The first plan was an optional peer dependency. But its client accepts unencrypted media if the media server calls it that, so a dishonest server could put its own sound into a call. We change what its worker is told, which is only safe with a version that was checked. Its client also connects the encryption some time after a track exists, and browsers pass media on until then. So our build makes it use a connection that throws all media away from the start, until the encryption takes over. `scripts/check-group-calls.mjs` shows both attacks, and that they do not work here.
 - `ChatServer` issues the tokens to join a room, after it asked `getGroupMembers`.
 - The media server forwards media that it cannot decrypt. Every participant has a random key, and sends it to the others over Olm. The keys change when someone joins or leaves.
+- A new key is random, and not derived from the old one. Those who come cannot decrypt what was said before, and those who leave cannot decrypt what is said afterwards. People who come within 0.3 seconds share one change. A new key is used when everyone has it, or after 3 seconds.
+- Who gets a key is decided by the group on this device and by `confirmNewMembers`, never by the media server. It only says who is connected.
+- Every participant sends each new key to everyone else, so the messages grow with the square of the number of people. That limits how many can be in a call, see #67.
+- Who starts a call tells the members, with an encrypted signal. It can be old, so their devices ask the server who is in the call, and ask again every 15 seconds while it goes on. A call also ends that way if the last person crashes.
 - If a browser cannot do this, joining fails. There is no fallback to media that the server could read.
 
 ### 5. Calls are a separate import, and experimental

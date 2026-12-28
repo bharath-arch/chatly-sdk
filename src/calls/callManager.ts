@@ -1,12 +1,17 @@
 import { EventEmitter } from "events";
+import { EVENTS } from "../constants.js";
 import { generateUUID } from "../crypto/uuid.js";
-import type { ChatSDK, ReceivedCallSignal } from "../index.js";
+import type { ChatSDK, GroupCallDirectory, ReceivedCallSignal } from "../index.js";
 import type { SDKError } from "../utils/errors.js";
 import { ConfigError, SessionError, ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { Call } from "./call.js";
 import type { CallEndReason } from "./call.js";
+import { GroupCall } from "./groupCall.js";
+import { GroupCallWatcher } from "./groupCallWatcher.js";
 import { LocalMedia } from "./localMedia.js";
+import { MediaError } from "./media.js";
+import type { MediaServer } from "./mediaServer.js";
 import type { CallSignal } from "./signals.js";
 import { TabChannel } from "./tabs.js";
 
@@ -28,6 +33,10 @@ export interface CallManagerOptions {
    * user's IP address. Calls fail if there is none. Default: false.
    */
   relayOnly?: boolean;
+  /** The media server for group calls, such as `new LiveKitMediaServer()`. */
+  mediaServer?: MediaServer;
+  /** Asks your server about group calls, such as `serverGroupCalls(transport)`. */
+  groupCalls?: GroupCallDirectory;
 }
 
 export interface CallOptions {
@@ -66,13 +75,18 @@ const SEND_RETRY_DELAY = 1000;
 const TAB_DELAY = 100;
 const MAX_INVITES = 20;
 const MAX_FINISHED = 200;
+/** Between telling two members about a group call. Half of what the server allows, so that keys get through */
+const ANNOUNCE_DELAY = 200;
 
 /**
- * Makes and receives 1:1 calls. Create one per `ChatSDK`, after `setCurrentUser()`.
+ * Makes and receives calls. Create one per `ChatSDK`, after `setCurrentUser()`.
  *
  * Events:
  * - `incoming` with a `Call` that rings on this device
  * - `missed` with a `MissedCall`, also for calls while the user was offline
+ *
+ * - `group-call` with a `GroupCallInfo`, when a member starts the call of a group, and while it
+ *   goes on when someone comes or goes. It also comes for the user's own call
  *
  * With several tabs, a call rings in all of them, and stops when one answers.
  */
@@ -81,14 +95,17 @@ export class CallManager extends EventEmitter {
   private readonly invites = new Map<string, Invite>();
   /** The calls that ring or go on in this tab. At most one is not an incoming, ringing one */
   private readonly calls = new Set<Call>();
-  private readonly servers = new WeakMap<Call, Promise<RTCIceServer[]>>();
+  private groupCall: GroupCall | undefined;
+  private readonly servers = new WeakMap<Call | GroupCall, Promise<RTCIceServer[]>>();
   private readonly timers = new Map<Call, ReturnType<typeof setTimeout>>();
-  /** Signals are sent one after the other, per call */
+  /** Signals are sent one after the other, per call and contact */
   private readonly sending = new Map<string, Promise<void>>();
   /** IDs of calls that are over, so that late signals do not start them again */
   private readonly finished = new Set<string>();
   private readonly tabs: TabChannel | undefined;
+  private readonly watcher: GroupCallWatcher | undefined;
   private closed = false;
+  private readonly groupChanged = () => this.groupCall?.check();
 
   constructor(
     private readonly sdk: ChatSDK,
@@ -97,6 +114,9 @@ export class CallManager extends EventEmitter {
     super();
     const { userId, lockName } = sdk.callContext();
     this.userId = userId;
+    if (options.groupCalls) {
+      this.watcher = new GroupCallWatcher(options.groupCalls, (info) => this.emit("group-call", info));
+    }
     // Only one tab can decrypt a signal, so it passes it on to the others
     if (lockName !== undefined) {
       this.tabs = new TabChannel(lockName, userId, (message) => {
@@ -104,6 +124,8 @@ export class CallManager extends EventEmitter {
         else this.answeredElsewhere(message.callId, message.missed);
       });
     }
+    sdk.on(EVENTS.GROUP_UPDATED, this.groupChanged);
+    sdk.on(EVENTS.GROUP_MEMBERS_CHANGED, this.groupChanged);
     sdk.onCallSignal((received) => {
       this.tabs?.post({ kind: "signal", received });
       this.receive(received, true);
@@ -115,12 +137,67 @@ export class CallManager extends EventEmitter {
     return [...this.calls].find(({ direction, state }) => direction === "outgoing" || state !== "ringing");
   }
 
+  /** The group call that the user is in, or is joining. */
+  get activeGroupCall(): GroupCall | undefined {
+    return this.groupCall;
+  }
+
+  /**
+   * Who is in the call of a group now. Empty if there is none. While there is one, the event
+   * `group-call` says when it changes. Ask for the user's groups when the app starts.
+   */
+  async groupCallParticipants(groupId: string): Promise<string[]> {
+    if (!this.watcher || this.closed) throw new ConfigError("This needs the option groupCalls");
+    return this.watcher.ask(groupId);
+  }
+
+  /**
+   * Join the call of a group, or start it if there is none. The media is end-to-end
+   * encrypted, or joining fails: there is no other way to take part.
+   */
+  async joinGroupCall(groupId: string, options: { local?: LocalMedia } = {}): Promise<GroupCall> {
+    this.checkFree();
+    const { mediaServer, groupCalls } = this.options;
+    if (!mediaServer || !groupCalls) throw new ConfigError("Group calls need the options mediaServer and groupCalls");
+    if (!mediaServer.isSupported()) {
+      throw new MediaError("This browser cannot encrypt group calls end-to-end", "not-supported");
+    }
+    const { local = new LocalMedia() } = options;
+    local.claim();
+    const { userId } = this;
+    const callId = generateUUID(); // Names the encryption sessions in which this user sends keys
+    const contacts = new Set<string>();
+    const refused = new Set<string>();
+    const call = new GroupCall(groupId, userId, local, {
+      members: () => this.sdk.callMembers(userId, groupId, refused),
+      send: (contactId, signal) => {
+        contacts.add(contactId);
+        return this.send(contactId, callId, signal);
+      },
+      ended: () => {
+        this.groupCall = undefined;
+        for (const contactId of contacts) this.forget(contactId, callId);
+      },
+    });
+    this.groupCall = call;
+    try {
+      const members = await this.sdk.callMembers(userId, groupId, refused); // Fails early, and asks about new members first
+      const [access, configuration] = await Promise.all([groupCalls.join(groupId), this.configuration(call)]);
+      const others = await groupCalls.participants(groupId);
+      if (call.state !== "ended") await call.start(mediaServer, access, configuration);
+      if (others.length === 0) void this.announce(call, members);
+    } catch (error) {
+      call.finish("failed");
+      throw error;
+    }
+    if ((call.state as string) === "ended") throw new SessionError("The call ended", { reason: call.endReason });
+    return call;
+  }
+
   /** Call a contact. Resolves once the invite was sent, not when they answer. */
   async call(contactId: string, options: CallOptions = {}): Promise<Call> {
-    if (this.closed) throw new SessionError("This CallManager is closed");
-    if (typeof RTCPeerConnection === "undefined") throw new ConfigError("Calls need WebRTC, which only browsers have");
     if (contactId === this.userId) throw new ValidationError("You cannot call yourself");
-    if (this.activeCall) throw new SessionError("There is already a call", { callId: this.activeCall.id });
+    this.checkFree();
     const { video = false, local } = options;
     local?.claim(); // Throws if it is in use, before anything starts
     const call = this.create(generateUUID(), contactId, "outgoing", video, local);
@@ -135,11 +212,41 @@ export class CallManager extends EventEmitter {
     return call;
   }
 
+  /** Tell the members that there is a call now. */
+  private async announce(call: GroupCall, members: string[]): Promise<void> {
+    for (const memberId of members) {
+      if (memberId === this.userId) continue;
+      if (call.state === "ended") return;
+      call.announce(memberId);
+      await new Promise((resolve) => setTimeout(resolve, ANNOUNCE_DELAY));
+    }
+  }
+
+  /** A member said that there is a call. */
+  private async announced(contactId: string, groupId: string): Promise<void> {
+    try {
+      const isMember = await this.sdk.isGroupMember(groupId, contactId);
+      if (isMember && !this.closed) this.watcher?.hint(groupId);
+    } catch (error) {
+      logger.warn("Ignored a call of a group that could not be loaded", error);
+    }
+  }
+
+  private checkFree(): void {
+    if (this.closed) throw new SessionError("This CallManager is closed");
+    if (typeof RTCPeerConnection === "undefined") throw new ConfigError("Calls need WebRTC, which only browsers have");
+    if (this.activeCall || this.groupCall) throw new SessionError("There is already a call");
+  }
+
   /** End all calls and stop listening, for example before the user signs out. */
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.sdk.onCallSignal(undefined);
+    this.sdk.off(EVENTS.GROUP_UPDATED, this.groupChanged);
+    this.sdk.off(EVENTS.GROUP_MEMBERS_CHANGED, this.groupChanged);
+    this.groupCall?.leave();
+    this.watcher?.stop();
     for (const call of [...this.calls]) {
       // Other tabs may still answer what only rings here
       if (this.isRinging(call) && this.tabs) call.finish("cancelled");
@@ -176,10 +283,15 @@ export class CallManager extends EventEmitter {
   /** `isFirst` is false for a signal that another tab decrypted. That one replies to it. */
   private receive({ callId, contactId, signal }: ReceivedCallSignal, isFirst: boolean): void {
     if (this.closed || this.finished.has(callId)) return;
+    if (signal.action === "group-key") {
+      if (this.groupCall?.groupId === signal.groupId) this.groupCall.receive(contactId, signal);
+      return;
+    }
     if (signal.action === "invite") {
       void this.invited(callId, contactId, signal.video, isFirst);
       return;
     }
+    if (signal.action === "group-call") return void this.announced(contactId, signal.groupId);
     const invite = this.invites.get(callId);
     if (invite?.contactId === contactId) {
       if (signal.action === "ring") this.ring(invite);
@@ -239,8 +351,8 @@ export class CallManager extends EventEmitter {
   /** Whether an invite cannot ring because of the call that the user is in. */
   private isRefused(invite: Invite): boolean {
     const { activeCall } = this;
-    if (!activeCall) return false;
-    if (activeCall.contactId !== invite.contactId) {
+    if (!activeCall && !this.groupCall) return false;
+    if (activeCall?.contactId !== invite.contactId) {
       this.reply(invite, { action: "decline", reason: "busy" });
       this.tabs?.post({ kind: "answered", callId: invite.callId, missed: true });
       this.miss(invite);
@@ -282,7 +394,7 @@ export class CallManager extends EventEmitter {
   }
 
   private async accept(call: Call): Promise<void> {
-    if (this.activeCall) throw new SessionError("End the other call first", { callId: this.activeCall.id });
+    if (this.activeCall || this.groupCall) throw new SessionError("End the other call first");
     this.tabs?.post({ kind: "answered", callId: call.id, missed: false });
     // First, so that it is ready when the offer comes
     if (!(await this.connect(call, false))) throw new SessionError("The call ended", { reason: call.endReason });
@@ -298,14 +410,11 @@ export class CallManager extends EventEmitter {
   private async connect(call: Call, isCaller: boolean): Promise<boolean> {
     clearTimeout(this.timers.get(call));
     call.change("connecting");
-    const iceServers = await this.findServers(call);
+    await this.findServers(call);
     if (call.state === "ended") return false;
-    const { relayOnly = false } = this.options;
     try {
-      if (relayOnly && !iceServers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/.test(url)))) {
-        throw new ConfigError("relayOnly needs a TURN server");
-      }
-      call.connect(isCaller, { iceServers, iceTransportPolicy: relayOnly ? "relay" : "all" }, (signal) => {
+      const configuration = await this.configuration(call);
+      call.connect(isCaller, configuration, (signal) => {
         // The connection goes on without the chat server, and gives up by itself
         this.send(call.contactId, call.id, signal).catch(() => {});
       });
@@ -317,8 +426,17 @@ export class CallManager extends EventEmitter {
     }
   }
 
+  private async configuration(call: Call | GroupCall): Promise<RTCConfiguration> {
+    const iceServers = await this.findServers(call);
+    const { relayOnly = false } = this.options;
+    if (relayOnly && !iceServers.some(({ urls }) => [urls].flat().some((url) => /^turns?:/.test(url)))) {
+      throw new ConfigError("relayOnly needs a TURN server");
+    }
+    return { iceServers, iceTransportPolicy: relayOnly ? "relay" : "all" };
+  }
+
   /** Asks once per call. Without servers, a direct connection may still work. */
-  private findServers(call: Call): Promise<RTCIceServer[]> {
+  private findServers(call: Call | GroupCall): Promise<RTCIceServer[]> {
     const known = this.servers.get(call);
     if (known) return known;
     const { iceServers = [] } = this.options;
@@ -396,7 +514,7 @@ export class CallManager extends EventEmitter {
 
   /** Delete the keys of a call, once everything about it was sent. */
   private forget(contactId: string, callId: string): void {
-    this.inTurn(callId, () => this.sdk.endCallSession(this.userId, contactId, callId)).catch((error) =>
+    this.inTurn(contactId, callId, () => this.sdk.endCallSession(this.userId, contactId, callId)).catch((error) =>
       logger.warn("Could not delete the keys of a call", error)
     );
   }
@@ -404,7 +522,7 @@ export class CallManager extends EventEmitter {
   /** Send a signal after those before it. Tries for a while, because connections drop. */
   private send(contactId: string, callId: string, signal: CallSignal): Promise<void> {
     const giveUpAt = Date.now() + SEND_TIMEOUT;
-    return this.inTurn(callId, async () => {
+    return this.inTurn(contactId, callId, async () => {
       for (;;) {
         try {
           return await this.sdk.sendCallSignal(this.userId, contactId, callId, signal);
@@ -422,12 +540,13 @@ export class CallManager extends EventEmitter {
     });
   }
 
-  private inTurn(callId: string, task: () => Promise<void>): Promise<void> {
-    const result = (this.sending.get(callId) ?? Promise.resolve()).then(task);
+  private inTurn(contactId: string, callId: string, task: () => Promise<void>): Promise<void> {
+    const turn = JSON.stringify([contactId, callId]);
+    const result = (this.sending.get(turn) ?? Promise.resolve()).then(task);
     const settled = result.catch(() => {}).then(() => {
-      if (this.sending.get(callId) === settled) this.sending.delete(callId);
+      if (this.sending.get(turn) === settled) this.sending.delete(turn);
     });
-    this.sending.set(callId, settled);
+    this.sending.set(turn, settled);
     return result;
   }
 }

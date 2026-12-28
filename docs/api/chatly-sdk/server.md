@@ -4,6 +4,114 @@ The relay server, for Node.js. Start with [ChatServer](#chatserver).
 
 ## Classes
 
+<a id="livekitrooms"></a>
+
+### LiveKitRooms
+
+Rooms on a LiveKit server, for the option `groupCalls` of `ChatServer`.
+
+#### Implements
+
+- [`CallRooms`](#callrooms)
+
+#### Constructors
+
+<a id="constructor"></a>
+
+##### Constructor
+
+```ts
+new LiveKitRooms(options): LiveKitRooms;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`LiveKitRoomsOptions`](#livekitroomsoptions) |
+
+###### Returns
+
+[`LiveKitRooms`](#livekitrooms)
+
+#### Methods
+
+<a id="createaccess-1"></a>
+
+##### createAccess()
+
+```ts
+createAccess(room, userId): RoomAccess;
+```
+
+Lets one user into one room, for a short time.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `userId` | `string` |
+
+###### Returns
+
+[`RoomAccess`](#roomaccess)
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`createAccess`](#createaccess)
+
+<a id="participants-1"></a>
+
+##### participants()
+
+```ts
+participants(room): Promise<string[]>;
+```
+
+The user IDs of those in a room. Empty if there is no such room.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`participants`](#participants)
+
+<a id="remove-1"></a>
+
+##### remove()
+
+```ts
+remove(room, userId): Promise<void>;
+```
+
+Put someone out of a room. Does nothing if they are not in it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `userId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`remove`](#remove)
+
+***
+
 <a id="queuefullerror"></a>
 
 ### QueueFullError
@@ -14,7 +122,7 @@ The relay server, for Node.js. Start with [ChatServer](#chatserver).
 
 #### Constructors
 
-<a id="constructor"></a>
+<a id="constructor-1"></a>
 
 ##### Constructor
 
@@ -44,7 +152,7 @@ Keeps messages in memory. Waiting messages are lost when the process stops.
 
 #### Constructors
 
-<a id="constructor-1"></a>
+<a id="constructor-2"></a>
 
 ##### Constructor
 
@@ -121,7 +229,7 @@ A user's waiting messages, oldest first.
 
 [`MessageQueue`](#messagequeue).[`list`](#list)
 
-<a id="remove-1"></a>
+<a id="remove-3"></a>
 
 ##### remove()
 
@@ -147,7 +255,7 @@ remove(
 
 ###### Implementation of
 
-[`MessageQueue`](#messagequeue).[`remove`](#remove)
+[`MessageQueue`](#messagequeue).[`remove`](#remove-2)
 
 ***
 
@@ -238,6 +346,27 @@ cluster, on every server.
 ###### Returns
 
 `void`
+
+<a id="checkgroupcall"></a>
+
+##### checkGroupCall()
+
+```ts
+checkGroupCall(groupId): Promise<void>;
+```
+
+Put people out of the call of a group who are not members anymore. This happens every 30
+seconds by itself; call it after removing a member, to do it at once.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
 
 <a id="close"></a>
 
@@ -399,6 +528,93 @@ Called when events may have been missed, such as after losing the connection
 ###### Returns
 
 `void`
+
+***
+
+<a id="roomaccess"></a>
+
+### RoomAccess
+
+What a client needs to join a room of a media server.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-url"></a> `url` | `string` |
+| <a id="property-token"></a> `token` | `string` |
+
+***
+
+<a id="callrooms"></a>
+
+### CallRooms
+
+The rooms of a media server. `LiveKitRooms` is one.
+
+#### Methods
+
+<a id="createaccess"></a>
+
+##### createAccess()
+
+```ts
+createAccess(room, userId): RoomAccess | Promise<RoomAccess>;
+```
+
+Lets one user into one room, for a short time.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `userId` | `string` |
+
+###### Returns
+
+[`RoomAccess`](#roomaccess) \| `Promise`\<[`RoomAccess`](#roomaccess)\>
+
+<a id="participants"></a>
+
+##### participants()
+
+```ts
+participants(room): Promise<string[]>;
+```
+
+The user IDs of those in a room. Empty if there is no such room.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+<a id="remove"></a>
+
+##### remove()
+
+```ts
+remove(room, userId): Promise<void>;
+```
+
+Put someone out of a room. Does nothing if they are not in it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `userId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
 
 ***
 
@@ -569,6 +785,21 @@ All limits. Set one to `Infinity` to turn it off.
 
 ***
 
+<a id="livekitroomsoptions"></a>
+
+### LiveKitRoomsOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-url-1"></a> `url` | `string` | The address of the LiveKit server for clients, such as `wss://livekit.example.com` |
+| <a id="property-apiurl"></a> `apiUrl?` | `string` | Its address for this server, if that is another one. Default: from `url` |
+| <a id="property-apikey"></a> `apiKey` | `string` | - |
+| <a id="property-apisecret"></a> `apiSecret` | `string` | Never send it to clients |
+
+***
+
 <a id="relaymessage"></a>
 
 ### RelayMessage
@@ -607,7 +838,7 @@ An encrypted message. The server can read who it is from and to, not what it say
 | `metadata.size` | `number` |
 | <a id="property-storage"></a> `storage?` | `string` |
 | <a id="property-storagekey"></a> `storageKey?` | `string` |
-| <a id="property-url"></a> `url?` | `string` |
+| <a id="property-url-2"></a> `url?` | `string` |
 
 ***
 
@@ -729,7 +960,7 @@ A user's waiting messages, oldest first.
 
 `Promise`\<[`RelayMessage`](#relaymessage)[]\>
 
-<a id="remove"></a>
+<a id="remove-2"></a>
 
 ##### remove()
 
@@ -786,6 +1017,7 @@ Who a token belongs to.
 | <a id="property-getgroupmembers"></a> `getGroupMembers?` | (`groupId`) => `Promise`\<`string`[] \| `undefined`\> | The current members of a group, or `undefined` if it does not exist. Decides who may send to a group and who receives it. Without this, group messages are refused. |
 | <a id="property-keydirectory"></a> `keyDirectory?` | [`KeyDirectory`](#keydirectory) | Where users' public encryption keys are stored. Lets clients use `ServerKeyDirectory`. Without this, they need another way to exchange keys. |
 | <a id="property-geticeservers"></a> `getIceServers?` | (`userId`) => [`IceServer`](#iceserver)[] \| `Promise`\<[`IceServer`](#iceserver)[]\> | The STUN and TURN servers that a user should use for calls, such as from `createTurnServer()`. Without this, calls work only where a direct connection does. |
+| <a id="property-groupcalls"></a> `groupCalls?` | [`CallRooms`](#callrooms) | The media server for group calls, such as `LiveKitRooms`. Members of a group may join its call. Needs `getGroupMembers`. Without this, there are no group calls. |
 | <a id="property-cansend"></a> `canSend?` | (`senderId`, `receiverId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may write to someone else, for example for block lists. Default: yes. |
 | <a id="property-canseepresence"></a> `canSeePresence?` | (`viewerId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may see if someone else is online. Default: no. |
 | <a id="property-queue"></a> `queue?` | [`MessageQueue`](#messagequeue) | Where messages wait for their recipients. Default: in memory, lost on restart. |
@@ -799,6 +1031,24 @@ Who a token belongs to.
 
 ## Type Aliases
 
+<a id="groupcallrequest"></a>
+
+### GroupCallRequest
+
+```ts
+type GroupCallRequest = 
+  | {
+  action: "join-group-call";
+  groupId: string;
+}
+  | {
+  action: "get-group-call";
+  groupId: string;
+};
+```
+
+***
+
 <a id="serverrequest"></a>
 
 ### ServerRequest
@@ -808,7 +1058,8 @@ type ServerRequest =
   | KeyRequest
   | {
   action: "get-ice-servers";
-};
+}
+  | GroupCallRequest;
 ```
 
 Requests that get a `response`.
@@ -828,6 +1079,10 @@ Requests that get a `response`.
 ```
 
 Which STUN and TURN servers to use for a call
+
+***
+
+[`GroupCallRequest`](#groupcallrequest)
 
 ***
 

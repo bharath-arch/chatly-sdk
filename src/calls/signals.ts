@@ -1,3 +1,6 @@
+import { base64ToBytes } from "../crypto/utils.js";
+import { KEY_SLOTS } from "./mediaServer.js";
+
 /** An address at which a device may be reached, as in `RTCIceCandidateInit`. */
 export interface CallCandidate {
   candidate: string;
@@ -20,12 +23,21 @@ export type CallSignal =
   | { action: "description"; type: "offer" | "answer"; sdp: string }
   | { action: "candidates"; candidates: CallCandidate[] }
   /** Asks the caller for a new offer, because the connection was lost */
-  | { action: "restart" };
+  | { action: "restart" }
+  /**
+   * The key with which the sender encrypts their media in the call of a group. `callId` is
+   * then one that the sender made up when they joined
+   */
+  | { action: "group-key"; groupId: string; index: number; key: string }
+  /** The sender started the call of a group. It can be over by now, so ask the server */
+  | { action: "group-call"; groupId: string };
 
 const MAX_CALL_ID_LENGTH = 64;
 const MAX_SDP_LENGTH = 200_000;
 const MAX_CANDIDATES = 100;
 const MAX_CANDIDATE_LENGTH = 1000;
+const MAX_GROUP_ID_LENGTH = 256;
+const GROUP_KEY_BYTES = 32;
 
 type Fields = Record<string, unknown>;
 
@@ -68,8 +80,31 @@ export function parseCallSignal(value: unknown): CallSignal | undefined {
       const candidates = value.candidates.map(parseCandidate);
       return candidates.every((candidate) => candidate !== undefined) ? { action, candidates } : undefined;
     }
+    case "group-key": {
+      const { groupId, index, key } = value;
+      return isText(groupId, MAX_GROUP_ID_LENGTH) &&
+        Number.isInteger(index) &&
+        (index as number) >= 0 &&
+        (index as number) < KEY_SLOTS &&
+        isKey(key)
+        ? { action, groupId, index: index as number, key }
+        : undefined;
+    }
+    case "group-call": {
+      const { groupId } = value;
+      return isText(groupId, MAX_GROUP_ID_LENGTH) ? { action, groupId } : undefined;
+    }
     default:
       return undefined;
+  }
+}
+
+function isKey(value: unknown): value is string {
+  if (!isText(value, 100)) return false;
+  try {
+    return base64ToBytes(value).length === GROUP_KEY_BYTES;
+  } catch {
+    return false;
   }
 }
 

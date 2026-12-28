@@ -10,12 +10,16 @@ export type { CallManagerOptions, CallOptions, MissedCall } from "./callManager.
 export { Call } from "./call.js";
 export type { CallEndReason, CallState } from "./call.js";
 export type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
+export { GroupCall } from "./groupCall.js";
+export type { GroupCallEndReason, GroupCallParticipant, GroupCallState, Pin } from "./groupCall.js";
+export type { GroupCallInfo } from "./groupCallWatcher.js";
 export { LocalMedia } from "./localMedia.js";
 export type { DeviceOptions, LocalSource } from "./localMedia.js";
 export { listDevices, MediaError, onDevicesChanged } from "./media.js";
 export type { Devices, MediaErrorReason } from "./media.js";
 export { KEY_SLOTS } from "./mediaServer.js";
 export type {
+  ConnectionQuality,
   JoinRoomOptions,
   MediaRoom,
   MediaRoomHandlers,
@@ -23,6 +27,8 @@ export type {
   RemoteMedia,
   RoomAccess,
   RoomEndReason,
+  VideoQuality,
+  VideoSource,
 } from "./mediaServer.js";
 export { canShareScreen, ScreenShare } from "./screenShare.js";
 export type { ScreenShareOptions } from "./screenShare.js";

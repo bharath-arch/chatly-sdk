@@ -9,6 +9,7 @@
  */
 import {
   BaseKeyProvider,
+  ConnectionQuality as LiveKitQuality,
   createKeyMaterialFromBuffer,
   DisconnectReason,
   isE2EESupported,
@@ -20,12 +21,23 @@ import {
   RoomEvent,
   setLogLevel,
   Track,
+  VideoQuality as LiveKitVideoQuality,
 } from "livekit-client";
-import type { RemoteParticipant } from "livekit-client";
+import type { RemoteParticipant, RemoteTrackPublication } from "livekit-client";
 import type { MediaSource } from "../connection.js";
 import { NOTHING } from "../connection.js";
 import { KEY_SLOTS } from "../mediaServer.js";
-import type { JoinRoomOptions, MediaRoom, MediaServer, RemoteMedia, RoomEndReason } from "../mediaServer.js";
+import type {
+  ConnectionQuality,
+  JoinRoomOptions,
+  MediaRoom,
+  MediaServer,
+  RemoteMedia,
+  RoomEndReason,
+  VideoQuality,
+  VideoSource,
+} from "../mediaServer.js";
+import { GuardedPeerConnection } from "./guardedPeerConnection.js";
 import workerCode from "./worker.js?inline";
 
 const SOURCES: Record<MediaSource, Track.Source> = {
@@ -89,6 +101,8 @@ class LiveKitRoom implements MediaRoom {
   private readonly keys = new Keys();
   private readonly published = new Map<MediaSource, LocalAudioTrack | LocalVideoTrack>();
   private readonly followed = new WeakSet<RemoteParticipant>();
+  /** What the app asked for, by user ID and source */
+  private readonly qualities = new Map<string, VideoQuality>();
   private work: Promise<unknown> = Promise.resolve();
   private isOver = false;
 
@@ -97,6 +111,7 @@ class LiveKitRoom implements MediaRoom {
     private readonly options: JoinRoomOptions
   ) {
     const { handlers } = options;
+    GuardedPeerConnection.worker = worker;
     this.room = new Room({
       encryption: { keyProvider: this.keys, worker },
       adaptiveStream: false,
@@ -112,7 +127,15 @@ class LiveKitRoom implements MediaRoom {
     this.room
       .on(RoomEvent.ParticipantConnected, (participant) => this.follow(participant))
       .on(RoomEvent.ParticipantDisconnected, ({ identity }) => handlers.left(identity))
-      .on(RoomEvent.TrackSubscribed, (_track, _publication, participant) => changed(participant))
+      .on(RoomEvent.TrackSubscribed, (_track, publication, participant) => {
+        this.applyQuality(publication, participant.identity);
+        changed(participant);
+      })
+      .on(RoomEvent.ActiveSpeakersChanged, (speakers) => handlers.speaking(speakers.map(({ identity }) => identity)))
+      .on(RoomEvent.ConnectionQualityChanged, (quality, { identity }) => {
+        const known = qualityOf(quality);
+        if (known) handlers.connection(identity, known);
+      })
       .on(RoomEvent.TrackUnsubscribed, (_track, _publication, participant) => changed(participant))
       .on(RoomEvent.TrackUnpublished, (_publication, participant) => changed(participant))
       .on(RoomEvent.Reconnecting, () => handlers.connected(false))
@@ -152,6 +175,22 @@ class LiveKitRoom implements MediaRoom {
 
   setKey(userId: string, index: number, key: Uint8Array): Promise<void> {
     return this.keys.set(userId, index, key);
+  }
+
+  setQuality(userId: string, source: VideoSource, quality: VideoQuality): void {
+    this.qualities.set(JSON.stringify([userId, source]), quality);
+    const publication = this.room.remoteParticipants.get(userId)?.getTrackPublication(SOURCES[source]);
+    if (publication) this.applyQuality(publication as RemoteTrackPublication, userId);
+  }
+
+  private applyQuality(publication: RemoteTrackPublication, userId: string): void {
+    const source = sourceOf(publication.source);
+    const quality = this.qualities.get(JSON.stringify([userId, source]));
+    if (!quality) return;
+    publication.setEnabled(quality !== "off");
+    if (quality !== "off") {
+      publication.setVideoQuality(quality === "high" ? LiveKitVideoQuality.HIGH : LiveKitVideoQuality.LOW);
+    }
   }
 
   setTrack(source: MediaSource, track: MediaStreamTrack | null): Promise<void> {
@@ -222,6 +261,20 @@ function endReason(reason: DisconnectReason | undefined): RoomEndReason {
       return "removed";
     default:
       return "failed";
+  }
+}
+
+function qualityOf(quality: LiveKitQuality): ConnectionQuality | undefined {
+  switch (quality) {
+    case LiveKitQuality.Excellent:
+    case LiveKitQuality.Good:
+      return "good";
+    case LiveKitQuality.Poor:
+      return "poor";
+    case LiveKitQuality.Lost:
+      return "lost";
+    default:
+      return undefined;
   }
 }
 

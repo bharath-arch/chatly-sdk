@@ -195,11 +195,14 @@ Hang up, stop calling, or decline. Does nothing if the call is over.
 
 ### CallManager
 
-Makes and receives 1:1 calls. Create one per `ChatSDK`, after `setCurrentUser()`.
+Makes and receives calls. Create one per `ChatSDK`, after `setCurrentUser()`.
 
 Events:
 - `incoming` with a `Call` that rings on this device
 - `missed` with a `MissedCall`, also for calls while the user was offline
+
+- `group-call` with a `GroupCallInfo`, when a member starts the call of a group, and while it
+  goes on when someone comes or goes. It also comes for the user's own call
 
 With several tabs, a call rings in all of them, and stops when one answers.
 
@@ -224,6 +227,22 @@ The call that the user is in, or is making. `undefined` while calls only ring.
 ###### Returns
 
 [`Call`](#call) \| `undefined`
+
+<a id="activegroupcall"></a>
+
+##### activeGroupCall
+
+###### Get Signature
+
+```ts
+get activeGroupCall(): GroupCall | undefined;
+```
+
+The group call that the user is in, or is joining.
+
+###### Returns
+
+[`GroupCall`](#groupcall) \| `undefined`
 
 #### Constructors
 
@@ -251,6 +270,50 @@ new CallManager(sdk, options?): CallManager;
 `EventEmitter.constructor`
 
 #### Methods
+
+<a id="groupcallparticipants"></a>
+
+##### groupCallParticipants()
+
+```ts
+groupCallParticipants(groupId): Promise<string[]>;
+```
+
+Who is in the call of a group now. Empty if there is none. While there is one, the event
+`group-call` says when it changes. Ask for the user's groups when the app starts.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+<a id="joingroupcall"></a>
+
+##### joinGroupCall()
+
+```ts
+joinGroupCall(groupId, options?): Promise<GroupCall>;
+```
+
+Join the call of a group, or start it if there is none. The media is end-to-end
+encrypted, or joining fails: there is no other way to take part.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `options?` | \{ `local?`: [`LocalMedia`](#localmedia); \} |
+| `options.local?` | [`LocalMedia`](#localmedia) |
+
+###### Returns
+
+`Promise`\<[`GroupCall`](#groupcall)\>
 
 <a id="call-1"></a>
 
@@ -286,6 +349,176 @@ End all calls and stop listening, for example before the user signs out.
 ###### Returns
 
 `Promise`\<`void`\>
+
+***
+
+<a id="groupcall"></a>
+
+### GroupCall
+
+The call of a group, which the user is in.
+
+Events:
+- `state` with the new `GroupCallState`; on `ended`, `endReason` is already set
+- `participants` when someone comes or goes
+- `participant` with a `GroupCallParticipant` whose media changed, whose key arrived,
+  who started or stopped speaking, or whose connection changed
+- `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
+- `connection` with the user's own `ConnectionQuality`
+- `pin` when `pinned` changed, also because they left or stopped
+- `unreachable` with a user ID and an error, when someone cannot hear the user. With an
+  `IdentityChangedError`, they can after `trustNewIdentity()`
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="state-1"></a>
+
+##### state
+
+###### Get Signature
+
+```ts
+get state(): GroupCallState;
+```
+
+###### Returns
+
+[`GroupCallState`](#groupcallstate)
+
+<a id="endreason-1"></a>
+
+##### endReason
+
+###### Get Signature
+
+```ts
+get endReason(): GroupCallEndReason | undefined;
+```
+
+###### Returns
+
+[`GroupCallEndReason`](#groupcallendreason) \| `undefined`
+
+<a id="participants"></a>
+
+##### participants
+
+###### Get Signature
+
+```ts
+get participants(): GroupCallParticipant[];
+```
+
+The others in the call. Only members of the group, whatever the media server says.
+
+###### Returns
+
+[`GroupCallParticipant`](#groupcallparticipant)[]
+
+<a id="activespeaker"></a>
+
+##### activeSpeaker
+
+###### Get Signature
+
+```ts
+get activeSpeaker(): GroupCallParticipant | undefined;
+```
+
+Who speaks now, or spoke last. Not the user.
+
+###### Returns
+
+[`GroupCallParticipant`](#groupcallparticipant) \| `undefined`
+
+<a id="pinned"></a>
+
+##### pinned
+
+###### Get Signature
+
+```ts
+get pinned(): Readonly<Pin> | undefined;
+```
+
+What the user pinned. Only for them; the others do not notice.
+
+###### Returns
+
+`Readonly`\<[`Pin`](#pin)\> \| `undefined`
+
+#### Methods
+
+<a id="pin-1"></a>
+
+##### pin()
+
+```ts
+pin(pin): void;
+```
+
+Keep showing someone's camera or screen, in high quality. `undefined` unpins.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `pin` | [`Pin`](#pin) \| `undefined` |
+
+###### Returns
+
+`void`
+
+<a id="setquality"></a>
+
+##### setQuality()
+
+```ts
+setQuality(
+   userId, 
+   source, 
+   quality
+): void;
+```
+
+Say how large the app shows someone's video, so that no more than needed is downloaded:
+`high`, `low`, or `off` if it is not visible. What is pinned is always `high`. Default: `high`.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `source` | [`VideoSource`](#videosource) |
+| `quality` | [`VideoQuality`](#videoquality) |
+
+###### Returns
+
+`void`
+
+<a id="leave"></a>
+
+##### leave()
+
+```ts
+leave(): void;
+```
+
+###### Returns
+
+`void`
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="screen-1"></a> `screen` | `readonly` | [`ScreenShare`](#screenshare) | Shares the user's screen, once connected. |
+| <a id="groupid"></a> `groupId` | `readonly` | `string` | - |
+| <a id="local-1"></a> `local` | `readonly` | [`LocalMedia`](#localmedia) | The user's own microphone and camera. Off until the app turns them on |
 
 ***
 
@@ -715,6 +948,8 @@ Does nothing if nothing is shared.
 | <a id="property-ringtimeout"></a> `ringTimeout?` | `number` | How long to call before giving up, in ms. Default: 45 seconds. |
 | <a id="property-iceservers"></a> `iceServers?` | \| `RTCIceServer`[] \| (() => `RTCIceServer`[] \| `Promise`\<`RTCIceServer`[]\>) | STUN and TURN servers, or a function that is asked for every call, such as `serverIceServers(transport)`. Without them, calls work only in the same network. |
 | <a id="property-relayonly"></a> `relayOnly?` | `boolean` | Send everything through a TURN server, so that the other person does not see this user's IP address. Calls fail if there is none. Default: false. |
+| <a id="property-mediaserver"></a> `mediaServer?` | [`MediaServer`](#mediaserver) | The media server for group calls, such as `new LiveKitMediaServer()`. |
+| <a id="property-groupcalls"></a> `groupCalls?` | [`GroupCallDirectory`](../chatly-sdk.md#groupcalldirectory) | Asks your server about group calls, such as `serverGroupCalls(transport)`. |
 
 ***
 
@@ -777,6 +1012,55 @@ What the other person sends. Each stream stays the same for the whole call.
 | <a id="property-microphone-1"></a> `microphone` | `MediaStream` | - |
 | <a id="property-camera-1"></a> `camera` | `MediaStream` | - |
 | <a id="property-screen-1"></a> `screen` | `MediaStream` | Picture and sound of a shared screen |
+
+***
+
+<a id="groupcallparticipant"></a>
+
+### GroupCallParticipant
+
+Someone else in a group call. The same object for as long as they are in it.
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="property-userid"></a> `userId` | `readonly` | `string` | - |
+| <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
+| <a id="property-media"></a> `media` | `readonly` | `Readonly`\<[`MediaState`](#mediastate)\> | What they have turned on. Said by the media server, which could be wrong |
+| <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
+| <a id="property-isspeaking"></a> `isSpeaking` | `readonly` | `boolean` | Said by the media server, which hears how loud someone is, but not what they say |
+| <a id="property-connection"></a> `connection` | `readonly` | [`ConnectionQuality`](#connectionquality) | - |
+
+***
+
+<a id="pin"></a>
+
+### Pin
+
+Something to show large, whoever speaks.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-userid-1"></a> `userId` | `string` |
+| <a id="property-source"></a> `source` | [`VideoSource`](#videosource) |
+
+***
+
+<a id="groupcallinfo"></a>
+
+### GroupCallInfo
+
+The call of a group, which can go on without the user.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-groupid"></a> `groupId` | `string` | - |
+| <a id="property-participants"></a> `participants` | `string`[] | User IDs of the members in it. Empty when it is over |
 
 ***
 
@@ -877,7 +1161,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-2"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -980,6 +1264,47 @@ connected(isConnected): void;
 
 `void`
 
+<a id="speaking"></a>
+
+##### speaking()
+
+```ts
+speaking(userIds): void;
+```
+
+Who is speaking now, the loudest first. Can contain the user
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userIds` | `string`[] |
+
+###### Returns
+
+`void`
+
+<a id="connection"></a>
+
+##### connection()
+
+```ts
+connection(userId, quality): void;
+```
+
+How well someone is connected, or the user
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `quality` | [`ConnectionQuality`](#connectionquality) |
+
+###### Returns
+
+`void`
+
 <a id="ended"></a>
 
 ##### ended()
@@ -1057,7 +1382,33 @@ sending from then on. Keys of others are kept by `index`, from 0 to `KEY_SLOTS -
 
 `Promise`\<`void`\>
 
-<a id="leave"></a>
+<a id="setquality-1"></a>
+
+##### setQuality()
+
+```ts
+setQuality(
+   userId, 
+   source, 
+   quality
+): void;
+```
+
+Say how well a video is needed. Holds for videos that start later too. Default: `high`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `source` | [`VideoSource`](#videosource) |
+| `quality` | [`VideoQuality`](#videoquality) |
+
+###### Returns
+
+`void`
+
+<a id="leave-1"></a>
 
 ##### leave()
 
@@ -1141,6 +1492,31 @@ type MediaSource = keyof MediaState;
 
 ***
 
+<a id="groupcallstate"></a>
+
+### GroupCallState
+
+```ts
+type GroupCallState = "connecting" | "connected" | "reconnecting" | "ended";
+```
+
+***
+
+<a id="groupcallendreason"></a>
+
+### GroupCallEndReason
+
+```ts
+type GroupCallEndReason = "left" | RoomEndReason;
+```
+
+- `left`: the user left
+- `replaced`: the user joined from another tab
+- `removed`: the user was put out, for example because they are not a member anymore
+- `failed`: the connection was lost and could not be restored
+
+***
+
 <a id="localsource"></a>
 
 ### LocalSource
@@ -1181,6 +1557,41 @@ type MediaErrorReason =
 - `in-use`: another program uses it, or it does not work
 - `cancelled`: the user closed the dialog to choose a screen
 - `not-supported`: this browser cannot do it, or the page is not served over HTTPS
+
+***
+
+<a id="connectionquality"></a>
+
+### ConnectionQuality
+
+```ts
+type ConnectionQuality = "good" | "poor" | "lost";
+```
+
+`lost` is while someone is being connected again.
+
+***
+
+<a id="videoquality"></a>
+
+### VideoQuality
+
+```ts
+type VideoQuality = "high" | "low" | "off";
+```
+
+How well a video is needed: `high` for one that fills the screen, `low` for a small one,
+and `off` for one that nobody looks at, which is then not downloaded.
+
+***
+
+<a id="videosource"></a>
+
+### VideoSource
+
+```ts
+type VideoSource = "camera" | "screen";
+```
 
 ***
 

@@ -13,8 +13,9 @@ export class FakeTrack {
   }
 }
 class FakeStream {
-  readonly tracks: FakeTrack[] = [];
+  tracks: FakeTrack[] = [];
   addTrack(track: FakeTrack) { this.tracks.push(track); }
+  removeTrack(track: FakeTrack) { this.tracks = this.tracks.filter((one) => one !== track); }
   getTracks() { return this.tracks; }
   getAudioTracks() { return this.tracks.filter(({ kind }) => kind === 'audio'); }
   getVideoTracks() { return this.tracks.filter(({ kind }) => kind === 'video'); }

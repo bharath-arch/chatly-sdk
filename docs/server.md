@@ -53,6 +53,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `getGroupMembers(groupId)` | Current member IDs, or `undefined` | Group messages are refused |
 | `keyDirectory` | Where users' public encryption keys are stored | Key requests are refused |
 | `getIceServers(userId)` | STUN and TURN servers for calls, see [below](#calls) | None |
+| `groupCalls` | The media server for group calls, see [below](#group-calls) | None: no group calls |
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
 | `queue` | Where waiting messages are kept | In memory |
@@ -133,6 +134,35 @@ const server = await ChatServer.start({
 - The user name for the TURN server is random, so its logs do not show who called.
 - A user can ask 20 times at once, and then every 10 seconds.
 - A TURN server carries all media of the calls that need it. Plan for about 2 to 4 Mbit/s for each video call, in each direction.
+
+### Group calls
+
+> [!NOTE]
+> Group calls are in development, and not part of a release yet.
+
+Group calls go through a media server, because sending video directly to everyone does not work beyond a few people. Chatly supports [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which you can run yourself. It passes the media on, but cannot decrypt it.
+
+```typescript
+import { ChatServer, LiveKitRooms } from 'chatly-sdk/server';
+
+const server = await ChatServer.start({
+  ...options,
+  getGroupMembers: (groupId) => database.membersOf(groupId),
+  groupCalls: new LiveKitRooms({
+    url: 'wss://livekit.example.com',
+    apiKey: process.env.LIVEKIT_API_KEY!,
+    apiSecret: process.env.LIVEKIT_API_SECRET!, // Never leaves the server
+  }),
+});
+
+// After removing someone from a group. It also happens by itself, every 30 seconds
+await server.checkGroupCall(groupId);
+```
+
+- Only current members get a token. It is for one user and one room, and works for a minute, which is enough to connect.
+- Someone who is not a member gets the same answer as for a group that does not exist.
+- A user can ask 30 times at once, and then every 2 seconds.
+- LiveKit sees who is in a call and when, how much they send, and their IP addresses. The name of a room contains the group ID.
 
 ## Rate limits
 

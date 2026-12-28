@@ -4,12 +4,13 @@
 //
 //   docker run --rm --network host livekit/livekit-server --dev --bind 0.0.0.0 --node-ip <IP address of this computer>
 //   LIVEKIT_URL=ws://127.0.0.1:7880 node scripts/check-group-calls.mjs [chromium|firefox ...]
-import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import * as playwright from 'playwright';
+import { InMemoryKeyDirectory } from '../dist/index.js';
+import { ChatServer, LiveKitRooms } from '../dist/server/index.js';
 
 const root = join(import.meta.dirname, '..');
 const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
@@ -18,7 +19,10 @@ if (!LIVEKIT_URL && process.env.CI) throw new Error('LIVEKIT_URL is not set');
 
 const PAGE = `
 import { createKeyMaterialFromBuffer } from 'livekit-client';
+import * as sdk from 'chatly-sdk';
+import { CallManager } from 'chatly-sdk/calls';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
+import { GuardedPeerConnection } from './src/calls/livekit/guardedPeerConnection.ts';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A fake microphone, which makes a sound. Web Audio is silent on machines without a sound card */
@@ -57,13 +61,16 @@ async function workerFrom(url, keyByte) {
 }
 /** Sends a tone from one connection to another, and returns how much of it is heard */
 async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
-  const [from, to] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  const worker = await workerFrom(receiveUrl, 1);
+  // Not for LiveKit's worker, which does not know how to block
+  GuardedPeerConnection.worker = worker;
+  const Connection = receiveUrl === '/chatly.js' ? GuardedPeerConnection : RTCPeerConnection;
+  const [from, to] = [new RTCPeerConnection(), new Connection()];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const sender = from.addTrack(await tone());
   const about = { participantIdentity: 'alice', trackId: 'track', hasPacketTrailer: false };
   if (sendKey) sender.transform = new RTCRtpScriptTransform(await workerFrom('/chatly.js', sendKey), { ...about, kind: 'encode' });
-  const worker = await workerFrom(receiveUrl, 1);
   let receiver;
   to.ontrack = (event) => {
     ({ receiver } = event);
@@ -82,8 +89,37 @@ async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
   return result > 0.001;
 }
 
+/** Sends unencrypted media, while the encryption is connected late. Returns what got through */
+async function early(isGuarded, configuration = {}) {
+  const worker = await workerFrom('/chatly.js', 1);
+  GuardedPeerConnection.worker = worker;
+  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)(configuration)];
+  from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
+  to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
+  const elements = {};
+  const receivers = {};
+  to.ontrack = ({ track, receiver }) => {
+    elements[track.kind] = play(track);
+    receivers[track.kind] = receiver;
+    setTimeout(() => {
+      receiver.transform = new RTCRtpScriptTransform(worker, { participantIdentity: 'alice', trackId: track.kind, hasPacketTrailer: false, kind: 'decode', encrypted: false });
+    }, 2000);
+  };
+  from.addTrack(await tone());
+  from.addTrack(picture());
+  await from.setLocalDescription(await from.createOffer());
+  await to.setRemoteDescription(from.localDescription);
+  await to.setLocalDescription(await to.createAnswer());
+  await from.setRemoteDescription(to.localDescription);
+  await wait(4000);
+  const result = { sound: (await energy(receivers.audio)) > 0.001, picture: elements.video.videoWidth > 0 };
+  from.close();
+  to.close();
+  return result;
+}
+
 Object.assign(window, {
-  heard, picture, tone,
+  heard, early, picture, tone,
   room: undefined,
   events: [],
   people: {},
@@ -96,6 +132,7 @@ Object.assign(window, {
         joined: (id) => events.push('joined ' + id), left: (id) => events.push('left ' + id),
         connected: (is) => events.push('connected ' + is), ended: (reason) => events.push('ended ' + reason),
         media: (id, media) => { people[id] = media; },
+        speaking: (ids) => { if (ids.includes('alice')) window.aliceSpoke = true; }, connection: (id, quality) => events.push('connection ' + id + ' ' + quality),
       },
     });
     await room.setKey(options.userId, 0, new Uint8Array(32).fill(ownKey));
@@ -117,6 +154,44 @@ Object.assign(window, {
       if (element.videoWidth > 0 && element.currentTime > start) return true;
     }
     return false;
+  },
+});
+/** Everything together, as in an app */
+Object.assign(window, {
+  seen: [],
+  async start(name, port) {
+    const transport = new sdk.WebSocketClient('ws://127.0.0.1:' + port, { getToken: (id) => id });
+    window.chat = new sdk.ChatSDK({
+      transport, keyStore: new sdk.InMemoryKeyStore(), keyDirectory: new sdk.ServerKeyDirectory(transport),
+      userStore: new sdk.InMemoryUserStore(), messageStore: new sdk.InMemoryMessageStore(), groupStore: window.groups = new sdk.InMemoryGroupStore(),
+      logLevel: sdk.LogLevel.NONE,
+    });
+    chat.on('error', () => {});
+    const user = await chat.createUser(name);
+    await chat.setCurrentUser(user);
+    await chat.publishKeys();
+    window.calls = new CallManager(chat, { mediaServer: new LiveKitMediaServer(), groupCalls: sdk.serverGroupCalls(transport) });
+    calls.on('group-call', ({ participants }) => seen.push(participants));
+    return user;
+  },
+  async joinCall(groupId) {
+    window.call = await calls.joinGroupCall(groupId);
+    await Promise.all([call.local.turnOnMicrophone(), call.local.turnOnCamera()]);
+  },
+  /** The people of whom a picture and sound arrives */
+  async received(seconds) {
+    const arrived = await Promise.all(call.participants.map(async ({ userId, streams }) => {
+      const { mediaStreamTrack, receiver } = calls.activeGroupCall.room.room.remoteParticipants.get(userId).getTrackPublication('microphone').track;
+      const element = play(mediaStreamTrack);
+      const video = play(streams.camera.getVideoTracks()[0]);
+      const before = await energy(receiver);
+      const start = video.currentTime;
+      await wait(seconds * 1000);
+      element.remove();
+      video.remove();
+      return (await energy(receiver)) - before > 0.001 && video.videoWidth > 0 && video.currentTime > start ? userId : '';
+    }));
+    return arrived.filter(Boolean).sort();
   },
 });
 window.ready = true;
@@ -154,16 +229,10 @@ function equal(actual, expected, what) {
   }
 }
 
-/** A token as `livekit-server --dev` accepts it */
-function tokenFor(userId) {
-  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const content = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
-    iss: 'devkey', sub: userId, exp: Math.floor(Date.now() / 1000) + 60, video: { roomJoin: true, room: `check ${process.pid}` },
-  })}`;
-  return `${content}.${createHmac('sha256', 'secret').update(content).digest('base64url')}`;
-}
+// The key and secret of `livekit-server --dev`
+const rooms = LIVEKIT_URL && new LiveKitRooms({ url: LIVEKIT_URL, apiKey: 'devkey', apiSecret: 'secret' });
 
-async function checkWorker(page) {
+async function checkWorker(name, page) {
   const [own, original] = ['/chatly.js', '/original.js'];
   const heard = (options) => page.evaluate((options) => window.heard(options), options);
   equal(await heard({ sendKey: 1, receiveUrl: own, calledEncrypted: true }), true, 'encrypted sound arrives');
@@ -172,14 +241,23 @@ async function checkWorker(page) {
   equal(await heard({ receiveUrl: original, calledEncrypted: false }), true, 'LiveKit plays unencrypted sound');
   equal(await heard({ receiveUrl: own, calledEncrypted: false }), false, 'unencrypted sound is heard');
   equal(await heard({ receiveUrl: own, calledEncrypted: true, sayAgain: true }), false, 'unencrypted sound is heard later');
+  // The same before the encryption is connected. Again, the first line shows that it is possible
+  equal((await page.evaluate(() => early(false))).picture, true, 'a picture passes without the guard');
+  equal(await page.evaluate(() => early(true)), { sound: false, picture: false }, 'what passes with the guard');
+  if (name === 'chromium') {
+    // LiveKit uses this option in Chrome, which then holds everything back itself
+    const held = await page.evaluate(() => early(true, { encodedInsertableStreams: true }));
+    equal(held, { sound: false, picture: false }, 'what Chrome lets pass');
+  }
 }
 
-async function checkRoom(browser, open) {
+async function checkRoom(name, open) {
+  const roomName = `check ${name} ${process.pid}`;
   const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 20_000 }).catch(async () => {
     throw new Error(`Never happened: ${condition}. State: ${await page.evaluate(() => JSON.stringify({ events, people }))}`);
   });
   const join = (page, userId, key) =>
-    page.evaluate(([options, key]) => enter(options, key), [{ url: LIVEKIT_URL, token: tokenFor(userId), userId }, key]);
+    page.evaluate(([options, key]) => enter(options, key), [{ ...rooms.createAccess(roomName, userId), userId }, key]);
   const [a, b] = [await open(), await open()];
   await join(a, 'alice', 1);
   await a.evaluate(async () => {
@@ -196,6 +274,26 @@ async function checkRoom(browser, open) {
   await b.evaluate(() => room.setKey('alice', 0, new Uint8Array(32).fill(1)));
   equal(await b.evaluate(() => hears('alice', 3)), true, 'heard with the key');
   equal(await b.evaluate(() => sees('alice', 'camera', 10)), true, 'seen with the key');
+
+  await until(b, 'window.aliceSpoke');
+  // Of others, LiveKit tells only changes. They count as good until then
+  await until(b, 'events.some((event) => event.startsWith("connection bob"))');
+  // A video that is not visible is not downloaded
+  const download = () => b.evaluate(async () => {
+    const { track } = room.room.remoteParticipants.get('alice').getTrackPublication('camera');
+    const bytes = async () => [...(await track.receiver.getStats()).values()].find(({ type }) => type === 'inbound-rtp').bytesReceived;
+    const before = await bytes();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return (await bytes()) - before;
+  });
+  await b.evaluate(() => room.setQuality('alice', 'camera', 'off'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const whenOff = await download();
+  await b.evaluate(() => room.setQuality('alice', 'camera', 'high'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const whenOn = await download();
+  if (!(whenOff < whenOn / 10)) throw new Error(`A video that is off still uses ${whenOff} bytes, and ${whenOn} when it is on`);
+  equal(await b.evaluate(() => people.alice.state.camera), true, 'that the camera is on is still known');
 
   // A new key that Bob does not get, such as after he left the group
   await a.evaluate(() => room.setKey('alice', 1, new Uint8Array(32).fill(9)));
@@ -218,6 +316,61 @@ async function checkRoom(browser, open) {
   await again.evaluate(() => room.leave());
   await until(b, 'events.includes("left alice")');
   equal(await a.evaluate(() => mic.readyState), 'live', 'the track belongs to the app');
+
+  equal(await rooms.participants(roomName), ['bob'], 'who the server sees');
+  await rooms.remove(roomName, 'bob');
+  await until(b, 'events.includes("ended removed")');
+  await rooms.remove(roomName, 'nobody');
+  equal(await rooms.participants('no such room'), [], 'people in a room that does not exist');
+}
+
+/** Three people in a call, through a chat server that knows who is in the group */
+async function checkCall(open) {
+  const members = new Map();
+  const server = await ChatServer.start({
+    port: 0, host: '127.0.0.1', keyDirectory: new InMemoryKeyDirectory(), authenticate: (token) => ({ userId: token }),
+    getGroupMembers: async (id) => members.get(id), groupCalls: rooms,
+  });
+  try {
+    const until = (page, condition, arg) => page.waitForFunction(condition, arg, { timeout: 30_000 }).catch(() => {
+      throw new Error(`Never happened: ${condition}`);
+    });
+    const pages = [await open(), await open(), await open()];
+    const users = [];
+    for (const [index, page] of pages.entries()) users.push(await page.evaluate(([name, port]) => start(name, port), [`user${index}`, server.port]));
+    const [a, b, c] = pages;
+    const ids = users.map(({ id }) => id);
+    const group = { id: crypto.randomUUID(), name: 'Group', members: users, createdAt: Date.now() };
+    members.set(group.id, ids);
+    for (const page of pages) await page.evaluate((group) => groups.create(group), group);
+
+    await a.evaluate((id) => joinCall(id), group.id);
+    await until(b, (id) => seen.at(-1)?.includes(id), ids[0]); // Bob hears of it
+    await b.evaluate((id) => joinCall(id), group.id);
+    await c.evaluate((id) => joinCall(id), group.id);
+    const hasAll = 'call.participants.length === 2 && call.participants.every(({ hasKey, media }) => hasKey && media.microphone && media.camera)';
+    for (const page of pages) await until(page, hasAll);
+    await new Promise((resolve) => setTimeout(resolve, 5000)); // The last keys are used, and pictures start again
+    for (const [index, page] of pages.entries()) {
+      equal(await page.evaluate(() => received(4)), ids.filter((id) => id !== ids[index]).sort(), `whom user ${index} hears and sees`);
+    }
+
+    // Carol is removed. She is put out, and the others go on
+    members.set(group.id, ids.slice(0, 2));
+    for (const page of [a, b]) await page.evaluate(([group, id]) => chat.removeGroupMember(group, id), [group.id, ids[2]]);
+    await server.checkGroupCall(group.id);
+    await until(c, () => call.endReason === 'removed');
+    await c.evaluate((id) => calls.joinGroupCall(id).then(() => { throw new Error('She came back'); }, () => {}), group.id);
+    for (const page of [a, b]) await until(page, 'call.participants.length === 1');
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    equal(await a.evaluate(() => received(4)), [ids[1]], 'whom the others hear afterwards');
+
+    await a.evaluate(() => call.leave());
+    await b.evaluate(() => call.leave());
+    await until(b, 'seen.at(-1).length === 0');
+  } finally {
+    await server.close();
+  }
 }
 
 async function check(name) {
@@ -232,7 +385,7 @@ async function check(name) {
       page.evaluate = (code, ...rest) => {
         let timer;
         const late = new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 30_000);
+          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 40_000);
         });
         return Promise.race([evaluate(code, ...rest), late]).finally(() => clearTimeout(timer));
       };
@@ -240,8 +393,11 @@ async function check(name) {
       await page.waitForFunction('window.ready');
       return page;
     };
-    await checkWorker(await open());
-    if (LIVEKIT_URL) await checkRoom(browser, open);
+    await checkWorker(name, await open());
+    if (LIVEKIT_URL) {
+      await checkRoom(name, open);
+      await checkCall(open);
+    }
     equal(problems, [], 'errors in the page');
     console.log(`OK: encryption of group calls in ${name} ${browser.version()}${LIVEKIT_URL ? ', also through LiveKit' : ''}`);
   } finally {
