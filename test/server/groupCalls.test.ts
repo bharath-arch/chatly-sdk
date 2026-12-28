@@ -21,6 +21,16 @@ class FakeRooms implements CallRooms {
     return [...(this.people.get(room) ?? [])];
   }
   async remove(room: string, userId: string) { this.people.get(room)?.delete(userId); }
+  readonly muted: string[] = [];
+  async mute(_room: string, userId: string, source: string) { this.muted.push(`${userId} ${source}`); }
+  readonly notes = new Map<string, string>();
+  async note(room: string) {
+    const note = this.notes.get(room);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return note;
+  }
+  async setNote(room: string, note: string) { this.notes.set(room, note); }
+  async close(room: string) { this.people.delete(room); this.notes.delete(room); }
 }
 
 async function setUp(options: Partial<ChatServerOptions> = {}) {
@@ -49,7 +59,7 @@ describe('the call of a group', () => {
   it('can be joined by its members only', async () => {
     const { connect } = await setUp();
     const [alice, carol] = [await connect('alice'), await connect('carol')];
-    expect(await alice.join('family')).toEqual({ url: 'wss://media.example.com', token: 'alice in chatly:family' });
+    expect(await alice.join('family')).toEqual({ url: 'wss://media.example.com', token: 'alice in chatly:family', isHost: false });
     const refused = { details: { code: 'forbidden' } };
     await expect(carol.join('family')).rejects.toMatchObject(refused);
     await expect(carol.participants('family')).rejects.toMatchObject(refused);
@@ -112,6 +122,95 @@ describe('the call of a group', () => {
     await expect(alice.participants('family')).rejects.toThrow('The request failed');
     for (let i = 0; i < 29; i++) await alice.join('family');
     await expect(alice.join('family')).rejects.toMatchObject({ details: { code: 'rate-limited' } });
+  });
+});
+
+describe('a host of a call', () => {
+  const withHost = async () => {
+    const all = await setUp({ isCallHost: async (groupId, userId) => groupId === 'family' && ['alice', 'hannah'].includes(userId) });
+    all.groups.set('family', ['alice', 'hannah', 'bob', 'carol']);
+    all.rooms.enter('chatly:family', 'alice', 'hannah', 'bob', 'carol');
+    const [alice, bob] = [await all.connect('alice'), await all.connect('bob')];
+    return { ...all, alice, bob, people: () => [...(all.rooms.people.get('chatly:family') ?? [])] };
+  };
+  const forbidden = { details: { code: 'forbidden' } };
+
+  it('is told so, and the server refuses everyone else', async () => {
+    const { alice, bob, rooms, people } = await withHost();
+    expect([(await alice.join('family')).isHost, (await bob.join('family')).isHost]).toEqual([true, false]);
+    for (const control of [
+      { type: 'mute', userId: 'alice', source: 'microphone' }, { type: 'mute', source: 'microphone' },
+      { type: 'remove', userId: 'alice' }, { type: 'lock', isLocked: true }, { type: 'end' },
+    ] as const) await expect(bob.control('family', control)).rejects.toMatchObject(forbidden);
+    expect([rooms.muted, rooms.notes.size, people().length]).toEqual([[], 0, 4]);
+  });
+
+  it('has to be a member too', async () => {
+    const { alice, groups } = await withHost();
+    groups.set('family', ['bob']);
+    await expect(alice.control('family', { type: 'end' })).rejects.toMatchObject(forbidden);
+  });
+
+  it('is nobody, unless the app says who', async () => {
+    const { connect } = await setUp();
+    await expect((await connect('alice')).control('family', { type: 'end' })).rejects.toMatchObject(forbidden);
+  });
+
+  it('mutes one, or all who are not hosts', async () => {
+    const { alice, rooms } = await withHost();
+    await alice.control('family', { type: 'mute', userId: 'bob', source: 'camera' });
+    await alice.control('family', { type: 'mute', source: 'microphone' });
+    expect(rooms.muted).toEqual(['bob camera', 'bob microphone', 'carol microphone']);
+  });
+
+  it('removes someone, who cannot come back, not even with an old token', async () => {
+    const { alice, bob, rooms, server, people } = await withHost();
+    await alice.control('family', { type: 'remove', userId: 'bob' });
+    expect(people()).toEqual(['alice', 'hannah', 'carol']);
+    await expect(bob.join('family')).rejects.toMatchObject(forbidden);
+    rooms.enter('chatly:family', 'alice', 'bob');
+    await server.checkGroupCall('family');
+    expect(people()).toEqual(['alice']);
+    // Until the call is over
+    await alice.control('family', { type: 'end' });
+    await bob.join('family');
+  });
+
+  it('locks a call for all but hosts', async () => {
+    const { alice, bob, connect } = await withHost();
+    await alice.control('family', { type: 'lock', isLocked: true });
+    await expect(bob.join('family')).rejects.toMatchObject({ details: { code: 'locked' } });
+    await (await connect('hannah')).join('family');
+    await alice.control('family', { type: 'lock', isLocked: false });
+    await bob.join('family');
+  });
+
+  it('does not undo what another host does at the same time', async () => {
+    const { alice, rooms, connect } = await withHost();
+    const hannah = await connect('hannah');
+    await Promise.all([
+      alice.control('family', { type: 'remove', userId: 'bob' }), hannah.control('family', { type: 'remove', userId: 'carol' }),
+      hannah.control('family', { type: 'lock', isLocked: true }),
+    ]);
+    const { isLocked, removed } = JSON.parse(rooms.notes.get('chatly:family')!);
+    expect([isLocked, removed.sort()]).toEqual([true, ['bob', 'carol']]);
+  });
+
+  it('can only do what there is', async () => {
+    const { alice, rooms, people } = await withHost();
+    for (const control of [
+      undefined, null, 'end', {}, { type: 'unmute', userId: 'bob', source: 'microphone' }, { type: 'mute', userId: 'bob' },
+      { type: 'mute', userId: 5, source: 'camera' }, { type: 'mute', source: 'speakers' }, { type: 'remove' }, { type: 'lock', isLocked: 'yes' },
+    ]) await expect(alice.control('family', control as never)).rejects.toMatchObject({ details: { code: 'invalid' } });
+    expect([rooms.muted, people().length]).toEqual([[], 4]);
+  });
+
+  it('a note that was damaged locks nobody out', async () => {
+    const { bob, rooms } = await withHost();
+    for (const note of ['x', 'null', '{"removed":"bob","isLocked":1}']) {
+      rooms.notes.set('chatly:family', note);
+      await bob.join('family');
+    }
   });
 });
 
@@ -178,6 +277,36 @@ describe('LiveKitRooms', () => {
     ]);
     expect(requests[0]!.claims).toMatchObject({ video: { room: 'room', roomAdmin: true } });
     expect(requests[0]!.claims.video.roomJoin).toBeUndefined();
+  });
+
+  it('mutes only what is meant, and cannot turn anything on', async () => {
+    const tracks = [
+      { sid: 'mic', source: 'MICROPHONE' }, { sid: 'cam', source: 'CAMERA', muted: true },
+      { sid: 'screen', source: 'SCREEN_SHARE' }, { sid: 'sound', source: 'SCREEN_SHARE_AUDIO', muted: false },
+    ];
+    const { requests, rooms } = await start((method) => method === 'ListParticipants' ? [200, { participants: [{ identity: 'bob', tracks }] }] : [200, {}]);
+    const muted = async (userId: string, source: 'microphone' | 'camera' | 'screen') => {
+      requests.length = 0;
+      await rooms.mute('room', userId, source);
+      return requests.slice(1).map(({ body }) => body);
+    };
+    const request = (sid: string) => ({ room: 'room', identity: 'bob', track_sid: sid, muted: true });
+    expect(await muted('bob', 'microphone')).toEqual([request('mic')]);
+    expect(await muted('bob', 'camera')).toEqual([]);
+    expect(await muted('bob', 'screen')).toEqual([request('screen'), request('sound')]);
+    expect(await muted('nobody', 'screen')).toEqual([]);
+  });
+
+  it('keeps a note with a room, and closes it', async () => {
+    const { requests, rooms } = await start((method, body) => method === 'ListRooms'
+      ? [200, { rooms: (body as unknown as { names: string[] }).names[0] === 'room' ? [{ metadata: 'note' }] : [] }] : [200, {}]);
+    expect([await rooms.note('room'), await rooms.note('gone')]).toEqual(['note', undefined]);
+    await rooms.setNote('room', 'new');
+    await rooms.close('room');
+    expect(requests.slice(2).map(({ url, body, claims }) => [url.split('/').at(-1), body, claims.video])).toEqual([
+      ['UpdateRoomMetadata', { room: 'room', metadata: 'new' }, { room: 'room', roomAdmin: true }],
+      ['DeleteRoom', { room: 'room' }, { roomCreate: true }],
+    ]);
   });
 
   it('treats a room that is not there as empty, and reports other failures without the secret', async () => {

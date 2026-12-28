@@ -5,6 +5,7 @@
  * A connection starts with `auth`, and nothing else is accepted before `ready`.
  */
 
+import { parseGroupCallControl } from "./groupCalls.js";
 import type { GroupCallRequest } from "./groupCalls.js";
 
 /** An encrypted message. The server can read who it is from and to, not what it says. */
@@ -74,7 +75,7 @@ export type ClientFrame =
   | { type: "request"; id: string; request: ServerRequest }
   | { type: "ping" };
 
-export type ErrorCode = "invalid" | "forbidden" | "rate-limited" | "queue-full" | "internal";
+export type ErrorCode = "invalid" | "forbidden" | "locked" | "rate-limited" | "queue-full" | "internal";
 
 export type ServerFrame =
   | { type: "ready"; userId: string }
@@ -196,6 +197,11 @@ function parseRequest(id: string, value: unknown): ServerRequest {
     case "get-group-call":
       if (!isId(value.groupId)) throw invalid();
       return { action: value.action, groupId: value.groupId };
+    case "control-group-call": {
+      const control = parseGroupCallControl(value.control, isId);
+      if (!isId(value.groupId) || !control) throw invalid();
+      return { action: value.action, groupId: value.groupId, control };
+    }
     default:
       throw invalid();
   }

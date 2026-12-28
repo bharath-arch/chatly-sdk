@@ -19,7 +19,7 @@ export interface KeyDirectory {
 /** A refusal that is safe to explain to the client. */
 export class RequestRefused extends Error {
   constructor(
-    readonly code: "invalid" | "forbidden" | "rate-limited",
+    readonly code: "invalid" | "forbidden" | "locked" | "rate-limited",
     message: string,
     readonly retryAfter?: number
   ) {

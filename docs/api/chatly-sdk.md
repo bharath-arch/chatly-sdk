@@ -4623,6 +4623,7 @@ Asks a server about the calls of groups.
 join(groupId): Promise<{
   url: string;
   token: string;
+  isHost?: boolean;
 }>;
 ```
 
@@ -4639,7 +4640,29 @@ What is needed to join the call of a group. Rejects if the user is not a member.
 `Promise`\<\{
   `url`: `string`;
   `token`: `string`;
+  `isHost?`: `boolean`;
 \}\>
+
+<a id="control"></a>
+
+##### control()
+
+```ts
+control(groupId, control): Promise<void>;
+```
+
+Mute, remove, lock or end. Rejects if the user is not a host.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `control` | [`GroupCallControl`](#groupcallcontrol) |
+
+###### Returns
+
+`Promise`\<`void`\>
 
 <a id="participants"></a>
 
@@ -4755,6 +4778,80 @@ a transport that supports it can deliver it again.
 #### Returns
 
 `void` \| `boolean` \| `Promise`\<`void` \| `boolean`\>
+
+***
+
+<a id="groupcallcontrol"></a>
+
+### GroupCallControl
+
+```ts
+type GroupCallControl = 
+  | {
+  type: "mute";
+  userId?: string;
+  source: "microphone" | "camera" | "screen";
+}
+  | {
+  type: "remove";
+  userId: string;
+}
+  | {
+  type: "lock";
+  isLocked: boolean;
+}
+  | {
+  type: "end";
+};
+```
+
+What a host can do in the call of a group.
+
+#### Union Members
+
+##### Type Literal
+
+```ts
+{
+  type: "mute";
+  userId?: string;
+  source: "microphone" | "camera" | "screen";
+}
+```
+
+Without `userId`: everyone who is not a host
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "remove";
+  userId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "lock";
+  isLocked: boolean;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "end";
+}
+```
 
 ## Enumerations
 

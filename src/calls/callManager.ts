@@ -174,6 +174,7 @@ export class CallManager extends EventEmitter {
         contacts.add(contactId);
         return this.send(contactId, callId, signal);
       },
+      control: (control) => groupCalls.control(groupId, control),
       ended: () => {
         this.groupCall = undefined;
         for (const contactId of contacts) this.forget(contactId, callId);

@@ -47,6 +47,7 @@ export class FakeMediaServer implements MediaServer {
   /** Everything it passed on with `sendData()` */
   readonly data: Uint8Array[] = [];
   readonly rooms = new Map<string, FakeRoom[]>();
+  readonly hosts = new Set<string>();
   isSupported() { return this.supported; }
 
   async join(options: JoinRoomOptions) {
@@ -86,7 +87,18 @@ export class FakeMediaServer implements MediaServer {
   /** What `serverGroupCalls()` would be. */
   directory(userId: string): GroupCallDirectory {
     return {
-      join: async (groupId) => ({ url: `wss://media/${groupId}`, token: `token for ${userId}` }),
+      join: async (groupId) => ({ url: `wss://media/${groupId}`, token: `token for ${userId}`, isHost: this.hosts.has(userId) }),
+      control: async (groupId, control) => {
+        if (!this.hosts.has(userId)) throw new Error('Only a host can do this');
+        const all = [...(this.rooms.get(`wss://media/${groupId}`) ?? [])];
+        for (const room of all) {
+          const { userId: id, handlers } = room.options;
+          if (control.type === 'lock') handlers.note(JSON.stringify({ isLocked: control.isLocked, removed: [] }));
+          else if (control.type === 'end') this.end(room, 'closed');
+          else if (control.type === 'remove') { if (id === control.userId) this.end(room, 'removed'); }
+          else if (control.userId ? control.userId === id : !this.hosts.has(id)) handlers.muted(control.source);
+        }
+      },
       participants: async (groupId) => (this.rooms.get(`wss://media/${groupId}`) ?? []).map(({ options }) => options.userId),
     };
   }

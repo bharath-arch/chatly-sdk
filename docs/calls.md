@@ -167,7 +167,7 @@ groupCall.on('participants', () => {
 });
 groupCall.on('participant', (participant) => updateTile(participant)); // Something about one of them changed
 groupCall.on('state', (state) => {
-  if (state === 'ended') showEnded(groupCall.endReason); // left, replaced, removed or failed
+  if (state === 'ended') showEnded(groupCall.endReason); // left, replaced, removed, closed or failed
 });
 groupCall.on('unreachable', (userId, error) => showHint(`${userId} cannot hear you`, error));
 ```
@@ -203,6 +203,29 @@ groupCall.on('reaction', ({ userId, emoji }) => showForAMoment(userId, emoji));
 ```
 
 They are end-to-end encrypted. Those who join later see which hands are raised, but no earlier reactions. The order of hands follows the clocks of the devices.
+
+### Hosts
+
+[Your server decides](./server.md#group-calls) who is a host. There can be several.
+
+```typescript
+const groupCall = calls.activeGroupCall!;
+
+if (groupCall.isHost) {
+  await groupCall.mute(userId); // Or mute(userId, 'camera'), or 'screen'
+  await groupCall.muteEveryone(); // Except the hosts
+  await groupCall.remove(userId); // They cannot come back until the call is over
+  await groupCall.lock(); // Only hosts can join now. Undo it with lock(false)
+  await groupCall.endForEveryone(); // endReason is 'closed'
+}
+groupCall.on('muted', (source) => tell(`A host turned off your ${source}`));
+groupCall.on('locked', () => showLock(groupCall.isLocked));
+```
+
+- The server checks all of this. For everyone who is not a host, these methods reject.
+- A host can turn off a microphone or camera, but never turn one on. Only the user can, also after a host muted them.
+- When a call is locked, `joinGroupCall()` rejects with a `NetworkError` whose `details.code` is `locked`.
+- Someone who was removed from a call is still a member of the group, and gets its messages.
 
 ### Large calls
 

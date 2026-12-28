@@ -142,7 +142,7 @@ describe('people who are not supposed to be there', () => {
     const mallory = await user('mallory');
     await media.join({
       url: `wss://media/${groupId}`, token: `token for ${mallory.id}`, userId: mallory.id, iceServers: [], relayOnly: false,
-      handlers: { joined() {}, left() {}, media() {}, connected() {}, data() {}, speaking() {}, connection() {}, ended() {} },
+      handlers: { joined() {}, left() {}, media() {}, connected() {}, muted() {}, note() {}, data() {}, speaking() {}, connection() {}, ended() {} },
     });
     // And she offers a key, to be heard
     await mallory.sdk.sendCallSignal(mallory.id, alice.id, 'call', { action: 'group-key', groupId, index: 0, key: Buffer.alloc(32, 7).toString('base64') });
@@ -206,7 +206,7 @@ describe('someone who cannot be reached', () => {
     await alice.join();
     await media.join({
       ...(await media.directory(bob.id).join((await server.groupStore.list())[0]!.id)), userId: bob.id, iceServers: [], relayOnly: false,
-      handlers: { joined() {}, left() {}, media() {}, connected() {}, data() {}, speaking() {}, connection() {}, ended() {} },
+      handlers: { joined() {}, left() {}, media() {}, connected() {}, muted() {}, note() {}, data() {}, speaking() {}, connection() {}, ended() {} },
     });
     const before = network.sent.length;
     await until(() => alice.unreachable.length > 0);
@@ -216,6 +216,86 @@ describe('someone who cannot be reached', () => {
     await alice.sdk.trustNewIdentity(bob.id);
     await pass(35);
     expect(network.sent.filter(({ receiverId }) => receiverId === bob.id).length).toBeGreaterThan(1);
+  });
+});
+
+describe('a host', () => {
+  const withHost = async () => {
+    installDevices();
+    const all = await setUp(['alice', 'bob', 'carol']);
+    const [alice, bob, carol] = all.users as [User, User, User];
+    all.media.hosts.add(alice.id);
+    const calls = [await alice.join(), await bob.join(), await carol.join()] as [GroupCall, GroupCall, GroupCall];
+    return { ...all, alice, bob, carol, calls };
+  };
+
+  it('is known, and nobody else can do what they can', async () => {
+    const { alice, calls: [host, guest] } = await withHost();
+    expect([host.isHost, guest.isHost]).toEqual([true, false]);
+    for (const attempt of [() => guest.mute(alice.id), () => guest.muteEveryone(), () => guest.remove(alice.id), () => guest.lock(), () => guest.endForEveryone()]) {
+      await expect(attempt()).rejects.toThrow('Only a host');
+    }
+    expect(host.endReason).toBeUndefined();
+    expect(host.isLocked).toBe(false);
+  });
+
+  it('turns off what others send, and only they can turn it on again', async () => {
+    const { bob, roomOf, calls: [host, guest] } = await withHost();
+    await guest.local.turnOnMicrophone();
+    await guest.local.turnOnCamera();
+    await guest.screen.start();
+    const muted: string[] = [];
+    guest.on('muted', (source: string) => muted.push(source));
+    await until(() => roomOf(bob).media.state.microphone && roomOf(bob).media.state.screen);
+    for (const source of ['microphone', 'camera', 'screen'] as const) await host.mute(bob.id, source);
+    await until(() => muted.length === 3);
+    expect(muted.sort()).toEqual(['camera', 'microphone', 'screen']);
+    await until(() => Object.values(roomOf(bob).media.state).every((isOn) => !isOn));
+    // The app does not show a microphone as on that nobody hears
+    expect([guest.local.isMicrophoneOn, guest.local.isCameraOn, guest.screen.isOn]).toEqual([false, false, false]);
+
+    await guest.local.turnOnMicrophone();
+    await until(() => roomOf(bob).media.state.microphone);
+  });
+
+  it('mutes everyone except the hosts', async () => {
+    const { alice, bob, carol, roomOf, calls } = await withHost();
+    for (const call of calls) await call.local.turnOnMicrophone();
+    await until(() => [alice, bob, carol].every((user) => roomOf(user).media.state.microphone));
+    await calls[0].muteEveryone();
+    await until(() => !roomOf(bob).media.state.microphone && !roomOf(carol).media.state.microphone);
+    expect(roomOf(alice).media.state.microphone).toBe(true);
+  });
+
+  it('puts someone out, who then hears nothing of what comes next', async () => {
+    const { alice, bob, carol, roomOf, media, calls: [host, guest, other] } = await withHost();
+    await until(() => host.participants.every(({ hasKey }) => hasKey));
+    const old = roomOf(bob);
+    await host.remove(bob.id);
+    expect(guest.endReason).toBe('removed');
+    await until(() => host.participants.length === 1 && media.canHear(roomOf(carol), roomOf(alice)));
+    await until(() => !media.canHear(old, roomOf(alice)) && !media.canHear(old, roomOf(carol)));
+    expect(other.endReason).toBeUndefined();
+  });
+
+  it('locks the call, which everyone sees, and ends it for everyone', async () => {
+    const { calls } = await withHost();
+    const [host, guest] = calls;
+    const locked: boolean[] = [];
+    guest.on('locked', (isLocked: boolean) => locked.push(isLocked));
+    await host.lock();
+    await host.lock();
+    expect(guest.isLocked).toBe(true);
+    await host.lock(false);
+    expect(locked).toEqual([true, false]);
+    await host.endForEveryone();
+    expect(calls.map(({ endReason }) => endReason)).toEqual(['closed', 'closed', 'closed']);
+  });
+
+  it('a note of the media server that makes no sense changes nothing', async () => {
+    const { bob, roomOf, calls: [, guest] } = await withHost();
+    for (const note of ['', 'x', 'null', '5', '[]', '{"isLocked":"yes"}']) roomOf(bob).options.handlers.note(note);
+    expect(guest.isLocked).toBe(false);
   });
 });
 
@@ -236,7 +316,7 @@ describe('joining', () => {
     await expect(without.join()).rejects.toThrow(ConfigError);
     await users[0]!.calls.close();
     const denied = new CallManager(users[0]!.sdk, {
-      mediaServer: new FakeMediaServer(), groupCalls: { join: async () => ({ url: 'x', token: 'wrong' }), participants: async () => [] },
+      mediaServer: new FakeMediaServer(), groupCalls: { join: async () => ({ url: 'x', token: 'wrong' }), participants: async () => [], control: async () => {} },
     });
     open.push({ close: () => denied.close() });
     await expect(denied.joinGroupCall(groupId)).rejects.toThrow('Wrong token');

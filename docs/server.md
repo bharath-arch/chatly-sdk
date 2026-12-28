@@ -53,6 +53,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `getGroupMembers(groupId)` | Current member IDs, or `undefined` | Group messages are refused |
 | `keyDirectory` | Where users' public encryption keys are stored | Key requests are refused |
 | `getIceServers(userId)` | STUN and TURN servers for calls, see [below](#calls) | None |
+| `isCallHost(groupId, userId)` | Whether someone may mute and remove people in the group's call, lock it, and end it | Nobody is a host |
 | `groupCalls` | The media server for group calls, see [below](#group-calls) | None: no group calls |
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
@@ -153,6 +154,7 @@ const server = await ChatServer.start({
     apiKey: process.env.LIVEKIT_API_KEY!,
     apiSecret: process.env.LIVEKIT_API_SECRET!, // Never leaves the server
   }),
+  isCallHost: (groupId, userId) => database.isAdmin(groupId, userId),
 });
 
 // After removing someone from a group. It also happens by itself, every 30 seconds
@@ -161,6 +163,8 @@ await server.checkGroupCall(groupId);
 
 - Only current members get a token. It is for one user and one room, and works for a minute, which is enough to connect.
 - Someone who is not a member gets the same answer as for a group that does not exist.
+- [Hosts](./calls.md#hosts) are asked about with `isCallHost` for every action, so a change counts at once. Whether a call is locked, and who was removed from it, is saved in LiveKit's metadata of the room until the call is over. Everyone in the call can read that.
+- Someone who was removed can come back with a token that they got less than a minute before. They are put out again within 30 seconds.
 - A user can ask 30 times at once, and then every 2 seconds.
 - LiveKit sees who is in a call and when, how much they send, and their IP addresses. The name of a room contains the group ID.
 
