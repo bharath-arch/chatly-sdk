@@ -3,46 +3,11 @@ import { parseCallSignal } from '../src/calls/signals.js';
 import type { CallSignal } from '../src/calls/signals.js';
 import { OlmMessenger } from '../src/crypto/olmMessenger.js';
 import {
-  ChatSDK, ConnectionState, EncryptionError, EVENTS, IdentityChangedError, InMemoryMessageStore, NetworkError, ValidationError,
+  ChatSDK, EncryptionError, EVENTS, IdentityChangedError, InMemoryMessageStore, NetworkError, SessionError, ValidationError,
 } from '../src/index.js';
-import type { Message, MessageHandler, TransportAdapter } from '../src/index.js';
+import type { Message } from '../src/index.js';
 import { newServer, newUser, reinstall } from './helpers/devices.js';
-
-/** Delivers at once, and lets a test decide what is refused. */
-class Network {
-  readonly handlers = new Map<string, MessageHandler>();
-  readonly sent: Message[] = [];
-  readonly results: unknown[] = [];
-  refuse: (message: Message) => boolean = () => false;
-
-  transport(): TransportAdapter & { online: boolean } {
-    let handler: MessageHandler;
-    let changed: ((state: ConnectionState) => void) | undefined;
-    const change = (online: boolean) => {
-      transport.online = online;
-      changed?.(transport.getConnectionState());
-    };
-    const transport: ReturnType<Network['transport']> = {
-      online: false,
-      connect: async (userId) => {
-        this.handlers.set(userId, handler);
-        change(true);
-      },
-      disconnect: async () => change(false),
-      reconnect: async () => change(true),
-      send: async (message) => {
-        if (this.refuse(message)) throw new NetworkError('refused');
-        this.sent.push(message);
-        this.results.push(await this.handlers.get(message.receiverId!)?.(structuredClone(message)));
-      },
-      onMessage: (given) => void (handler = given),
-      onConnectionStateChange: (given) => void (changed = given),
-      getConnectionState: () => (transport.online ? ConnectionState.CONNECTED : ConnectionState.DISCONNECTED),
-      isConnected: () => transport.online,
-    };
-    return transport;
-  }
-}
+import { Network } from './helpers/network.js';
 
 const running: ChatSDK[] = [];
 afterEach(async () => {
@@ -72,7 +37,8 @@ type User = Awaited<ReturnType<Awaited<ReturnType<typeof setUp>>['user']>>;
 
 const sessionsWith = async (user: User, contact: User) => {
   const saved = await user.keyStore.loadSecret(user.id, JSON.stringify(['olm-calls', contact.id]));
-  return saved ? JSON.parse(new TextDecoder().decode(saved)).calls.map(({ callId }: { callId: string }) => callId) : [];
+  const calls: Array<{ callId: string; session?: string }> = saved ? JSON.parse(new TextDecoder().decode(saved)).calls : [];
+  return calls.filter(({ session }) => session !== undefined).map(({ callId }) => callId);
 };
 
 const envelope = (from: User, to: User) => ({
@@ -100,8 +66,8 @@ describe('call signals', () => {
   it('arrive in order, both ways, and never look like messages', async () => {
     const { network, alice, bob } = await setUp();
     for (const signal of SIGNALS) {
-      await alice.sdk.sendCallSignal(bob.id, 'call', signal);
-      await bob.sdk.sendCallSignal(alice.id, 'call', signal);
+      await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', signal);
+      await bob.sdk.sendCallSignal(bob.id, alice.id, 'call', signal);
     }
     expect(bob.signals).toEqual(SIGNALS.map((signal) => ({ callId: 'call', contactId: alice.id, signal })));
     expect(alice.signals).toEqual(SIGNALS.map((signal) => ({ callId: 'call', contactId: bob.id, signal })));
@@ -114,8 +80,8 @@ describe('call signals', () => {
 
   it('show the server nothing about the call', async () => {
     const { network, alice, bob } = await setUp();
-    await alice.sdk.sendCallSignal(bob.id, 'secret-call-id', { action: 'description', type: 'offer', sdp: 'secret-sdp' });
-    await alice.sdk.sendCallSignal(bob.id, 'secret-call-id', { action: 'description', type: 'offer', sdp: 'secret-sdp' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'secret-call-id', { action: 'description', type: 'offer', sdp: 'secret-sdp' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'secret-call-id', { action: 'description', type: 'offer', sdp: 'secret-sdp' });
     const [first, second] = network.sent as [Message, Message];
     expect(Object.keys(first).sort()).toEqual(['ciphertext', 'id', 'iv', 'receiverId', 'senderId', 'timestamp', 'type']);
     expect(first).toMatchObject({ type: 'system', iv: '', ciphertext: expect.stringMatching(/^chatly3\./) });
@@ -138,8 +104,8 @@ describe('call signals', () => {
     expect(alice.sdk.getQueueStatus().size).toBe(1);
     // In the session of the chat, six changes of direction are enough to lose it
     for (let i = 0; i < 12; i++) {
-      await alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' });
-      await bob.sdk.sendCallSignal(alice.id, 'call', { action: 'accept' });
+      await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
+      await bob.sdk.sendCallSignal(bob.id, alice.id, 'call', { action: 'accept' });
     }
     expect(bob.signals).toHaveLength(12);
     expect(alice.sdk.getQueueStatus().size).toBe(1);
@@ -153,10 +119,10 @@ describe('call signals', () => {
   it('are not kept to send later', async () => {
     const { network, alice, bob } = await setUp();
     network.refuse = () => true;
-    await expect(alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' })).rejects.toThrow(NetworkError);
+    await expect(alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' })).rejects.toThrow(NetworkError);
     network.refuse = () => false;
     await alice.sdk.disconnect();
-    await expect(alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' })).rejects.toThrow(NetworkError);
+    await expect(alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' })).rejects.toThrow(NetworkError);
     expect(alice.sdk.getQueueStatus().size).toBe(0);
     await alice.sdk.reconnect();
     expect(network.sent).toEqual([]);
@@ -164,13 +130,22 @@ describe('call signals', () => {
 
   it('cannot go to oneself', async () => {
     const { alice } = await setUp();
-    await expect(alice.sdk.sendCallSignal(alice.id, 'call', { action: 'ring' })).rejects.toThrow(ValidationError);
+    await expect(alice.sdk.sendCallSignal(alice.id, alice.id, 'call', { action: 'ring' })).rejects.toThrow(ValidationError);
+  });
+
+  it('are not sent for a user who signed out, or for a call that is over', async () => {
+    const { alice, bob, user } = await setUp();
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
+    await alice.sdk.endCallSession(alice.id, bob.id, 'call');
+    await expect(alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' })).rejects.toThrow('over');
+    const carol = await user('carol');
+    await expect(alice.sdk.sendCallSignal(carol.id, bob.id, 'other', { action: 'ring' })).rejects.toThrow(SessionError);
   });
 
   it('work before the first message, and leave the chat working', async () => {
     const { alice, bob } = await setUp();
-    await alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' });
-    await bob.sdk.sendCallSignal(alice.id, 'call', { action: 'accept' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
+    await bob.sdk.sendCallSignal(bob.id, alice.id, 'call', { action: 'accept' });
     const session = await bob.sdk.startSession(bob.profile, alice.profile);
     await bob.sdk.sendMessage(session, 'after the call');
     expect(await alice.sdk.decryptMessage(alice.messages[0]!, alice.profile)).toBe('after the call');
@@ -179,9 +154,9 @@ describe('call signals', () => {
   it('that are altered, replayed or for someone else are dropped for good', async () => {
     const { network, alice, bob, user } = await setUp();
     const carol = await user('carol');
-    await alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
     const [message] = network.sent as [Message];
-    const deliver = (to: User, changed: Partial<Message> = {}) => network.handlers.get(to.id)!({ ...message, ...changed });
+    const deliver = (to: User, changed: Partial<Message> = {}) => network.deliver(to.id, { ...message, ...changed });
     const middle = Math.floor(message.ciphertext.length / 2);
     const altered = message.ciphertext.slice(0, middle) + (message.ciphertext[middle] === 'A' ? 'B' : 'A') + message.ciphertext.slice(middle + 1);
 
@@ -193,7 +168,7 @@ describe('call signals', () => {
     expect(carol.signals).toEqual([]);
   });
 
-  it('cannot start a call again that is still known', async () => {
+  it.each([false, true])('cannot start a call again that is still known (over: %s)', async (isOver) => {
     const { network, server, alice, bob } = await setUp();
     // Without one-time keys, the reusable fallback key is claimed, which a replay can use again
     const claim = server.keyDirectory.claimKeys.bind(server.keyDirectory);
@@ -201,25 +176,26 @@ describe('call signals', () => {
       const { oneTimeKey: _unused, ...keys } = (await claim(id))!;
       return keys;
     });
-    await alice.sdk.sendCallSignal(bob.id, 'call', { action: 'invite', video: false });
-    expect(await network.handlers.get(bob.id)!(network.sent[0]!)).toBe(true);
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'invite', video: false });
+    if (isOver) await bob.sdk.endCallSession(bob.id, alice.id, 'call');
+    expect(await network.deliver(bob.id, network.sent[0]!)).toBe(true);
     expect(bob.signals).toHaveLength(1);
   });
 
   it('are refused when the contact has a new identity, until the user accepts it', async () => {
     const { server, alice, bob } = await setUp();
-    await alice.sdk.sendCallSignal(bob.id, 'first', { action: 'ring' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'first', { action: 'ring' });
     await reinstall(server, bob.profile, bob.keyStore);
-    await expect(alice.sdk.sendCallSignal(bob.id, 'second', { action: 'ring' })).rejects.toThrow(IdentityChangedError);
+    await expect(alice.sdk.sendCallSignal(alice.id, bob.id, 'second', { action: 'ring' })).rejects.toThrow(IdentityChangedError);
     await alice.sdk.trustNewIdentity(bob.id);
     expect(await sessionsWith(alice, bob)).toEqual([]); // Those of the old identity are gone
-    await alice.sdk.sendCallSignal(bob.id, 'third', { action: 'ring' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'third', { action: 'ring' });
   });
 
   it('that fail in the handler are not delivered again', async () => {
     const { network, alice, bob } = await setUp();
     bob.sdk.onCallSignal(() => { throw new Error('bug in the app'); });
-    await alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
     expect(network.results).toEqual([true]);
   });
 });
@@ -227,19 +203,19 @@ describe('call signals', () => {
 describe('the keys of calls', () => {
   it('are forgotten after a call, and without touching other calls', async () => {
     const { alice, bob } = await setUp();
-    await alice.sdk.sendCallSignal(bob.id, 'one', { action: 'ring' });
-    await alice.sdk.sendCallSignal(bob.id, 'two', { action: 'ring' });
-    await alice.sdk.endCallSession(bob.id, 'one');
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'one', { action: 'ring' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'two', { action: 'ring' });
+    await alice.sdk.endCallSession(alice.id, bob.id, 'one');
     expect(await sessionsWith(alice, bob)).toEqual(['two']);
-    await alice.sdk.sendCallSignal(bob.id, 'two', { action: 'end' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'two', { action: 'end' });
     expect(bob.signals.map(({ callId }) => callId)).toEqual(['one', 'two', 'two']);
-    await alice.sdk.endCallSession(bob.id, 'two');
+    await alice.sdk.endCallSession(alice.id, bob.id, 'two');
     expect(await sessionsWith(alice, bob)).toEqual([]);
   });
 
   it('do not pile up when a contact keeps calling', async () => {
     const { alice, bob } = await setUp();
-    for (let i = 0; i < 12; i++) await alice.sdk.sendCallSignal(bob.id, `call ${i}`, { action: 'ring' });
+    for (let i = 0; i < 12; i++) await alice.sdk.sendCallSignal(alice.id, bob.id, `call ${i}`, { action: 'ring' });
     expect(await sessionsWith(bob, alice)).toHaveLength(8);
     expect(bob.signals).toHaveLength(12);
   });
@@ -255,13 +231,13 @@ describe('signals from changed software', () => {
     { callId: 'call', signal: { action: 'later version' } },
   ])('are dropped if malformed: %j', async (content) => {
     const { network, alice, bob } = await setUp();
-    expect(await network.handlers.get(bob.id)!(await forge(alice, bob, content))).toBe(true);
+    expect(await network.deliver(bob.id, await forge(alice, bob, content))).toBe(true);
     expect(bob.signals).toEqual([]);
   });
 
   it('cannot pose as another kind of message in the session of a call', async () => {
     const { alice, bob } = await setUp();
-    await alice.sdk.sendCallSignal(bob.id, 'call', { action: 'ring' });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
     const outer = { ...envelope(alice, bob), type: 'text' as const };
     const ciphertext = await alice.messenger.encryptSignal(outer, { type: 'text', text: 'hi', callId: 'call' } as never);
     await expect(bob.messenger.decrypt(bob.id, outer, ciphertext)).rejects.toThrow(EncryptionError);

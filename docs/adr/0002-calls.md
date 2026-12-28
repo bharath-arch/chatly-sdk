@@ -47,6 +47,8 @@ caller                         recipient
   ├─ end ◀────────────────────────▶│
 ```
 
+With several tabs, the one that decrypts a signal passes it on to the others through a `BroadcastChannel`, because Olm decrypts each message only once. All tabs ring, and stop when one answers. If one is in a call, it answers "busy" for all.
+
 Without a `ring` soon after `received`, the recipient sees a missed call. The caller also learns that the other device was reached.
 
 ### 4. Group calls go through a media server: LiveKit

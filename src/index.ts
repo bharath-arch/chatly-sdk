@@ -269,6 +269,15 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
+   * Used by `chatly-sdk/calls`. `lockName` is set if several tabs share the key store.
+   *
+   * @internal
+   */
+  callContext(): { userId: string; lockName: string | undefined } {
+    return { userId: this.requireUser(), lockName: this.config.keyStore.lockName };
+  }
+
+  /**
    * Used by `chatly-sdk/calls`. Replaces the handler. It gets signals of any contact that
    * the server lets through, in the order they arrive.
    *
@@ -284,8 +293,10 @@ export class ChatSDK extends EventEmitter {
    *
    * @internal
    */
-  async sendCallSignal(contactId: string, callId: string, signal: CallSignal): Promise<void> {
-    const userId = this.requireUser();
+  async sendCallSignal(userId: string, contactId: string, callId: string, signal: CallSignal): Promise<void> {
+    if (this.requireUser() !== userId) {
+      throw new SessionError('Another user is signed in now', { userId });
+    }
     if (contactId === userId) throw new ValidationError('You cannot call yourself', { userId });
     const { transport } = this.config;
     // While switching users, the transport can still be connected as the previous one
@@ -313,9 +324,9 @@ export class ChatSDK extends EventEmitter {
    *
    * @internal
    */
-  async endCallSession(contactId: string, callId: string): Promise<void> {
-    const { messenger, userId } = this.contacts();
-    await messenger.endCall(userId, contactId, callId);
+  async endCallSession(userId: string, contactId: string, callId: string): Promise<void> {
+    const { keyStore, keyDirectory } = this.config;
+    await new OlmMessenger(keyStore, keyDirectory).endCall(userId, contactId, callId);
   }
 
   /**

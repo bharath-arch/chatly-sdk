@@ -1,0 +1,361 @@
+import { CallManager } from '../src/calls/callManager.js';
+import type { CallManagerOptions, MissedCall } from '../src/calls/callManager.js';
+import type { Call } from '../src/calls/call.js';
+import { ChatSDK, EVENTS, InMemoryKeyStore, InMemoryMessageStore, LogLevel, NetworkError } from '../src/index.js';
+import { newServer, newUser } from './helpers/devices.js';
+import { Network } from './helpers/network.js';
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+/** Waits in real time, also while the timers of the calls are fake */
+async function until(condition: () => boolean, what = String(condition)) {
+  for (let i = 0; i < 10_000; i++) {
+    if (condition()) return;
+    await tick();
+    if (i % 100 === 99) jest.advanceTimersByTime(100); // Tabs wait for each other a little
+  }
+  throw new Error(`Never happened: ${what}`);
+}
+const settle = async () => {
+  for (let i = 0; i < 300; i++) {
+    await tick();
+    if (i === 100) jest.advanceTimersByTime(100);
+  }
+};
+
+const open: Array<{ close(): Promise<void> }> = [];
+beforeEach(() => {
+  // Only what the calls wait for, so that everything else runs normally
+  jest.useFakeTimers({
+    doNotFake: ['setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance', 'setInterval', 'clearInterval'],
+  });
+});
+afterEach(async () => {
+  let isDone = false;
+  const closing = Promise.all(open.splice(0).map(({ close }) => close())).then(() => (isDone = true));
+  while (!isDone) {
+    await tick();
+    jest.advanceTimersByTime(100); // Signals that are being tried again
+  }
+  await closing;
+  jest.useRealTimers();
+});
+
+function listen(sdk: ChatSDK, options?: CallManagerOptions) {
+  const calls = new CallManager(sdk, options);
+  const seen = { incoming: [] as Call[], missed: [] as MissedCall[] };
+  calls.on('incoming', (call: Call) => seen.incoming.push(call));
+  calls.on('missed', (missed: MissedCall) => seen.missed.push(missed));
+  open.push({ close: async () => { await calls.close(); await sdk.disconnect(); } });
+  return { sdk, calls, ...seen };
+}
+
+/** Several tabs share one key store. Node.js has no locks for them, but runs in one thread. */
+class SharedKeyStore extends InMemoryKeyStore {
+  readonly lockName = 'test';
+}
+
+async function setUp(bobOptions?: CallManagerOptions) {
+  const network = new Network();
+  const server = newServer();
+  const user = async (name: string, options?: CallManagerOptions) => {
+    const transport = network.transport();
+    const keyStore = new SharedKeyStore();
+    const device = await newUser(server, name, { transport, keyStore, messageStore: new InMemoryMessageStore(), deliveryReceipts: false });
+    const tab = async () => {
+      const sdk = new ChatSDK({ ...server, keyStore, transport: network.transport(), messageStore: new InMemoryMessageStore(), logLevel: LogLevel.NONE });
+      sdk.on(EVENTS.ERROR, () => {});
+      await sdk.setCurrentUser(device.profile);
+      return listen(sdk, options);
+    };
+    return { id: device.profile.id, transport, tab, ...listen(device.sdk, options) };
+  };
+  return { network, server, user, alice: await user('alice'), bob: await user('bob', bobOptions) };
+}
+
+/** Alice calls Bob, and his device rings */
+async function ringing(options?: CallManagerOptions) {
+  const all = await setUp(options);
+  const outgoing = await all.alice.calls.call(all.bob.id, { video: true });
+  await until(() => all.bob.incoming.length === 1 && outgoing.state === 'ringing');
+  return { ...all, outgoing, incoming: all.bob.incoming[0]! };
+}
+async function accepted() {
+  const all = await ringing();
+  await all.incoming.accept();
+  await until(() => all.outgoing.state === 'connecting');
+  return all;
+}
+
+describe('a call', () => {
+  it('rings, is accepted, and ends for both when one hangs up', async () => {
+    const { alice, bob, outgoing, incoming } = await ringing();
+    expect(incoming).toMatchObject({ id: outgoing.id, contactId: alice.id, direction: 'incoming', video: true, state: 'ringing' });
+    const states: string[] = [];
+    outgoing.on('state', (state) => states.push(state));
+    await incoming.accept();
+    await until(() => outgoing.state === 'connecting');
+    expect(bob.calls.activeCall).toBe(incoming);
+    incoming.end();
+    await until(() => outgoing.state === 'ended');
+    expect([incoming.endReason, outgoing.endReason]).toEqual(['hung-up', 'hung-up']);
+    expect(states).toEqual(['connecting', 'ended']);
+    expect([alice.calls.activeCall, bob.calls.activeCall]).toEqual([undefined, undefined]);
+    expect(bob.missed).toEqual([]);
+  });
+
+  it('can be declined, and another one can follow', async () => {
+    const { alice, bob, outgoing, incoming } = await ringing();
+    incoming.decline();
+    await until(() => outgoing.state === 'ended');
+    expect(outgoing.endReason).toBe('declined');
+    expect(bob.missed).toEqual([]);
+    await alice.calls.call(bob.id);
+    await until(() => bob.incoming.length === 2);
+  });
+
+  it('is missed when the caller gives up', async () => {
+    const { alice, bob, outgoing, incoming } = await ringing();
+    outgoing.end();
+    await until(() => incoming.state === 'ended');
+    expect([outgoing.endReason, incoming.endReason]).toEqual(['cancelled', 'cancelled']);
+    expect(bob.missed).toEqual([{ callId: outgoing.id, contactId: alice.id, video: true }]);
+    await expect(incoming.accept()).rejects.toThrow('ringing');
+  });
+
+  it('is missed when nobody answers', async () => {
+    const { bob, outgoing, incoming } = await ringing();
+    jest.advanceTimersByTime(44_000);
+    expect(outgoing.state).toBe('ringing');
+    jest.advanceTimersByTime(2_000);
+    await until(() => incoming.state === 'ended');
+    expect(outgoing.endReason).toBe('no-answer');
+    expect(bob.missed).toHaveLength(1);
+  });
+
+  it('stops ringing if the caller vanished', async () => {
+    const { alice, bob, incoming } = await ringing();
+    await alice.sdk.disconnect();
+    jest.advanceTimersByTime(56_000);
+    expect(incoming.endReason).toBe('no-answer');
+    expect(bob.missed).toHaveLength(1);
+  });
+
+  it('is refused while the other person is in a call', async () => {
+    const { bob, user } = await accepted();
+    const carol = await user('carol');
+    const third = await carol.calls.call(bob.id);
+    await until(() => third.state === 'ended');
+    expect(third.endReason).toBe('busy');
+    expect(bob.incoming).toHaveLength(1);
+    expect(bob.missed).toEqual([{ callId: third.id, contactId: carol.id, video: false }]);
+    expect(bob.calls.activeCall?.state).toBe('connecting');
+  });
+
+  it('cannot be started or accepted while there is another one', async () => {
+    const { alice, bob, user } = await setUp();
+    const carol = await user('carol');
+    await alice.calls.call(bob.id);
+    await expect(alice.calls.call(carol.id)).rejects.toThrow('already a call');
+    await until(() => bob.incoming.length === 1);
+    await carol.calls.call(bob.id);
+    await until(() => bob.incoming.length === 2); // Both ring
+    await bob.incoming[0]!.accept();
+    await expect(bob.incoming[1]!.accept()).rejects.toThrow('End the other call first');
+    expect(bob.incoming[1]!.state).toBe('ringing');
+    await expect(alice.calls.call(alice.id)).rejects.toThrow('yourself');
+  });
+
+  it('connects by itself when both call each other', async () => {
+    const { alice, bob } = await setUp();
+    const [first, second] = await Promise.all([alice.calls.call(bob.id), bob.calls.call(alice.id)]);
+    await until(() => first.state === 'connecting' && second.state === 'connecting');
+    expect(first.id).toBe(second.id);
+    expect([...alice.incoming, ...bob.incoming, ...alice.missed, ...bob.missed]).toEqual([]);
+    first.end();
+    await until(() => second.state === 'ended');
+  });
+
+  it('replaces the old one when the same person calls again, such as after a crash', async () => {
+    const { network, alice, bob, incoming } = await accepted();
+    // Alice's app starts again and has forgotten the call. Bob does not know yet.
+    network.refuse = () => true;
+    alice.calls.activeCall!.end();
+    jest.advanceTimersByTime(20_000);
+    await settle();
+    network.refuse = () => false;
+    await alice.calls.call(bob.id);
+    await until(() => bob.incoming.length === 2);
+    expect(incoming.state).toBe('ended');
+    expect(bob.incoming[1]!.state).toBe('ringing');
+  });
+});
+
+describe('an old invite', () => {
+  it('never rings, and is missed once', async () => {
+    const { network, alice, bob } = await setUp();
+    await bob.transport.disconnect();
+    const call = await alice.calls.call(bob.id);
+    call.end();
+    await settle();
+    await bob.transport.connect(bob.id);
+    await until(() => bob.missed.length === 1);
+    expect(bob.missed[0]).toMatchObject({ callId: call.id });
+    // A dishonest server sends it once more
+    await network.deliver(bob.id, network.sent[0]!);
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    expect(bob.missed).toHaveLength(1);
+    expect(bob.incoming).toEqual([]);
+  });
+
+  it('is missed if the caller crashed and does not confirm it', async () => {
+    const { alice, bob } = await setUp();
+    await bob.transport.disconnect();
+    await alice.calls.call(bob.id);
+    alice.sdk.onCallSignal(undefined); // Gone, without saying so
+    await bob.transport.connect(bob.id);
+    await settle();
+    expect(bob.missed).toEqual([]);
+    jest.advanceTimersByTime(11_000);
+    expect(bob.missed).toHaveLength(1);
+    expect(bob.incoming).toEqual([]);
+  });
+
+  it('still rings if the caller is waiting, whatever the clocks say', async () => {
+    const { alice, bob } = await setUp();
+    await bob.transport.disconnect();
+    const call = await alice.calls.call(bob.id);
+    jest.advanceTimersByTime(30_000);
+    jest.setSystemTime(Date.now() + 24 * 3600_000); // Bob's clock is a day ahead
+    await bob.transport.connect(bob.id);
+    await until(() => bob.incoming.length === 1);
+    expect(call.state).toBe('ringing');
+  });
+});
+
+describe('allowCall', () => {
+  it('ignores callers, who hear nothing', async () => {
+    const { alice, bob } = await setUp({ allowCall: async () => false });
+    const call = await alice.calls.call(bob.id);
+    await settle();
+    expect(call.state).toBe('calling');
+    expect([bob.incoming, bob.missed]).toEqual([[], []]);
+  });
+
+  it('refuses when it fails', async () => {
+    const { alice, bob } = await setUp({ allowCall: () => { throw new Error('database down'); } });
+    await alice.calls.call(bob.id);
+    await settle();
+    expect(bob.incoming).toEqual([]);
+  });
+
+  it('cannot be skipped by confirming too early', async () => {
+    let answer!: (allowed: boolean) => void;
+    const { alice, bob } = await setUp({ allowCall: () => new Promise((resolve) => (answer = resolve)) });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'invite', video: false });
+    await alice.sdk.sendCallSignal(alice.id, bob.id, 'call', { action: 'ring' });
+    await settle();
+    expect(bob.incoming).toEqual([]);
+    answer(true);
+    await until(() => bob.incoming.length === 1);
+  });
+});
+
+describe('a bad connection', () => {
+  it('tells the caller at once that calling is not possible', async () => {
+    const { network, alice, bob } = await setUp();
+    network.refuse = () => true;
+    await expect(alice.calls.call(bob.id)).rejects.toThrow(NetworkError);
+    expect(alice.calls.activeCall).toBeUndefined();
+  });
+
+  it('delays an answer, but does not lose it', async () => {
+    const { network, outgoing, incoming } = await ringing();
+    network.refuse = () => true;
+    const answer = incoming.accept();
+    await settle();
+    network.refuse = () => false;
+    jest.advanceTimersByTime(1_000);
+    await answer;
+    await until(() => outgoing.state === 'connecting');
+  });
+
+  it('ends the call if it stays bad', async () => {
+    const { network, incoming } = await ringing();
+    network.refuse = () => true;
+    const answer = incoming.accept();
+    const refused = expect(answer).rejects.toThrow(NetworkError);
+    for (let i = 0; i < 17; i++) {
+      await settle();
+      jest.advanceTimersByTime(1_000);
+    }
+    await refused;
+    expect(incoming.endReason).toBe('failed');
+  });
+});
+
+describe('several tabs', () => {
+  const twoTabs = async () => {
+    const all = await setUp();
+    const tab = await all.bob.tab();
+    const outgoing = await all.alice.calls.call(all.bob.id);
+    await until(() => all.bob.incoming.length === 1 && tab.incoming.length === 1);
+    return { ...all, tab, outgoing };
+  };
+
+  it('all ring, and stop when one accepts', async () => {
+    const { bob, tab, outgoing } = await twoTabs();
+    await tab.incoming[0]!.accept();
+    await until(() => bob.incoming[0]!.state === 'ended' && outgoing.state === 'connecting');
+    expect(bob.incoming[0]!.endReason).toBe('answered-elsewhere');
+    expect([bob.missed, tab.missed]).toEqual([[], []]);
+    // The tab that has the call hears that it is over, whichever tab decrypts it
+    outgoing.end();
+    await until(() => tab.incoming[0]!.state === 'ended');
+    expect(tab.incoming[0]!.endReason).toBe('hung-up');
+  });
+
+  it('stop when one declines', async () => {
+    const { bob, tab, outgoing } = await twoTabs();
+    bob.incoming[0]!.decline();
+    await until(() => tab.incoming[0]!.state === 'ended' && outgoing.state === 'ended');
+    expect(outgoing.endReason).toBe('declined');
+  });
+
+  it('are busy together', async () => {
+    const { bob, tab, user } = await twoTabs();
+    await tab.incoming[0]!.accept();
+    const carol = await user('carol');
+    const third = await carol.calls.call(bob.id);
+    await until(() => third.state === 'ended' && bob.missed.length === 1 && tab.missed.length === 1);
+    expect(third.endReason).toBe('busy');
+    expect(bob.incoming).toHaveLength(1); // The free tab does not ring, not even for a moment
+  });
+
+  it('closing one does not decline for the others', async () => {
+    const { bob, tab, outgoing } = await twoTabs();
+    await bob.calls.close();
+    await settle();
+    expect(outgoing.state).toBe('ringing');
+    await tab.incoming[0]!.accept();
+    await until(() => outgoing.state === 'connecting');
+  });
+
+  it('do not ring in the second tab when both people call each other', async () => {
+    const { alice, bob } = await setUp();
+    const [aliceTab, bobTab] = [await alice.tab(), await bob.tab()];
+    const [first, second] = await Promise.all([alice.calls.call(bob.id), bob.calls.call(alice.id)]);
+    await until(() => first.state === 'connecting' && second.state === 'connecting');
+    await settle();
+    for (const { incoming } of [aliceTab, bobTab]) expect(incoming.filter(({ state }) => state === 'ringing')).toEqual([]);
+  });
+});
+
+it('closing ends the call and forgets its keys', async () => {
+  const { alice, bob, outgoing, incoming } = await accepted();
+  await bob.calls.close();
+  await until(() => outgoing.state === 'ended');
+  expect(incoming.endReason).toBe('hung-up');
+  await expect(bob.sdk.sendCallSignal(bob.id, alice.id, outgoing.id, { action: 'end' })).rejects.toThrow('over');
+  await expect(bob.calls.call(alice.id)).rejects.toThrow('closed');
+});

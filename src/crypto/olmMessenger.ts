@@ -57,8 +57,8 @@ interface ArchivedMessage {
  */
 interface CallsRecord {
   version: number;
-  /** `session` is private */
-  calls: Array<{ callId: string; session: string }>;
+  /** `session` is private, and missing once the call is over */
+  calls: Array<{ callId: string; session?: string }>;
 }
 
 /** Old calls make room for new ones, so that a contact cannot fill the key store. */
@@ -124,7 +124,8 @@ export class OlmMessenger {
     return exclusively(this.keyStore, userId, async () => {
       const saved = (await this.loadCalls(userId, peerId)).find((call) => call.callId === callId);
       let session: OlmSession;
-      if (saved) {
+      if (saved && saved.session === undefined) throw new SessionError("This call is over", { callId });
+      if (saved?.session !== undefined) {
         session = OlmSession.fromSecretState(encoder.encode(saved.session));
       } else {
         const peer = await this.loadPeer(userId, peerId);
@@ -145,13 +146,16 @@ export class OlmMessenger {
     });
   }
 
-  /** Forget the keys of a call that is over. */
+  /**
+   * Forget the keys of a call that is over. Its ID is kept for a while, so that the server
+   * cannot start it again by sending an old invite once more.
+   */
   async endCall(userId: string, peerId: string, callId: string): Promise<void> {
     await exclusively(this.keyStore, userId, async () => {
       const calls = await this.loadCalls(userId, peerId);
-      const others = calls.filter((call) => call.callId !== callId);
-      if (others.length === calls.length) return;
-      await this.saveCalls(userId, peerId, others);
+      if (!calls.some((call) => call.callId === callId)) return;
+      const ended = calls.map((call) => (call.callId === callId ? { callId } : call));
+      await this.saveCalls(userId, peerId, ended);
     });
   }
 
@@ -382,6 +386,7 @@ export class OlmMessenger {
     }
 
     for (const { callId, session: state } of await this.loadCalls(userId, peerId)) {
+      if (state === undefined) continue;
       const session = OlmSession.fromSecretState(encoder.encode(state));
       try {
         let plaintext;

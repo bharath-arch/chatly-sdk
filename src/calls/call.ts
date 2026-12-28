@@ -1,0 +1,115 @@
+import { EventEmitter } from "events";
+import { SessionError } from "../utils/errors.js";
+import type { CallSignal } from "./signals.js";
+
+/**
+ * - `calling`: the invite is on its way
+ * - `ringing`: the other person's device rings, or this one
+ * - `connecting`: accepted, and being connected
+ * - `ended`: over, see `endReason`
+ */
+export type CallState = "calling" | "ringing" | "connecting" | "ended";
+
+/**
+ * - `hung-up`: one of the two ended a call that was accepted
+ * - `cancelled`: the caller gave up before it was accepted
+ * - `declined`, `busy`: by the person who was called
+ * - `no-answer`: nobody answered in time
+ * - `answered-elsewhere`: accepted or declined in another tab of this user
+ * - `failed`: the call could not be set up, for example because the connection was lost
+ */
+export type CallEndReason =
+  | "hung-up"
+  | "cancelled"
+  | "declined"
+  | "busy"
+  | "no-answer"
+  | "answered-elsewhere"
+  | "failed";
+
+/** What a call needs from the `CallManager`. */
+export interface CallHandlers {
+  accept(call: Call): Promise<void>;
+  /** The call has just ended. `tell` is what the other side should hear about it. */
+  ended(call: Call, tell: CallSignal | undefined): void;
+}
+
+/**
+ * A call with one other person. Emits `state` with the new `CallState` on every change;
+ * on `ended`, `endReason` is already set.
+ */
+export class Call extends EventEmitter {
+  private current: CallState;
+  private reason: CallEndReason | undefined;
+
+  /** @internal */
+  constructor(
+    private callId: string,
+    readonly contactId: string,
+    readonly direction: "outgoing" | "incoming",
+    /** Whether the caller asked for a video call */
+    readonly video: boolean,
+    private readonly handlers: CallHandlers
+  ) {
+    super();
+    this.current = direction === "outgoing" ? "calling" : "ringing";
+  }
+
+  /** Changes once if both people call each other at the same time. */
+  get id(): string {
+    return this.callId;
+  }
+
+  get state(): CallState {
+    return this.current;
+  }
+
+  get endReason(): CallEndReason | undefined {
+    return this.reason;
+  }
+
+  /** Answer an incoming call. */
+  async accept(): Promise<void> {
+    if (this.direction !== "incoming" || this.current !== "ringing") {
+      throw new SessionError("Only an incoming call that is ringing can be accepted", { state: this.current });
+    }
+    await this.handlers.accept(this);
+  }
+
+  /** Refuse an incoming call. Does nothing if it is over. */
+  decline(): void {
+    if (this.direction !== "incoming" || !["ringing", "ended"].includes(this.current)) {
+      throw new SessionError("Only an incoming call that is ringing can be declined", { state: this.current });
+    }
+    this.finish("declined", { action: "decline", reason: "declined" });
+  }
+
+  /** Hang up, stop calling, or decline. Does nothing if the call is over. */
+  end(): void {
+    if (this.direction === "incoming" && this.current === "ringing") return this.decline();
+    const wasAccepted = this.current === "connecting";
+    this.finish(wasAccepted ? "hung-up" : "cancelled", { action: "end" });
+  }
+
+  /** @internal */
+  adopt(callId: string): void {
+    this.callId = callId;
+  }
+
+  /** @internal */
+  change(state: Exclude<CallState, "ended">): void {
+    if (this.current === "ended" || this.current === state) return;
+    this.current = state;
+    this.emit("state", state);
+  }
+
+  /** @internal */
+  finish(reason: CallEndReason, tell?: CallSignal): void {
+    if (this.current === "ended") return;
+    this.current = "ended";
+    this.reason = reason;
+    // First, because a listener could throw
+    this.handlers.ended(this, tell);
+    this.emit("state", "ended");
+  }
+}
