@@ -119,7 +119,7 @@ Open ports 3478 (UDP and TCP), 5349 (TCP) and 49152 to 65535 (UDP). The server g
 import { ChatServer, createTurnServer } from 'chatly-sdk/server';
 
 const server = await ChatServer.start({
-  // ...
+  ...options,
   getIceServers: () => [
     createTurnServer({
       urls: ['turn:turn.example.com:3478', 'turns:turn.example.com:5349?transport=tcp'],
