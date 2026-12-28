@@ -21,12 +21,9 @@ import { createKeyMaterialFromBuffer } from 'livekit-client';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** A tone, instead of a microphone */
-function tone() {
-  const context = new AudioContext();
-  const oscillator = context.createOscillator();
-  const { stream } = oscillator.connect(context.createMediaStreamDestination());
-  oscillator.start();
+/** A fake microphone, which makes a sound. Web Audio is silent on machines without a sound card */
+async function tone() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   return stream.getAudioTracks()[0];
 }
 function picture() {
@@ -63,7 +60,7 @@ async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
   const [from, to] = [new RTCPeerConnection(), new RTCPeerConnection()];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
-  const sender = from.addTrack(tone());
+  const sender = from.addTrack(await tone());
   const about = { participantIdentity: 'alice', trackId: 'track', hasPacketTrailer: false };
   if (sendKey) sender.transform = new RTCRtpScriptTransform(await workerFrom('/chatly.js', sendKey), { ...about, kind: 'encode' });
   const worker = await workerFrom(receiveUrl, 1);
@@ -141,9 +138,10 @@ const web = createServer(({ url }, response) => {
 await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
 
 const OPTIONS = {
-  chromium: { args: ['--autoplay-policy=no-user-gesture-required'] },
+  chromium: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] },
   firefox: {
     firefoxUserPrefs: {
+      'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true,
       'media.autoplay.default': 0, 'media.autoplay.block-webaudio': false,
       'media.peerconnection.ice.obfuscate_host_addresses': false, 'media.peerconnection.ice.loopback': true,
     },
@@ -184,7 +182,10 @@ async function checkRoom(browser, open) {
     page.evaluate(([options, key]) => enter(options, key), [{ url: LIVEKIT_URL, token: tokenFor(userId), userId }, key]);
   const [a, b] = [await open(), await open()];
   await join(a, 'alice', 1);
-  await a.evaluate(() => Promise.all([room.setTrack('microphone', window.mic = tone()), room.setTrack('camera', picture())]));
+  await a.evaluate(async () => {
+    window.mic = await tone();
+    await Promise.all([room.setTrack('microphone', mic), room.setTrack('camera', picture())]);
+  });
   await join(b, 'bob', 2);
   await until(b, 'people.alice?.state.microphone && people.alice.state.camera');
   await until(a, 'events.includes("joined bob")');
