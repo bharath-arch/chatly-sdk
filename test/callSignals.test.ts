@@ -60,6 +60,8 @@ const SIGNALS: CallSignal[] = [
   { action: 'description', type: 'offer', sdp: 'v=0\r\na=fingerprint:sha-256 AA:BB\r\n' },
   { action: 'candidates', candidates: [{ candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null }] },
   { action: 'restart' },
+  { action: 'group-key', groupId: 'group', index: 3, key: 'A'.repeat(43) + '=' },
+  { action: 'group-call', groupId: 'group' },
   { action: 'end' },
 ];
 

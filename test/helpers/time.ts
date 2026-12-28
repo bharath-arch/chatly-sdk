@@ -10,7 +10,8 @@ export async function until(condition: () => boolean, what = String(condition)) 
   for (let i = 0; i < 10_000; i++) {
     if (condition()) return;
     await tick();
-    if (i % 100 === 99) jest.advanceTimersByTime(100); // Such as tabs that wait for each other
+    // Such as tabs that wait for each other. Not much longer than 20 seconds in all
+    if (i % 100 === 99) jest.advanceTimersByTime(200);
   }
   throw new Error(`Never happened: ${what}`);
 }

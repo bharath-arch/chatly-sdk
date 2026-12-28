@@ -65,6 +65,7 @@ Without a media server, everyone would send their video to everyone, which stops
 - A new key is random, and not derived from the old one. Those who come cannot decrypt what was said before, and those who leave cannot decrypt what is said afterwards. People who come within 0.3 seconds share one change. A new key is used when everyone has it, or after 3 seconds.
 - Who gets a key is decided by the group on this device and by `confirmNewMembers`, never by the media server. It only says who is connected.
 - Every participant sends each new key to everyone else, so the messages grow with the square of the number of people. That limits how many can be in a call, see #67.
+- Who starts a call tells the members, with an encrypted signal. It can be old, so their devices ask the server who is in the call, and ask again every 15 seconds while it goes on. A call also ends that way if the last person crashes.
 - If a browser cannot do this, joining fails. There is no fallback to media that the server could read.
 
 ### 5. Calls are a separate import, and experimental

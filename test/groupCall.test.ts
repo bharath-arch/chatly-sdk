@@ -1,6 +1,7 @@
 import { CallManager } from '../src/calls/callManager.js';
 import type { CallManagerOptions } from '../src/calls/callManager.js';
 import type { Call } from '../src/calls/call.js';
+import type { GroupCallInfo } from '../src/calls/groupCallWatcher.js';
 import type { GroupCall } from '../src/calls/groupCall.js';
 import { parseCallSignal } from '../src/calls/signals.js';
 import { ConfigError, IdentityChangedError, NetworkError } from '../src/index.js';
@@ -29,12 +30,14 @@ async function setUp(names: string[], config: Record<string, Partial<ChatSDKConf
     const calls = new CallManager(device.sdk, { mediaServer: media, groupCalls: media.directory(id), ...options });
     open.push({ close: async () => { await calls.close(); await device.sdk.disconnect(); } });
     const unreachable: Array<[string, unknown]> = [];
+    const seen: string[][] = [];
+    calls.on('group-call', ({ participants }: GroupCallInfo) => seen.push(participants));
     const join = async () => {
       const call = await calls.joinGroupCall(groupId);
       call.on('unreachable', (contactId: string, error: unknown) => unreachable.push([contactId, error]));
       return call;
     };
-    return { ...device, id, calls, join, unreachable };
+    return { ...device, id, calls, join, unreachable, seen };
   };
   const users = await Promise.all(names.map((name) => user(name)));
   const session = await users[0]!.sdk.createGroup('group', users.map(({ profile }) => profile));
@@ -284,6 +287,115 @@ it('releases everything at the end, also if the server puts the user out', async
   expect(devices.live()).toEqual([]);
   expect(media.find(groupId, alice.id)).toBeUndefined();
   expect(alice.calls.activeGroupCall).toBeUndefined();
+});
+
+describe('a call in progress', () => {
+  it('is seen by the members, who can join late, and ends when the last one leaves', async () => {
+    const { users } = await setUp(['alice', 'bob', 'carol']);
+    const [alice, bob, carol] = users as [User, User, User];
+    const first = await alice.join();
+    await until(() => bob.seen.length === 1 && carol.seen.length === 1);
+    expect(bob.seen).toEqual([[alice.id]]);
+    const second = await bob.join();
+    await until(() => carol.seen.length === 2);
+    expect(carol.seen[1]).toEqual([alice.id, bob.id]);
+    first.leave();
+    await until(() => carol.seen.length === 3);
+    await alice.join(); // Leave and join again
+    second.leave();
+    alice.calls.activeGroupCall!.leave();
+    await until(() => carol.seen.at(-1)!.length === 0);
+    const { length } = carol.seen;
+    await pass(40);
+    expect(carol.seen).toHaveLength(length); // Nobody is asked about a call that is over
+  });
+
+  it('ends when the last one crashes', async () => {
+    const { media, users, roomOf } = await setUp(['alice', 'bob']);
+    const [alice, bob] = users as [User, User];
+    await alice.join();
+    await until(() => bob.seen.length === 1);
+    media.exit(roomOf(alice)); // The media server noticed, and nobody else
+    await until(() => bob.seen.length === 2);
+    expect(bob.seen[1]).toEqual([]);
+  });
+
+  it('is not shown if it was over before the user came online', async () => {
+    const { network, users } = await setUp(['alice', 'bob']);
+    const [alice, bob] = users as [User, User];
+    await bob.sdk.disconnect();
+    const call = await alice.join();
+    await pass(1);
+    call.leave();
+    expect(network.sent.some(({ receiverId }) => receiverId === bob.id)).toBe(true);
+    await bob.sdk.reconnect();
+    await pass(3);
+    expect(bob.seen).toEqual([]);
+  });
+
+  it('can be asked for when the app starts, and is then followed', async () => {
+    const { users, user, groupId } = await setUp(['alice', 'bob']);
+    const [alice, bob] = users as [User, User];
+    expect(await bob.calls.groupCallParticipants(groupId)).toEqual([]);
+    expect(bob.seen).toEqual([]);
+    const call = await alice.join();
+    expect(await bob.calls.groupCallParticipants(groupId)).toEqual([alice.id]);
+    call.leave();
+    await until(() => bob.seen.at(-1)?.length === 0);
+    const without = await user('without', { groupCalls: undefined } as never);
+    await expect(without.calls.groupCallParticipants(groupId)).rejects.toThrow(ConfigError);
+  });
+
+  it('is announced by the one who starts it, once', async () => {
+    const { network, users } = await setUp(['alice', 'bob', 'carol']);
+    const [alice, bob, carol] = users as [User, User, User];
+    await alice.join();
+    await pass(2);
+    const toCarol = () => network.sent.filter(({ receiverId }) => receiverId === carol.id).length;
+    expect(toCarol()).toBe(1);
+    await bob.join();
+    await pass(2);
+    expect(toCarol()).toBe(1);
+  });
+
+  it('is not believed if someone else says so, or says it too often', async () => {
+    const { media, users, user, groupId } = await setUp(['alice', 'bob']);
+    const [alice, bob] = users as [User, User];
+    const mallory = await user('mallory');
+    const ask = jest.fn(media.directory(bob.id).participants);
+    const watching = new CallManager(bob.sdk, { groupCalls: { ...media.directory(bob.id), participants: ask } });
+    open.push({ close: () => watching.close() });
+    await mallory.sdk.sendCallSignal(mallory.id, bob.id, 'x', { action: 'group-call', groupId });
+    await mallory.sdk.sendCallSignal(mallory.id, bob.id, 'x', { action: 'group-call', groupId: 'unknown' });
+    await pass(1);
+    expect(ask).not.toHaveBeenCalled();
+    await alice.join();
+    await until(() => ask.mock.calls.length === 1);
+    for (let i = 0; i < 20; i++) await alice.sdk.sendCallSignal(alice.id, bob.id, 'x', { action: 'group-call', groupId });
+    await pass(1);
+    expect(ask.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it('stays known while the server cannot be asked', async () => {
+    const { media, users, groupId } = await setUp(['alice', 'bob']);
+    const [alice, bob] = users as [User, User];
+    let fails = false;
+    const directory = media.directory(bob.id);
+    const watching = new CallManager(bob.sdk, {
+      groupCalls: { ...directory, participants: async (id) => { if (fails) throw new NetworkError('offline'); return directory.participants(id); } },
+    });
+    open.push({ close: () => watching.close() });
+    const seen: string[][] = [];
+    watching.on('group-call', ({ participants }: GroupCallInfo) => seen.push(participants));
+    const call = await alice.join();
+    await watching.groupCallParticipants(groupId);
+    fails = true;
+    await pass(40);
+    expect(seen).toEqual([[alice.id]]);
+    fails = false;
+    call.leave();
+    await until(() => seen.length === 2);
+  });
 });
 
 describe('a key from changed software', () => {

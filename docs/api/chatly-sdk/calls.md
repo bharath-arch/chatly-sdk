@@ -195,11 +195,14 @@ Hang up, stop calling, or decline. Does nothing if the call is over.
 
 ### CallManager
 
-Makes and receives 1:1 calls. Create one per `ChatSDK`, after `setCurrentUser()`.
+Makes and receives calls. Create one per `ChatSDK`, after `setCurrentUser()`.
 
 Events:
 - `incoming` with a `Call` that rings on this device
 - `missed` with a `MissedCall`, also for calls while the user was offline
+
+- `group-call` with a `GroupCallInfo`, when a member starts the call of a group, and while it
+  goes on when someone comes or goes. It also comes for the user's own call
 
 With several tabs, a call rings in all of them, and stops when one answers.
 
@@ -267,6 +270,27 @@ new CallManager(sdk, options?): CallManager;
 `EventEmitter.constructor`
 
 #### Methods
+
+<a id="groupcallparticipants"></a>
+
+##### groupCallParticipants()
+
+```ts
+groupCallParticipants(groupId): Promise<string[]>;
+```
+
+Who is in the call of a group now. Empty if there is none. While there is one, the event
+`group-call` says when it changes. Ask for the user's groups when the app starts.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<`string`[]\>
 
 <a id="joingroupcall"></a>
 
@@ -922,6 +946,21 @@ Someone else in a group call. The same object for as long as they are in it.
 | <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
 | <a id="property-media"></a> `media` | `readonly` | `Readonly`\<[`MediaState`](#mediastate)\> | What they have turned on. Said by the media server, which could be wrong |
 | <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
+
+***
+
+<a id="groupcallinfo"></a>
+
+### GroupCallInfo
+
+The call of a group, which can go on without the user.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-groupid"></a> `groupId` | `string` | - |
+| <a id="property-participants"></a> `participants` | `string`[] | User IDs of the members in it. Empty when it is over |
 
 ***
 

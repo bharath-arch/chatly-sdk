@@ -8,6 +8,7 @@ import { logger } from "../utils/logger.js";
 import { Call } from "./call.js";
 import type { CallEndReason } from "./call.js";
 import { GroupCall } from "./groupCall.js";
+import { GroupCallWatcher } from "./groupCallWatcher.js";
 import { LocalMedia } from "./localMedia.js";
 import { MediaError } from "./media.js";
 import type { MediaServer } from "./mediaServer.js";
@@ -74,13 +75,18 @@ const SEND_RETRY_DELAY = 1000;
 const TAB_DELAY = 100;
 const MAX_INVITES = 20;
 const MAX_FINISHED = 200;
+/** Between telling two members about a group call. Half of what the server allows, so that keys get through */
+const ANNOUNCE_DELAY = 200;
 
 /**
- * Makes and receives 1:1 calls. Create one per `ChatSDK`, after `setCurrentUser()`.
+ * Makes and receives calls. Create one per `ChatSDK`, after `setCurrentUser()`.
  *
  * Events:
  * - `incoming` with a `Call` that rings on this device
  * - `missed` with a `MissedCall`, also for calls while the user was offline
+ *
+ * - `group-call` with a `GroupCallInfo`, when a member starts the call of a group, and while it
+ *   goes on when someone comes or goes. It also comes for the user's own call
  *
  * With several tabs, a call rings in all of them, and stops when one answers.
  */
@@ -97,6 +103,7 @@ export class CallManager extends EventEmitter {
   /** IDs of calls that are over, so that late signals do not start them again */
   private readonly finished = new Set<string>();
   private readonly tabs: TabChannel | undefined;
+  private readonly watcher: GroupCallWatcher | undefined;
   private closed = false;
   private readonly groupChanged = () => this.groupCall?.check();
 
@@ -107,6 +114,9 @@ export class CallManager extends EventEmitter {
     super();
     const { userId, lockName } = sdk.callContext();
     this.userId = userId;
+    if (options.groupCalls) {
+      this.watcher = new GroupCallWatcher(options.groupCalls, (info) => this.emit("group-call", info));
+    }
     // Only one tab can decrypt a signal, so it passes it on to the others
     if (lockName !== undefined) {
       this.tabs = new TabChannel(lockName, userId, (message) => {
@@ -130,6 +140,15 @@ export class CallManager extends EventEmitter {
   /** The group call that the user is in, or is joining. */
   get activeGroupCall(): GroupCall | undefined {
     return this.groupCall;
+  }
+
+  /**
+   * Who is in the call of a group now. Empty if there is none. While there is one, the event
+   * `group-call` says when it changes. Ask for the user's groups when the app starts.
+   */
+  async groupCallParticipants(groupId: string): Promise<string[]> {
+    if (!this.watcher || this.closed) throw new ConfigError("This needs the option groupCalls");
+    return this.watcher.ask(groupId);
   }
 
   /**
@@ -162,9 +181,11 @@ export class CallManager extends EventEmitter {
     });
     this.groupCall = call;
     try {
-      await this.sdk.callMembers(userId, groupId, refused); // Fails early, and asks about new members first
+      const members = await this.sdk.callMembers(userId, groupId, refused); // Fails early, and asks about new members first
       const [access, configuration] = await Promise.all([groupCalls.join(groupId), this.configuration(call)]);
+      const others = await groupCalls.participants(groupId);
       if (call.state !== "ended") await call.start(mediaServer, access, configuration);
+      if (others.length === 0) void this.announce(call, members);
     } catch (error) {
       call.finish("failed");
       throw error;
@@ -191,6 +212,26 @@ export class CallManager extends EventEmitter {
     return call;
   }
 
+  /** Tell the members that there is a call now. */
+  private async announce(call: GroupCall, members: string[]): Promise<void> {
+    for (const memberId of members) {
+      if (memberId === this.userId) continue;
+      if (call.state === "ended") return;
+      call.announce(memberId);
+      await new Promise((resolve) => setTimeout(resolve, ANNOUNCE_DELAY));
+    }
+  }
+
+  /** A member said that there is a call. */
+  private async announced(contactId: string, groupId: string): Promise<void> {
+    try {
+      const isMember = await this.sdk.isGroupMember(groupId, contactId);
+      if (isMember && !this.closed) this.watcher?.hint(groupId);
+    } catch (error) {
+      logger.warn("Ignored a call of a group that could not be loaded", error);
+    }
+  }
+
   private checkFree(): void {
     if (this.closed) throw new SessionError("This CallManager is closed");
     if (typeof RTCPeerConnection === "undefined") throw new ConfigError("Calls need WebRTC, which only browsers have");
@@ -205,6 +246,7 @@ export class CallManager extends EventEmitter {
     this.sdk.off(EVENTS.GROUP_UPDATED, this.groupChanged);
     this.sdk.off(EVENTS.GROUP_MEMBERS_CHANGED, this.groupChanged);
     this.groupCall?.leave();
+    this.watcher?.stop();
     for (const call of [...this.calls]) {
       // Other tabs may still answer what only rings here
       if (this.isRinging(call) && this.tabs) call.finish("cancelled");
@@ -249,6 +291,7 @@ export class CallManager extends EventEmitter {
       void this.invited(callId, contactId, signal.video, isFirst);
       return;
     }
+    if (signal.action === "group-call") return void this.announced(contactId, signal.groupId);
     const invite = this.invites.get(callId);
     if (invite?.contactId === contactId) {
       if (signal.action === "ring") this.ring(invite);

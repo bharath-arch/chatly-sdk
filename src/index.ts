@@ -309,6 +309,16 @@ export class ChatSDK extends EventEmitter {
   }
 
   /**
+   * Used by `chatly-sdk/calls`.
+   *
+   * @internal
+   */
+  async isGroupMember(groupId: string, contactId: string): Promise<boolean> {
+    const group = await this.config.groupStore.findById(groupId);
+    return group?.members.some(({ id }) => id === contactId) ?? false;
+  }
+
+  /**
    * Used by `chatly-sdk/calls`. Replaces the handler. It gets signals of any contact that
    * the server lets through, in the order they arrive.
    *

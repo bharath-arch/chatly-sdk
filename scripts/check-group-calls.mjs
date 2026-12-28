@@ -9,7 +9,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import * as playwright from 'playwright';
-import { LiveKitRooms } from '../dist/server/index.js';
+import { InMemoryKeyDirectory } from '../dist/index.js';
+import { ChatServer, LiveKitRooms } from '../dist/server/index.js';
 
 const root = join(import.meta.dirname, '..');
 const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
@@ -18,6 +19,8 @@ if (!LIVEKIT_URL && process.env.CI) throw new Error('LIVEKIT_URL is not set');
 
 const PAGE = `
 import { createKeyMaterialFromBuffer } from 'livekit-client';
+import * as sdk from 'chatly-sdk';
+import { CallManager } from 'chatly-sdk/calls';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
 import { GuardedPeerConnection } from './src/calls/livekit/guardedPeerConnection.ts';
 
@@ -152,6 +155,44 @@ Object.assign(window, {
     return false;
   },
 });
+/** Everything together, as in an app */
+Object.assign(window, {
+  seen: [],
+  async start(name, port) {
+    const transport = new sdk.WebSocketClient('ws://127.0.0.1:' + port, { getToken: (id) => id });
+    window.chat = new sdk.ChatSDK({
+      transport, keyStore: new sdk.InMemoryKeyStore(), keyDirectory: new sdk.ServerKeyDirectory(transport),
+      userStore: new sdk.InMemoryUserStore(), messageStore: new sdk.InMemoryMessageStore(), groupStore: window.groups = new sdk.InMemoryGroupStore(),
+      logLevel: sdk.LogLevel.NONE,
+    });
+    chat.on('error', () => {});
+    const user = await chat.createUser(name);
+    await chat.setCurrentUser(user);
+    await chat.publishKeys();
+    window.calls = new CallManager(chat, { mediaServer: new LiveKitMediaServer(), groupCalls: sdk.serverGroupCalls(transport) });
+    calls.on('group-call', ({ participants }) => seen.push(participants));
+    return user;
+  },
+  async joinCall(groupId) {
+    window.call = await calls.joinGroupCall(groupId);
+    await Promise.all([call.local.turnOnMicrophone(), call.local.turnOnCamera()]);
+  },
+  /** The people of whom a picture and sound arrives */
+  async received(seconds) {
+    const arrived = await Promise.all(call.participants.map(async ({ userId, streams }) => {
+      const { mediaStreamTrack, receiver } = calls.activeGroupCall.room.room.remoteParticipants.get(userId).getTrackPublication('microphone').track;
+      const element = play(mediaStreamTrack);
+      const video = play(streams.camera.getVideoTracks()[0]);
+      const before = await energy(receiver);
+      const start = video.currentTime;
+      await wait(seconds * 1000);
+      element.remove();
+      video.remove();
+      return (await energy(receiver)) - before > 0.001 && video.videoWidth > 0 && video.currentTime > start ? userId : '';
+    }));
+    return arrived.filter(Boolean).sort();
+  },
+});
 window.ready = true;
 `;
 
@@ -262,6 +303,55 @@ async function checkRoom(name, open) {
   equal(await rooms.participants('no such room'), [], 'people in a room that does not exist');
 }
 
+/** Three people in a call, through a chat server that knows who is in the group */
+async function checkCall(open) {
+  const members = new Map();
+  const server = await ChatServer.start({
+    port: 0, host: '127.0.0.1', keyDirectory: new InMemoryKeyDirectory(), authenticate: (token) => ({ userId: token }),
+    getGroupMembers: async (id) => members.get(id), groupCalls: rooms,
+  });
+  try {
+    const until = (page, condition, arg) => page.waitForFunction(condition, arg, { timeout: 30_000 }).catch(() => {
+      throw new Error(`Never happened: ${condition}`);
+    });
+    const pages = [await open(), await open(), await open()];
+    const users = [];
+    for (const [index, page] of pages.entries()) users.push(await page.evaluate(([name, port]) => start(name, port), [`user${index}`, server.port]));
+    const [a, b, c] = pages;
+    const ids = users.map(({ id }) => id);
+    const group = { id: crypto.randomUUID(), name: 'Group', members: users, createdAt: Date.now() };
+    members.set(group.id, ids);
+    for (const page of pages) await page.evaluate((group) => groups.create(group), group);
+
+    await a.evaluate((id) => joinCall(id), group.id);
+    await until(b, (id) => seen.at(-1)?.includes(id), ids[0]); // Bob hears of it
+    await b.evaluate((id) => joinCall(id), group.id);
+    await c.evaluate((id) => joinCall(id), group.id);
+    const hasAll = 'call.participants.length === 2 && call.participants.every(({ hasKey, media }) => hasKey && media.microphone && media.camera)';
+    for (const page of pages) await until(page, hasAll);
+    await new Promise((resolve) => setTimeout(resolve, 5000)); // The last keys are used, and pictures start again
+    for (const [index, page] of pages.entries()) {
+      equal(await page.evaluate(() => received(4)), ids.filter((id) => id !== ids[index]).sort(), `whom user ${index} hears and sees`);
+    }
+
+    // Carol is removed. She is put out, and the others go on
+    members.set(group.id, ids.slice(0, 2));
+    for (const page of [a, b]) await page.evaluate(([group, id]) => chat.removeGroupMember(group, id), [group.id, ids[2]]);
+    await server.checkGroupCall(group.id);
+    await until(c, () => call.endReason === 'removed');
+    await c.evaluate((id) => calls.joinGroupCall(id).then(() => { throw new Error('She came back'); }, () => {}), group.id);
+    for (const page of [a, b]) await until(page, 'call.participants.length === 1');
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    equal(await a.evaluate(() => received(4)), [ids[1]], 'whom the others hear afterwards');
+
+    await a.evaluate(() => call.leave());
+    await b.evaluate(() => call.leave());
+    await until(b, 'seen.at(-1).length === 0');
+  } finally {
+    await server.close();
+  }
+}
+
 async function check(name) {
   const executablePath = process.env[`${name.toUpperCase()}_PATH`];
   const browser = await playwright[name].launch({ ...OPTIONS[name], ...(executablePath && { executablePath }) });
@@ -274,7 +364,7 @@ async function check(name) {
       page.evaluate = (code, ...rest) => {
         let timer;
         const late = new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 30_000);
+          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 40_000);
         });
         return Promise.race([evaluate(code, ...rest), late]).finally(() => clearTimeout(timer));
       };
@@ -283,7 +373,10 @@ async function check(name) {
       return page;
     };
     await checkWorker(name, await open());
-    if (LIVEKIT_URL) await checkRoom(name, open);
+    if (LIVEKIT_URL) {
+      await checkRoom(name, open);
+      await checkCall(open);
+    }
     equal(problems, [], 'errors in the page');
     console.log(`OK: encryption of group calls in ${name} ${browser.version()}${LIVEKIT_URL ? ', also through LiveKit' : ''}`);
   } finally {

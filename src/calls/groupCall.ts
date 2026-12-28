@@ -110,6 +110,16 @@ export class GroupCall extends EventEmitter {
     this.finish("left");
   }
 
+  /**
+   * Tell a member that there is a call.
+   *
+   * @internal
+   */
+  announce(memberId: string): void {
+    // They can still find out by asking
+    this.handlers.send(memberId, { action: "group-call", groupId: this.groupId }).catch(() => {});
+  }
+
   /** @internal */
   async start(server: MediaServer, access: RoomAccess, configuration: RTCConfiguration): Promise<void> {
     const { iceServers = [], iceTransportPolicy } = configuration;

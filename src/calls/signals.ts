@@ -28,7 +28,9 @@ export type CallSignal =
    * The key with which the sender encrypts their media in the call of a group. `callId` is
    * then one that the sender made up when they joined
    */
-  | { action: "group-key"; groupId: string; index: number; key: string };
+  | { action: "group-key"; groupId: string; index: number; key: string }
+  /** The sender started the call of a group. It can be over by now, so ask the server */
+  | { action: "group-call"; groupId: string };
 
 const MAX_CALL_ID_LENGTH = 64;
 const MAX_SDP_LENGTH = 200_000;
@@ -87,6 +89,10 @@ export function parseCallSignal(value: unknown): CallSignal | undefined {
         isKey(key)
         ? { action, groupId, index: index as number, key }
         : undefined;
+    }
+    case "group-call": {
+      const { groupId } = value;
+      return isText(groupId, MAX_GROUP_ID_LENGTH) ? { action, groupId } : undefined;
     }
     default:
       return undefined;
