@@ -1,0 +1,30 @@
+name: Deprecate npm versions
+
+on:
+  workflow_dispatch:
+    inputs:
+      range:
+        description: "Package@range (e.g. chatly-sdk@<3.0.1)"
+        required: true
+        type: string
+      message:
+        description: "Deprecation warning message"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deprecate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Deprecate package versions
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm deprecate "${{ inputs.range }}" "${{ inputs.message }}"
