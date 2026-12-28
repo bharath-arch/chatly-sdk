@@ -2,6 +2,8 @@ import { MediaType, SUPPORTED_MIME_TYPES } from "../models/mediaTypes.js";
 import type { MediaMetadata } from "../models/mediaTypes.js";
 import type { Message } from "../models/message.js";
 import type { KeyStore } from "../keystore/adapters.js";
+import { isCallId, parseCallSignal } from "../calls/signals.js";
+import type { CallSignal } from "../calls/signals.js";
 import { EncryptionError } from "../utils/errors.js";
 import type { MediaKey } from "./mediaCipher.js";
 
@@ -37,8 +39,16 @@ export interface ReceiptContent {
   messageIds: string[];
 }
 
+/** Sets up a call. Encrypted with a session of that call, see `docs/adr/0002-calls.md`. */
+export interface CallContent {
+  type: "system";
+  kind: "call";
+  callId: string;
+  signal: CallSignal;
+}
+
 /** Handled inside the SDK, and never shown as a message. */
-export type SystemContent = GroupKeyContent | ReceiptContent;
+export type SystemContent = GroupKeyContent | ReceiptContent | CallContent;
 
 /** The unencrypted fields of a message. */
 interface BaseEnvelope {
@@ -146,13 +156,19 @@ export function userContent({ content, envelope }: Payload): MessageContent {
   return { ...content, media: checkMedia(content.media, envelope.id) };
 }
 
-/** The content of a system message of the expected kind. */
+/** The content of a system message of one of the expected kinds. */
 export function systemContent<Kind extends SystemContent["kind"]>(
   { content, envelope }: Payload,
-  kind: Kind
+  kinds: readonly Kind[]
 ): Extract<SystemContent, { kind: Kind }> {
-  if (content.type !== "system" || content.kind !== kind) {
+  if (content.type !== "system" || !(kinds as readonly string[]).includes(content.kind)) {
     throw new EncryptionError("This is another kind of message", { messageId: envelope.id });
+  }
+  if (content.kind === "call") {
+    const signal = parseCallSignal(content.signal);
+    if (!isCallId(content.callId) || !signal) throw malformed(envelope.id);
+    const { type, kind, callId } = content;
+    return { type, kind, callId, signal } as Extract<SystemContent, { kind: Kind }>;
   }
   const isValid =
     content.kind === "receipt"
