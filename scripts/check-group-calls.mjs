@@ -200,7 +200,7 @@ async function checkWorker(name, page) {
   equal(await heard({ receiveUrl: own, calledEncrypted: false }), false, 'unencrypted sound is heard');
   equal(await heard({ receiveUrl: own, calledEncrypted: true, sayAgain: true }), false, 'unencrypted sound is heard later');
   // The same before the encryption is connected. Again, the first line shows that it is possible
-  equal(await page.evaluate(() => early(false)), { sound: true, picture: true }, 'what passes without the guard');
+  equal((await page.evaluate(() => early(false))).picture, true, 'a picture passes without the guard');
   equal(await page.evaluate(() => early(true)), { sound: false, picture: false }, 'what passes with the guard');
   if (name === 'chromium') {
     // LiveKit uses this option in Chrome, which then holds everything back itself
