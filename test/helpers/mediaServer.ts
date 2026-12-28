@@ -27,6 +27,8 @@ class FakeRoom implements MediaRoom {
     }
     this.keysOf.set(userId, (this.keysOf.get(userId) ?? new Map()).set(index, hex(key)));
   }
+  readonly qualities: Array<[string, string, string]> = [];
+  setQuality(userId: string, source: string, quality: string) { this.qualities.push([userId, source, quality]); }
   async leave() { this.server.exit(this); }
   get media() {
     const isOn = (source: Source) => this.tracks.get(source)?.enabled ?? false;

@@ -142,7 +142,7 @@ describe('people who are not supposed to be there', () => {
     const mallory = await user('mallory');
     await media.join({
       url: `wss://media/${groupId}`, token: `token for ${mallory.id}`, userId: mallory.id, iceServers: [], relayOnly: false,
-      handlers: { joined() {}, left() {}, media() {}, connected() {}, ended() {} },
+      handlers: { joined() {}, left() {}, media() {}, connected() {}, speaking() {}, connection() {}, ended() {} },
     });
     // And she offers a key, to be heard
     await mallory.sdk.sendCallSignal(mallory.id, alice.id, 'call', { action: 'group-key', groupId, index: 0, key: Buffer.alloc(32, 7).toString('base64') });
@@ -206,7 +206,7 @@ describe('someone who cannot be reached', () => {
     await alice.join();
     await media.join({
       ...(await media.directory(bob.id).join((await server.groupStore.list())[0]!.id)), userId: bob.id, iceServers: [], relayOnly: false,
-      handlers: { joined() {}, left() {}, media() {}, connected() {}, ended() {} },
+      handlers: { joined() {}, left() {}, media() {}, connected() {}, speaking() {}, connection() {}, ended() {} },
     });
     const before = network.sent.length;
     await until(() => alice.unreachable.length > 0);
@@ -287,6 +287,78 @@ it('releases everything at the end, also if the server puts the user out', async
   expect(devices.live()).toEqual([]);
   expect(media.find(groupId, alice.id)).toBeUndefined();
   expect(alice.calls.activeGroupCall).toBeUndefined();
+});
+
+describe('who to show', () => {
+  const threePeople = async () => {
+    installDevices();
+    const all = await setUp(['alice', 'bob', 'carol']);
+    const [alice, bob, carol] = all.users as [User, User, User];
+    const calls = [await alice.join(), await bob.join(), await carol.join()] as [GroupCall, GroupCall, GroupCall];
+    await until(() => calls[0].participants.length === 2);
+    const speak = (...ids: string[]) => all.roomOf(alice).options.handlers.speaking(ids);
+    const seen = (id: string) => calls[0].participants.find(({ userId }) => userId === id)!;
+    return { ...all, alice, bob, carol, calls, speak, seen };
+  };
+
+  it('the active speaker stays while they speak, and does not jump to someone louder', async () => {
+    const { alice, bob, carol, calls, speak, seen } = await threePeople();
+    const speakers: string[] = [];
+    calls[0].on('speaker', ({ userId }) => speakers.push(userId));
+    expect(calls[0].activeSpeaker).toBeUndefined();
+    speak(alice.id, bob.id); // The user is not their own speaker
+    expect(calls[0].activeSpeaker?.userId).toBe(bob.id);
+    speak(carol.id, bob.id);
+    expect(speakers).toEqual([bob.id]);
+    expect([seen(bob.id).isSpeaking, seen(carol.id).isSpeaking]).toEqual([true, true]);
+    speak(carol.id);
+    expect(speakers).toEqual([bob.id, carol.id]);
+    speak();
+    expect(calls[0].activeSpeaker?.userId).toBe(carol.id); // Who spoke last
+    speak('someone the server made up');
+    expect(calls[0].activeSpeaker?.userId).toBe(carol.id);
+    calls[2].leave();
+    await until(() => calls[0].participants.length === 1);
+    expect(calls[0].activeSpeaker).toBeUndefined();
+  });
+
+  it('a pinned video is always high, and is unpinned when it ends', async () => {
+    const { alice, bob, calls, roomOf } = await threePeople();
+    const pins: unknown[] = [];
+    calls[0].on('pin', (pin) => pins.push(pin));
+    const pin = { userId: bob.id, source: 'camera' as const };
+    expect(() => calls[0].pin(pin)).toThrow('can be pinned'); // It is off
+    await calls[1].local.turnOnCamera();
+    calls[0].setQuality(bob.id, 'camera', 'low');
+    calls[0].pin(pin);
+    calls[0].pin(pin);
+    calls[0].setQuality(bob.id, 'camera', 'off'); // Not visible in the grid, but it is pinned
+    expect(roomOf(alice).qualities.at(-1)).toEqual([bob.id, 'camera', 'high']);
+    expect(calls[1].pinned).toBeUndefined(); // Nobody else notices
+    calls[0].pin(undefined);
+    expect(roomOf(alice).qualities.at(-1)).toEqual([bob.id, 'camera', 'off']);
+    calls[0].pin(pin);
+    await calls[1].local.turnOffCamera();
+    expect(calls[0].pinned).toBeUndefined();
+    await calls[1].screen.start();
+    calls[0].pin({ userId: bob.id, source: 'screen' });
+    calls[1].leave();
+    await until(() => calls[0].pinned === undefined);
+    expect(pins).toEqual([pin, undefined, pin, undefined, { userId: bob.id, source: 'screen' }, undefined]);
+  });
+
+  it('the connection of everyone is known', async () => {
+    const { alice, bob, calls, roomOf, seen } = await threePeople();
+    const own: string[] = [];
+    calls[0].on('connection', (quality) => own.push(quality));
+    const { connection } = roomOf(alice).options.handlers;
+    expect(seen(bob.id).connection).toBe('good');
+    connection(bob.id, 'poor');
+    connection(alice.id, 'lost');
+    connection('nobody', 'lost');
+    expect(seen(bob.id).connection).toBe('poor');
+    expect(own).toEqual(['lost']);
+  });
 });
 
 describe('a call in progress', () => {

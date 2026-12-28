@@ -1,11 +1,21 @@
 import { EventEmitter } from "events";
 import { base64ToBytes, bytesToBase64 } from "../crypto/utils.js";
+import { ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
 import type { MediaState, RemoteStreams } from "./connection.js";
 import { GroupKeys } from "./groupKeys.js";
 import type { LocalMedia, SendTrack } from "./localMedia.js";
-import type { MediaRoom, MediaServer, RemoteMedia, RoomAccess, RoomEndReason } from "./mediaServer.js";
+import type {
+  ConnectionQuality,
+  MediaRoom,
+  MediaServer,
+  RemoteMedia,
+  RoomAccess,
+  RoomEndReason,
+  VideoQuality,
+  VideoSource,
+} from "./mediaServer.js";
 import { ScreenShare } from "./screenShare.js";
 import type { CallSignal } from "./signals.js";
 
@@ -28,11 +38,22 @@ export interface GroupCallParticipant {
   readonly media: Readonly<MediaState>;
   /** Whether their key arrived. Until then they are silent and black */
   readonly hasKey: boolean;
+  /** Said by the media server, which hears how loud someone is, but not what they say */
+  readonly isSpeaking: boolean;
+  readonly connection: ConnectionQuality;
+}
+
+/** Something to show large, whoever speaks. */
+export interface Pin {
+  userId: string;
+  source: VideoSource;
 }
 
 interface Participant extends GroupCallParticipant {
   media: MediaState;
   hasKey: boolean;
+  isSpeaking: boolean;
+  connection: ConnectionQuality;
 }
 
 /** What a group call needs from the `CallManager`. */
@@ -52,7 +73,11 @@ const CHECK_INTERVAL = 30_000;
  * Events:
  * - `state` with the new `GroupCallState`; on `ended`, `endReason` is already set
  * - `participants` when someone comes or goes
- * - `participant` with a `GroupCallParticipant` whose media changed or whose key arrived
+ * - `participant` with a `GroupCallParticipant` whose media changed, whose key arrived,
+ *   who started or stopped speaking, or whose connection changed
+ * - `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
+ * - `connection` with the user's own `ConnectionQuality`
+ * - `pin` when `pinned` changed, also because they left or stopped
  * - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
  *   `IdentityChangedError`, they can after `trustNewIdentity()`
  */
@@ -66,6 +91,10 @@ export class GroupCall extends EventEmitter {
   private readonly arrivedKeys = new Map<string, Array<{ index: number; key: string }>>();
   private readonly keys: GroupKeys;
   private room: MediaRoom | undefined;
+  private readonly speaking = new Set<string>();
+  private readonly qualities = new Map<string, VideoQuality>();
+  private lastSpeaker: string | undefined;
+  private pinnedNow: Pin | undefined;
   private isChecking = false;
   private mustCheckAgain = false;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -106,6 +135,48 @@ export class GroupCall extends EventEmitter {
     return [...this.people.values()];
   }
 
+  /** Who speaks now, or spoke last. Not the user. */
+  get activeSpeaker(): GroupCallParticipant | undefined {
+    return this.lastSpeaker === undefined ? undefined : this.people.get(this.lastSpeaker);
+  }
+
+  /** What the user pinned. Only for them; the others do not notice. */
+  get pinned(): Readonly<Pin> | undefined {
+    return this.pinnedNow;
+  }
+
+  /** Keep showing someone's camera or screen, in high quality. `undefined` unpins. */
+  pin(pin: Pin | undefined): void {
+    if (pin && !this.people.get(pin.userId)?.media[pin.source]) {
+      throw new ValidationError("Only a camera or screen that is on can be pinned", { source: pin.source });
+    }
+    const before = this.pinnedNow;
+    if (before?.userId === pin?.userId && before?.source === pin?.source) return;
+    this.pinnedNow = pin && { userId: pin.userId, source: pin.source };
+    for (const changed of [before, pin]) if (changed) this.applyQuality(changed.userId, changed.source);
+    this.emit("pin", this.pinnedNow);
+  }
+
+  /**
+   * Say how large the app shows someone's video, so that no more than needed is downloaded:
+   * `high`, `low`, or `off` if it is not visible. What is pinned is always `high`. Default: `high`.
+   */
+  setQuality(userId: string, source: VideoSource, quality: VideoQuality): void {
+    this.qualities.set(JSON.stringify([userId, source]), quality);
+    this.applyQuality(userId, source);
+  }
+
+  private applyQuality(userId: string, source: VideoSource): void {
+    const isPinned = this.pinnedNow?.userId === userId && this.pinnedNow.source === source;
+    const quality = this.qualities.get(JSON.stringify([userId, source])) ?? "high";
+    this.room?.setQuality(userId, source, isPinned ? "high" : quality);
+  }
+
+  /** What is pinned can end by itself. */
+  private checkPin(): void {
+    if (this.pinnedNow && !this.people.get(this.pinnedNow.userId)?.media[this.pinnedNow.source]) this.pin(undefined);
+  }
+
   leave(): void {
     this.finish("left");
   }
@@ -144,12 +215,21 @@ export class GroupCall extends EventEmitter {
           const person = this.people.get(id);
           if (person) this.show(person, media);
         },
+        speaking: (ids) => this.speakersChanged(ids),
+        connection: (id, quality) => {
+          if (id === this.userId) return void this.emit("connection", quality);
+          const person = this.people.get(id);
+          if (!person || person.connection === quality) return;
+          person.connection = quality;
+          this.emit("participant", person);
+        },
         connected: (isConnected) => this.change(isConnected ? "connected" : "reconnecting"),
         ended: (reason) => this.finish(reason),
       },
     });
     this.room = room;
     if (this.isOver()) return room.leave(); // While it was connecting
+    for (const place of this.qualities.keys()) this.applyQuality(...(JSON.parse(place) as [string, VideoSource]));
     // In this order: nothing is sent before there is a key
     await this.keys.start();
     if (this.isOver()) return;
@@ -210,7 +290,7 @@ export class GroupCall extends EventEmitter {
     for (const id of allowed) {
       if (this.people.has(id)) continue;
       const streams = { microphone: new MediaStream(), camera: new MediaStream(), screen: new MediaStream() };
-      const person: Participant = { userId: id, streams, media: { ...NOTHING }, hasKey: false };
+      const person: Participant = { userId: id, streams, media: { ...NOTHING }, hasKey: false, isSpeaking: this.speaking.has(id), connection: "good" };
       this.people.set(id, person);
       const media = this.present.get(id);
       if (media) this.show(person, media, false);
@@ -219,7 +299,9 @@ export class GroupCall extends EventEmitter {
     }
     // Not awaited: it can take seconds, and handles changes in the meantime itself
     this.keys.update(allowed).catch((error) => logger.error("Could not change the key of a group call", error));
-    if (hasChanged) this.emit("participants");
+    if (!hasChanged) return;
+    this.emit("participants");
+    this.checkPin();
   }
 
   private useKeys(person: Participant): void {
@@ -243,7 +325,27 @@ export class GroupCall extends EventEmitter {
     setTracks(microphone, [tracks.microphone]);
     setTracks(camera, [tracks.camera]);
     setTracks(screen, [tracks.screen, tracks.screenAudio]);
-    if (tell) this.emit("participant", person);
+    if (!tell) return;
+    this.emit("participant", person);
+    this.checkPin();
+  }
+
+  private speakersChanged(ids: string[]): void {
+    this.speaking.clear();
+    for (const id of ids) this.speaking.add(id);
+    for (const person of this.people.values()) {
+      const isSpeaking = this.speaking.has(person.userId);
+      if (person.isSpeaking === isSpeaking) continue;
+      person.isSpeaking = isSpeaking;
+      this.emit("participant", person);
+    }
+    // The loudest, unless the last one still speaks, so that the picture does not jump
+    const { activeSpeaker } = this;
+    if (activeSpeaker?.isSpeaking) return;
+    const next = ids.find((id) => this.people.has(id));
+    if (next === undefined || next === this.lastSpeaker) return;
+    this.lastSpeaker = next;
+    this.emit("speaker", this.activeSpeaker);
   }
 
   /** A method, because TypeScript does not expect the state to change while waiting */

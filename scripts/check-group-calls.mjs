@@ -132,6 +132,7 @@ Object.assign(window, {
         joined: (id) => events.push('joined ' + id), left: (id) => events.push('left ' + id),
         connected: (is) => events.push('connected ' + is), ended: (reason) => events.push('ended ' + reason),
         media: (id, media) => { people[id] = media; },
+        speaking: (ids) => { if (ids.includes('alice')) window.aliceSpoke = true; }, connection: (id, quality) => events.push('connection ' + id + ' ' + quality),
       },
     });
     await room.setKey(options.userId, 0, new Uint8Array(32).fill(ownKey));
@@ -273,6 +274,25 @@ async function checkRoom(name, open) {
   await b.evaluate(() => room.setKey('alice', 0, new Uint8Array(32).fill(1)));
   equal(await b.evaluate(() => hears('alice', 3)), true, 'heard with the key');
   equal(await b.evaluate(() => sees('alice', 'camera', 10)), true, 'seen with the key');
+
+  await until(b, 'window.aliceSpoke');
+  await until(b, 'events.some((event) => event.startsWith("connection alice"))');
+  // A video that is not visible is not downloaded
+  const download = () => b.evaluate(async () => {
+    const { track } = room.room.remoteParticipants.get('alice').getTrackPublication('camera');
+    const bytes = async () => [...(await track.receiver.getStats()).values()].find(({ type }) => type === 'inbound-rtp').bytesReceived;
+    const before = await bytes();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return (await bytes()) - before;
+  });
+  await b.evaluate(() => room.setQuality('alice', 'camera', 'off'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const whenOff = await download();
+  await b.evaluate(() => room.setQuality('alice', 'camera', 'high'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const whenOn = await download();
+  if (!(whenOff < whenOn / 10)) throw new Error(`A video that is off still uses ${whenOff} bytes, and ${whenOn} when it is on`);
+  equal(await b.evaluate(() => people.alice.state.camera), true, 'that the camera is on is still known');
 
   // A new key that Bob does not get, such as after he left the group
   await a.evaluate(() => room.setKey('alice', 1, new Uint8Array(32).fill(9)));

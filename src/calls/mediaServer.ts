@@ -28,6 +28,16 @@ export interface JoinRoomOptions extends RoomAccess {
   handlers: MediaRoomHandlers;
 }
 
+/** `lost` is while someone is being connected again. */
+export type ConnectionQuality = "good" | "poor" | "lost";
+
+/**
+ * How well a video is needed: `high` for one that fills the screen, `low` for a small one,
+ * and `off` for one that nobody looks at, which is then not downloaded.
+ */
+export type VideoQuality = "high" | "low" | "off";
+export type VideoSource = "camera" | "screen";
+
 /** What someone in the room sends. */
 export interface RemoteMedia {
   state: MediaState;
@@ -46,6 +56,10 @@ export interface MediaRoomHandlers {
   left(userId: string): void;
   media(userId: string, media: RemoteMedia): void;
   connected(isConnected: boolean): void;
+  /** Who is speaking now, the loudest first. Can contain the user */
+  speaking(userIds: string[]): void;
+  /** How well someone is connected, or the user */
+  connection(userId: string, quality: ConnectionQuality): void;
   /** Not called after `leave()` */
   ended(reason: RoomEndReason): void;
 }
@@ -64,5 +78,7 @@ export interface MediaRoom {
    * sending from then on. Keys of others are kept by `index`, from 0 to `KEY_SLOTS - 1`.
    */
   setKey(userId: string, index: number, key: Uint8Array): Promise<void>;
+  /** Say how well a video is needed. Holds for videos that start later too. Default: `high` */
+  setQuality(userId: string, source: VideoSource, quality: VideoQuality): void;
   leave(): Promise<void>;
 }

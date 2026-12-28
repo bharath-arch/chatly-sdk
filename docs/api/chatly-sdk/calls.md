@@ -361,7 +361,11 @@ The call of a group, which the user is in.
 Events:
 - `state` with the new `GroupCallState`; on `ended`, `endReason` is already set
 - `participants` when someone comes or goes
-- `participant` with a `GroupCallParticipant` whose media changed or whose key arrived
+- `participant` with a `GroupCallParticipant` whose media changed, whose key arrived,
+  who started or stopped speaking, or whose connection changed
+- `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
+- `connection` with the user's own `ConnectionQuality`
+- `pin` when `pinned` changed, also because they left or stopped
 - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
   `IdentityChangedError`, they can after `trustNewIdentity()`
 
@@ -415,7 +419,86 @@ The others in the call. Only members of the group, whatever the media server say
 
 [`GroupCallParticipant`](#groupcallparticipant)[]
 
+<a id="activespeaker"></a>
+
+##### activeSpeaker
+
+###### Get Signature
+
+```ts
+get activeSpeaker(): GroupCallParticipant | undefined;
+```
+
+Who speaks now, or spoke last. Not the user.
+
+###### Returns
+
+[`GroupCallParticipant`](#groupcallparticipant) \| `undefined`
+
+<a id="pinned"></a>
+
+##### pinned
+
+###### Get Signature
+
+```ts
+get pinned(): Readonly<Pin> | undefined;
+```
+
+What the user pinned. Only for them; the others do not notice.
+
+###### Returns
+
+`Readonly`\<[`Pin`](#pin)\> \| `undefined`
+
 #### Methods
+
+<a id="pin-1"></a>
+
+##### pin()
+
+```ts
+pin(pin): void;
+```
+
+Keep showing someone's camera or screen, in high quality. `undefined` unpins.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `pin` | [`Pin`](#pin) \| `undefined` |
+
+###### Returns
+
+`void`
+
+<a id="setquality"></a>
+
+##### setQuality()
+
+```ts
+setQuality(
+   userId, 
+   source, 
+   quality
+): void;
+```
+
+Say how large the app shows someone's video, so that no more than needed is downloaded:
+`high`, `low`, or `off` if it is not visible. What is pinned is always `high`. Default: `high`.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `source` | [`VideoSource`](#videosource) |
+| `quality` | [`VideoQuality`](#videoquality) |
+
+###### Returns
+
+`void`
 
 <a id="leave"></a>
 
@@ -946,6 +1029,23 @@ Someone else in a group call. The same object for as long as they are in it.
 | <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
 | <a id="property-media"></a> `media` | `readonly` | `Readonly`\<[`MediaState`](#mediastate)\> | What they have turned on. Said by the media server, which could be wrong |
 | <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
+| <a id="property-isspeaking"></a> `isSpeaking` | `readonly` | `boolean` | Said by the media server, which hears how loud someone is, but not what they say |
+| <a id="property-connection"></a> `connection` | `readonly` | [`ConnectionQuality`](#connectionquality) | - |
+
+***
+
+<a id="pin"></a>
+
+### Pin
+
+Something to show large, whoever speaks.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-userid-1"></a> `userId` | `string` |
+| <a id="property-source"></a> `source` | [`VideoSource`](#videosource) |
 
 ***
 
@@ -1061,7 +1161,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid-1"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-2"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -1164,6 +1264,47 @@ connected(isConnected): void;
 
 `void`
 
+<a id="speaking"></a>
+
+##### speaking()
+
+```ts
+speaking(userIds): void;
+```
+
+Who is speaking now, the loudest first. Can contain the user
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userIds` | `string`[] |
+
+###### Returns
+
+`void`
+
+<a id="connection"></a>
+
+##### connection()
+
+```ts
+connection(userId, quality): void;
+```
+
+How well someone is connected, or the user
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `quality` | [`ConnectionQuality`](#connectionquality) |
+
+###### Returns
+
+`void`
+
 <a id="ended"></a>
 
 ##### ended()
@@ -1240,6 +1381,32 @@ sending from then on. Keys of others are kept by `index`, from 0 to `KEY_SLOTS -
 ###### Returns
 
 `Promise`\<`void`\>
+
+<a id="setquality-1"></a>
+
+##### setQuality()
+
+```ts
+setQuality(
+   userId, 
+   source, 
+   quality
+): void;
+```
+
+Say how well a video is needed. Holds for videos that start later too. Default: `high`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `source` | [`VideoSource`](#videosource) |
+| `quality` | [`VideoQuality`](#videoquality) |
+
+###### Returns
+
+`void`
 
 <a id="leave-1"></a>
 
@@ -1390,6 +1557,41 @@ type MediaErrorReason =
 - `in-use`: another program uses it, or it does not work
 - `cancelled`: the user closed the dialog to choose a screen
 - `not-supported`: this browser cannot do it, or the page is not served over HTTPS
+
+***
+
+<a id="connectionquality"></a>
+
+### ConnectionQuality
+
+```ts
+type ConnectionQuality = "good" | "poor" | "lost";
+```
+
+`lost` is while someone is being connected again.
+
+***
+
+<a id="videoquality"></a>
+
+### VideoQuality
+
+```ts
+type VideoQuality = "high" | "low" | "off";
+```
+
+How well a video is needed: `high` for one that fills the screen, `low` for a small one,
+and `off` for one that nobody looks at, which is then not downloaded.
+
+***
+
+<a id="videosource"></a>
+
+### VideoSource
+
+```ts
+type VideoSource = "camera" | "screen";
+```
 
 ***
 
