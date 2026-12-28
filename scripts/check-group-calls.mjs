@@ -276,7 +276,8 @@ async function checkRoom(name, open) {
   equal(await b.evaluate(() => sees('alice', 'camera', 10)), true, 'seen with the key');
 
   await until(b, 'window.aliceSpoke');
-  await until(b, 'events.some((event) => event.startsWith("connection alice"))');
+  // Of others, LiveKit tells only changes. They count as good until then
+  await until(b, 'events.some((event) => event.startsWith("connection bob"))');
   // A video that is not visible is not downloaded
   const download = () => b.evaluate(async () => {
     const { track } = room.room.remoteParticipants.get('alice').getTrackPublication('camera');
