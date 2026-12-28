@@ -184,6 +184,20 @@ async function check(name) {
 
     // Both share a screen at the same time. That needs a click
     for (const page of [a, b]) {
+      // Without a display, Firefox has no screen to choose, so it shares a drawing instead
+      if (name === 'firefox') {
+        await page.evaluate(() => {
+          navigator.mediaDevices.getDisplayMedia = async () => {
+            const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+            const context = canvas.getContext('2d');
+            setInterval(() => {
+              context.fillStyle = `hsl(${performance.now() / 10} 80% 50%)`;
+              context.fillRect(0, 0, 640, 360);
+            }, 50);
+            return canvas.captureStream();
+          };
+        });
+      }
       await page.evaluate(() => {
         const button = Object.assign(document.createElement('button'), { textContent: 'Share' });
         button.onclick = () => call.screen.start().then(() => { window.shared = true; }, (error) => { window.shared = String(error); });
