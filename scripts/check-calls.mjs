@@ -1,0 +1,156 @@
+// Two people call each other in real browsers, through the real server, with fake cameras.
+// Install the browsers first: npx playwright install chromium firefox
+//
+//   node scripts/check-calls.mjs [chromium|firefox ...]
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { build } from 'esbuild';
+import * as playwright from 'playwright';
+import { InMemoryKeyDirectory } from '../dist/index.js';
+import { ChatServer } from '../dist/server/index.js';
+
+const root = join(import.meta.dirname, '..');
+const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
+
+const PAGE = `
+import * as sdk from './src/index.ts';
+import { CallManager } from './src/calls/index.ts';
+const port = new URLSearchParams(location.search).get('port');
+const transport = new sdk.WebSocketClient('ws://127.0.0.1:' + port, { getToken: (id) => id });
+const chat = new sdk.ChatSDK({
+  transport, keyStore: new sdk.IndexedDBKeyStore(), keyDirectory: new sdk.ServerKeyDirectory(transport),
+  userStore: new sdk.InMemoryUserStore(), messageStore: new sdk.InMemoryMessageStore(), groupStore: new sdk.InMemoryGroupStore(),
+  logLevel: sdk.LogLevel.NONE,
+});
+chat.on('error', () => {});
+Object.assign(window, {
+  chat, transport, incoming: [], missed: [],
+  async start(name) {
+    const saved = localStorage.getItem('user');
+    const user = saved ? JSON.parse(saved) : await chat.createUser(name);
+    localStorage.setItem('user', JSON.stringify(user));
+    await chat.setCurrentUser(user);
+    await chat.publishKeys();
+    window.calls = new CallManager(chat);
+    calls.on('incoming', (call) => { incoming.push(call); window.call = call; });
+    calls.on('missed', (call) => missed.push(call));
+    return user.id;
+  },
+  /** Whether pictures arrive: plays the stream, and waits until the time moves on */
+  async plays(source) {
+    const video = document.createElement('video');
+    Object.assign(video, { muted: true, playsInline: true, srcObject: call.remoteStreams[source] });
+    document.body.append(video);
+    await video.play();
+    const start = video.currentTime;
+    for (let i = 0; i < 100; i++) {
+      if (video.currentTime > start && video.videoWidth > 0) return video.videoWidth;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('No picture from ' + source);
+  },
+  /** How loud the microphone of the other person is */
+  async hears() {
+    const audio = new Audio(); // Chrome decodes remote sound only for an element that plays it
+    audio.srcObject = call.remoteStreams.microphone;
+    await audio.play();
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(call.remoteStreams.microphone).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    for (let i = 0; i < 100; i++) {
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some((sample) => Math.abs(sample) > 0.01)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  },
+});
+window.ready = true;
+`;
+
+const bundle = await build({
+  stdin: { contents: PAGE, resolveDir: root, loader: 'ts' },
+  bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022',
+});
+const web = createServer((request, response) => {
+  const isScript = request.url === '/page.js';
+  response.writeHead(200, { 'Content-Type': isScript ? 'text/javascript' : 'text/html' });
+  response.end(isScript ? bundle.outputFiles[0].text : '<!doctype html><link rel="icon" href="data:,"><script type="module" src="/page.js"></script>');
+});
+await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
+
+const OPTIONS = {
+  chromium: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] },
+  firefox: {
+    firefoxUserPrefs: {
+      'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true, 'media.autoplay.default': 0,
+      // Otherwise it hides local addresses behind names that a test machine cannot resolve
+      'media.peerconnection.ice.obfuscate_host_addresses': false, 'media.peerconnection.ice.loopback': true,
+    },
+  },
+};
+
+function equal(actual, expected, what) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+async function check(name) {
+  const server = await ChatServer.start({
+    port: 0, host: '127.0.0.1', keyDirectory: new InMemoryKeyDirectory(), authenticate: (token) => ({ userId: token }),
+  });
+  const executablePath = process.env[`${name.toUpperCase()}_PATH`];
+  const browser = await playwright[name].launch({ ...OPTIONS[name], ...(executablePath && { executablePath }) });
+  try {
+    const problems = [];
+    const open = async (context, user) => {
+      const page = await context.newPage();
+      page.on('pageerror', (error) => problems.push(String(error)));
+      await page.goto(`http://127.0.0.1:${web.address().port}/?port=${server.port}`);
+      await page.waitForFunction('window.ready');
+      return { page, id: await page.evaluate((user) => start(user), user) };
+    };
+    const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 20_000 });
+    const [contextA, contextB] = [await browser.newContext(), await browser.newContext()];
+    const [{ page: a }, { page: b, id: bob }] = [await open(contextA, 'alice'), await open(contextB, 'bob')];
+    // Bob has a second tab, which must ring too, and stop
+    const { page: tab } = await open(contextB, 'nobody');
+
+    await a.evaluate(async (bob) => { window.call = await calls.call(bob, { video: true }); }, bob);
+    await Promise.all([until(b, 'incoming.length === 1'), until(tab, 'incoming.length === 1')]);
+    equal(await a.evaluate(() => call.state), 'ringing', 'the caller hears that it rings');
+    await b.evaluate(() => call.accept());
+    await Promise.all([a, b].map((page) => until(page, 'call.state === "connected"')));
+    await until(tab, 'call.endReason === "answered-elsewhere"');
+
+    for (const page of [a, b]) {
+      await page.evaluate(async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+        await call.connection.setTrack('microphone', stream.getAudioTracks()[0]);
+        await call.connection.setTrack('camera', stream.getVideoTracks()[0]);
+      });
+    }
+    for (const page of [a, b]) {
+      await until(page, 'call.remoteMedia.camera && call.remoteMedia.microphone');
+      if (!((await page.evaluate(() => plays('camera'))) > 0)) throw new Error('No picture');
+      equal(await page.evaluate(() => hears()), true, 'sound arrives');
+    }
+
+    await a.evaluate(() => call.end());
+    await until(b, 'call.state === "ended"');
+    equal(await b.evaluate(() => [call.endReason, missed.length]), ['hung-up', 0], 'end');
+    equal(problems, [], 'errors in the page');
+    console.log(`OK: calls in ${name} ${browser.version()}`);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
+
+try {
+  for (const name of browsers) await check(name);
+} finally {
+  web.close();
+}

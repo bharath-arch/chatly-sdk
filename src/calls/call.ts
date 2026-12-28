@@ -1,14 +1,18 @@
 import { EventEmitter } from "events";
 import { SessionError } from "../utils/errors.js";
+import { CallConnection, NOTHING } from "./connection.js";
+import type { MediaState, RemoteStreams } from "./connection.js";
 import type { CallSignal } from "./signals.js";
 
 /**
  * - `calling`: the invite is on its way
  * - `ringing`: the other person's device rings, or this one
  * - `connecting`: accepted, and being connected
+ * - `connected`: both can hear and see each other
+ * - `reconnecting`: the connection was lost, and is being restored
  * - `ended`: over, see `endReason`
  */
-export type CallState = "calling" | "ringing" | "connecting" | "ended";
+export type CallState = "calling" | "ringing" | "connecting" | "connected" | "reconnecting" | "ended";
 
 /**
  * - `hung-up`: one of the two ended a call that was accepted
@@ -36,11 +40,14 @@ export interface CallHandlers {
 
 /**
  * A call with one other person. Emits `state` with the new `CallState` on every change;
- * on `ended`, `endReason` is already set.
+ * on `ended`, `endReason` is already set. Emits `remote-media` with a `MediaState` when the
+ * other person turns something on or off.
  */
 export class Call extends EventEmitter {
   private current: CallState;
   private reason: CallEndReason | undefined;
+  private connection: CallConnection | undefined;
+  private media: MediaState = { ...NOTHING };
 
   /** @internal */
   constructor(
@@ -68,6 +75,21 @@ export class Call extends EventEmitter {
     return this.reason;
   }
 
+  /** What the other person sends, once the call was accepted. */
+  get remoteStreams(): RemoteStreams | undefined {
+    return this.connection?.streams;
+  }
+
+  /** What the other person has turned on. */
+  get remoteMedia(): Readonly<MediaState> {
+    return this.media;
+  }
+
+  /** Whether both agreed to the call, and it is not over. */
+  get isAccepted(): boolean {
+    return ["connecting", "connected", "reconnecting"].includes(this.current);
+  }
+
   /** Answer an incoming call. */
   async accept(): Promise<void> {
     if (this.direction !== "incoming" || this.current !== "ringing") {
@@ -87,8 +109,7 @@ export class Call extends EventEmitter {
   /** Hang up, stop calling, or decline. Does nothing if the call is over. */
   end(): void {
     if (this.direction === "incoming" && this.current === "ringing") return this.decline();
-    const wasAccepted = this.current === "connecting";
-    this.finish(wasAccepted ? "hung-up" : "cancelled", { action: "end" });
+    this.finish(this.isAccepted ? "hung-up" : "cancelled", { action: "end" });
   }
 
   /** @internal */
@@ -103,11 +124,37 @@ export class Call extends EventEmitter {
     this.emit("state", state);
   }
 
+  /**
+   * Both agreed, so connect them.
+   *
+   * @internal
+   */
+  connect(isCaller: boolean, configuration: RTCConfiguration, send: (signal: CallSignal) => void): void {
+    if (this.current === "ended") return;
+    this.connection = new CallConnection(isCaller, configuration, {
+      signal: send,
+      connected: (isConnected) => this.change(isConnected ? "connected" : "reconnecting"),
+      failed: () => this.finish("failed", { action: "end" }),
+      remoteMedia: (state) => {
+        this.media = state;
+        this.emit("remote-media", state);
+      },
+      ended: () => this.finish("hung-up"),
+    });
+    this.change("connecting");
+  }
+
+  /** @internal */
+  receive(signal: CallSignal): void {
+    this.connection?.receive(signal);
+  }
+
   /** @internal */
   finish(reason: CallEndReason, tell?: CallSignal): void {
     if (this.current === "ended") return;
     this.current = "ended";
     this.reason = reason;
+    this.connection?.close(tell !== undefined);
     // First, because a listener could throw
     this.handlers.ended(this, tell);
     this.emit("state", "ended");

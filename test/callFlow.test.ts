@@ -1,9 +1,10 @@
 import { CallManager } from '../src/calls/callManager.js';
 import type { CallManagerOptions, MissedCall } from '../src/calls/callManager.js';
 import type { Call } from '../src/calls/call.js';
-import { ChatSDK, EVENTS, InMemoryKeyStore, InMemoryMessageStore, LogLevel, NetworkError } from '../src/index.js';
+import { ChatSDK, ConfigError, EVENTS, InMemoryKeyStore, InMemoryMessageStore, LogLevel, NetworkError } from '../src/index.js';
 import { newServer, newUser } from './helpers/devices.js';
 import { Network } from './helpers/network.js';
+import { FakePeer, FakeTrack, installWebRTC } from './helpers/webrtc.js';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 /** Waits in real time, also while the timers of the calls are fake */
@@ -24,6 +25,8 @@ const settle = async () => {
 
 const open: Array<{ close(): Promise<void> }> = [];
 beforeEach(() => {
+  installWebRTC();
+  FakePeer.network = false; // Calls stay at `connecting`, unless a test is about more
   // Only what the calls wait for, so that everything else runs normally
   jest.useFakeTimers({
     doNotFake: ['setImmediate', 'clearImmediate', 'nextTick', 'queueMicrotask', 'performance', 'setInterval', 'clearInterval'],
@@ -358,4 +361,121 @@ it('closing ends the call and forgets its keys', async () => {
   expect(incoming.endReason).toBe('hung-up');
   await expect(bob.sdk.sendCallSignal(bob.id, alice.id, outgoing.id, { action: 'end' })).rejects.toThrow('over');
   await expect(bob.calls.call(alice.id)).rejects.toThrow('closed');
+});
+
+describe('the connection', () => {
+  const connected = async () => {
+    FakePeer.network = true;
+    const all = await ringing();
+    await all.incoming.accept();
+    await until(() => all.outgoing.state === 'connected' && all.incoming.state === 'connected');
+    const [first, second] = FakePeer.all as [FakePeer, FakePeer];
+    // Bob gets ready before he answers
+    return { ...all, bobPeer: first, alicePeer: second };
+  };
+  const control = (call: Call) => (call as unknown as { connection: { setTrack(source: string, track: unknown): Promise<void> } }).connection;
+
+  it('sends candidates in batches, so that they fit the limits of the server', async () => {
+    const { network, alicePeer, bobPeer } = await connected();
+    await until(() => alicePeer.candidates.length === 3 && bobPeer.candidates.length === 3);
+    // invite, received, ring, accept, two descriptions, two batches
+    expect(network.sent).toHaveLength(8);
+  });
+
+  it('says what is turned on, and sends the tracks on the right lines', async () => {
+    const { alicePeer, bobPeer, incoming, outgoing } = await connected();
+    const seen: unknown[] = [];
+    incoming.on('remote-media', (state) => seen.push(state));
+    const [camera, screen] = [new FakeTrack('video'), new FakeTrack('video')];
+    await control(outgoing).setTrack('camera', camera);
+    await control(outgoing).setTrack('screen', screen);
+    expect(alicePeer.transceivers.map(({ sender }) => sender.track)).toEqual([null, camera, screen, null]);
+    expect(incoming.remoteMedia).toEqual({ microphone: false, camera: true, screen: true, screenAudio: false });
+    await control(outgoing).setTrack('camera', null);
+    expect(incoming.remoteMedia.camera).toBe(false);
+    expect(seen).toHaveLength(3);
+    // The other way, without a new offer
+    await control(incoming).setTrack('microphone', new FakeTrack('audio'));
+    expect(outgoing.remoteMedia.microphone).toBe(true);
+    expect([alicePeer.offers, bobPeer.offers]).toEqual([[false], []]);
+    expect(bobPeer.transceivers.map(({ direction }) => direction)).toEqual(Array(4).fill('sendrecv'));
+  });
+
+  it('ignores nonsense about media from the other side', async () => {
+    const { alicePeer, incoming } = await connected();
+    for (const data of ['', '{', 'null', '{"type":"media"}', '{"type":"media","state":5}', 'x'.repeat(2000), 5]) alicePeer.channel.send(data);
+    alicePeer.channel.send('{"type":"media","state":{"camera":"yes","microphone":true,"other":true}}');
+    expect(incoming.remoteMedia).toEqual({ microphone: true, camera: false, screen: false, screenAudio: false });
+    expect(incoming.state).toBe('connected');
+  });
+
+  it('hangs up even if the chat server cannot be reached', async () => {
+    const { network, incoming, outgoing } = await connected();
+    network.refuse = () => true;
+    outgoing.end();
+    expect(incoming.endReason).toBe('hung-up');
+  });
+
+  it.each(['caller', 'recipient'])('is restored after a change of network, noticed by the %s', async (who) => {
+    const { alicePeer, bobPeer, outgoing, incoming } = await connected();
+    await settle();
+    const [peer, call] = who === 'caller' ? [alicePeer, outgoing] : [bobPeer, incoming];
+    peer.set('disconnected');
+    expect(call.state).toBe('reconnecting');
+    await settle();
+    expect(alicePeer.offers).toEqual([false]); // It may come back by itself
+    jest.advanceTimersByTime(3_000);
+    await until(() => call.state === 'connected');
+    expect(alicePeer.offers).toEqual([false, true]);
+    jest.advanceTimersByTime(60_000);
+    expect(call.state).toBe('connected');
+  });
+
+  it('ends the call if it cannot be restored', async () => {
+    const { alicePeer, outgoing, incoming } = await connected();
+    FakePeer.network = false;
+    alicePeer.set('failed');
+    for (let i = 0; i < 31; i++) {
+      await settle();
+      jest.advanceTimersByTime(1_000);
+    }
+    expect(outgoing.endReason).toBe('failed');
+    await until(() => incoming.state === 'ended');
+    expect(FakePeer.all.every(({ connectionState }) => connectionState === 'closed')).toBe(true);
+  });
+
+  it('ends the call if it is never made', async () => {
+    const { outgoing } = await accepted();
+    await settle();
+    jest.advanceTimersByTime(31_000);
+    expect(outgoing.endReason).toBe('failed');
+  });
+
+  it('fails if the caller sends an offer with other lines', async () => {
+    const { alice, bob, incoming } = await ringing();
+    alice.sdk.onCallSignal(undefined); // Her app is changed, and makes its own offer
+    await incoming.accept();
+    const other = new FakePeer({});
+    await alice.sdk.sendCallSignal(alice.id, bob.id, incoming.id, { action: 'description', type: 'offer', sdp: JSON.stringify({ from: other.id, kinds: ['audio'] }) });
+    await until(() => incoming.state === 'ended');
+    expect(incoming.endReason).toBe('failed');
+  });
+
+  it('cannot be set up by someone who is not in the call', async () => {
+    const { bob, user, incoming } = await ringing();
+    await incoming.accept();
+    const [peer] = FakePeer.all as [FakePeer];
+    const carol = await user('carol');
+    await carol.sdk.sendCallSignal(carol.id, bob.id, incoming.id, { action: 'candidates', candidates: [{ candidate: 'evil', sdpMid: null, sdpMLineIndex: null, usernameFragment: null }] });
+    await carol.sdk.sendCallSignal(carol.id, bob.id, incoming.id, { action: 'end' });
+    await settle();
+    expect(JSON.stringify(peer.candidates)).not.toContain('evil');
+    expect(incoming.isAccepted).toBe(true);
+  });
+
+  it('needs WebRTC', async () => {
+    const { alice, bob } = await setUp();
+    Object.assign(globalThis, { RTCPeerConnection: undefined });
+    await expect(alice.calls.call(bob.id)).rejects.toThrow(ConfigError);
+  });
 });
