@@ -2,7 +2,7 @@
 // also meet in a room of it. Build first, and install the browsers:
 // npx playwright install chromium firefox
 //
-//   docker run --rm --network host livekit/livekit-server --dev --node-ip 127.0.0.1
+//   docker run --rm --network host livekit/livekit-server --dev --bind 0.0.0.0 --node-ip <IP address of this computer>
 //   LIVEKIT_URL=ws://127.0.0.1:7880 node scripts/check-group-calls.mjs [chromium|firefox ...]
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';

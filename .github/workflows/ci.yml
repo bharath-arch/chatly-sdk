@@ -88,9 +88,10 @@ jobs:
         env:
           LIVEKIT_URL: ws://127.0.0.1:7880
         run: |
-          docker run --detach --name livekit --network host livekit/livekit-server:v1.13.11 --dev --node-ip 127.0.0.1
+          docker run --detach --name livekit --network host \
+            livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20 \
+            --dev --bind 0.0.0.0 --node-ip "$(hostname -I | cut -d ' ' -f 1)"
           timeout 60 sh -c 'until curl --silent --fail http://127.0.0.1:7880; do sleep 1; done'
-          docker image inspect --format '{{index .RepoDigests 0}}' livekit/livekit-server:v1.13.11
           node scripts/check-group-calls.mjs chromium firefox || { docker logs --tail 40 livekit; exit 1; }
 
   audit:
