@@ -84,6 +84,14 @@ jobs:
         run: |
           sudo apt-get install -y coturn
           node scripts/check-calls.mjs chromium firefox
+      - name: Meet in a group call in each browser
+        env:
+          LIVEKIT_URL: ws://127.0.0.1:7880
+        run: |
+          docker run --detach --name livekit --network host livekit/livekit-server:v1.13.11 --dev --node-ip 127.0.0.1
+          timeout 60 sh -c 'until curl --silent --fail http://127.0.0.1:7880; do sleep 1; done'
+          docker image inspect --format '{{index .RepoDigests 0}}' livekit/livekit-server:v1.13.11
+          node scripts/check-group-calls.mjs chromium firefox || { docker logs --tail 40 livekit; exit 1; }
 
   audit:
     name: Known vulnerabilities

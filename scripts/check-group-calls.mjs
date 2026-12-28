@@ -1,0 +1,256 @@
+// Checks the encryption of group calls in real browsers. With a LiveKit server, two people
+// also meet in a room of it. Build first, and install the browsers:
+// npx playwright install chromium firefox
+//
+//   docker run --rm --network host livekit/livekit-server --dev --node-ip 127.0.0.1
+//   LIVEKIT_URL=ws://127.0.0.1:7880 node scripts/check-group-calls.mjs [chromium|firefox ...]
+import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { build } from 'esbuild';
+import * as playwright from 'playwright';
+
+const root = join(import.meta.dirname, '..');
+const browsers = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'firefox'];
+const { LIVEKIT_URL } = process.env;
+if (!LIVEKIT_URL && process.env.CI) throw new Error('LIVEKIT_URL is not set');
+
+const PAGE = `
+import { createKeyMaterialFromBuffer } from 'livekit-client';
+import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** A tone, instead of a microphone */
+function tone() {
+  const context = new AudioContext();
+  const oscillator = context.createOscillator();
+  const { stream } = oscillator.connect(context.createMediaStreamDestination());
+  oscillator.start();
+  return stream.getAudioTracks()[0];
+}
+function picture() {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 });
+  const context = canvas.getContext('2d');
+  setInterval(() => {
+    context.fillStyle = 'hsl(' + performance.now() / 10 + ' 80% 50%)';
+    context.fillRect(0, 0, 320, 180);
+  }, 50);
+  return canvas.captureStream(20).getVideoTracks()[0];
+}
+function play(track) {
+  const element = document.createElement(track.kind);
+  // Not muted: Chrome then measures silence
+  Object.assign(element, { playsInline: true, srcObject: new MediaStream([track]) });
+  document.body.append(element);
+  void element.play().catch(() => {});
+  return element;
+}
+const energy = async (receiver) =>
+  [...(await receiver.getStats()).values()].find(({ type }) => type === 'inbound-rtp')?.totalAudioEnergy ?? 0;
+
+const key = (byte) => createKeyMaterialFromBuffer(new Uint8Array(32).fill(byte).buffer);
+async function workerFrom(url, keyByte) {
+  const worker = new Worker(url);
+  const keyProviderOptions = { sharedKey: false, ratchetSalt: 'LKFrameEncryptionKey', ratchetWindowSize: 0, failureTolerance: -1, keyringSize: 16, keySize: 256 };
+  worker.postMessage({ kind: 'init', data: { keyProviderOptions, loglevel: 5 } });
+  worker.postMessage({ kind: 'enable', data: { enabled: true, participantIdentity: 'alice', local: true } });
+  worker.postMessage({ kind: 'setKey', data: { participantIdentity: 'alice', isPublisher: true, key: await key(keyByte), keyIndex: 0, updateCurrentKeyIndex: true } });
+  return worker;
+}
+/** Sends a tone from one connection to another, and returns how much of it is heard */
+async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
+  const [from, to] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
+  to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
+  const sender = from.addTrack(tone());
+  const about = { participantIdentity: 'alice', trackId: 'track', hasPacketTrailer: false };
+  if (sendKey) sender.transform = new RTCRtpScriptTransform(await workerFrom('/chatly.js', sendKey), { ...about, kind: 'encode' });
+  const worker = await workerFrom(receiveUrl, 1);
+  let receiver;
+  to.ontrack = (event) => {
+    ({ receiver } = event);
+    receiver.transform = new RTCRtpScriptTransform(worker, { ...about, kind: 'decode', encrypted: calledEncrypted });
+    if (sayAgain) worker.postMessage({ kind: 'setEncrypted', data: { ...about, encrypted: false } });
+    play(event.track);
+  };
+  await from.setLocalDescription(await from.createOffer());
+  await to.setRemoteDescription(from.localDescription);
+  await to.setLocalDescription(await to.createAnswer());
+  await from.setRemoteDescription(to.localDescription);
+  await wait(3000);
+  const result = await energy(receiver);
+  from.close();
+  to.close();
+  return result > 0.001;
+}
+
+Object.assign(window, {
+  heard, picture, tone,
+  room: undefined,
+  events: [],
+  people: {},
+  async enter(options, ownKey) {
+    const server = new LiveKitMediaServer();
+    if (!server.isSupported()) throw new Error('This browser is not supported');
+    room = await server.join({
+      ...options, iceServers: [], relayOnly: false,
+      handlers: {
+        joined: (id) => events.push('joined ' + id), left: (id) => events.push('left ' + id),
+        connected: (is) => events.push('connected ' + is), ended: (reason) => events.push('ended ' + reason),
+        media: (id, media) => { people[id] = media; },
+      },
+    });
+    await room.setKey(options.userId, 0, new Uint8Array(32).fill(ownKey));
+  },
+  /** Whether sound of someone can be heard within some seconds */
+  async hears(id, seconds) {
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    const track = people[id].tracks.microphone;
+    const element = play(track);
+    const receiver = room.room.engine.pcManager.subscriber.getReceivers?.().find((one) => one.track === track)
+      ?? room.room.engine.pcManager.subscriber._pc.getReceivers().find((one) => one.track === track);
+    const before = await energy(receiver);
+    await wait(seconds * 1000);
+    element.remove();
+    return (await energy(receiver)) - before > 0.001;
+  },
+  async sees(id, source, seconds) {
+    const element = play(people[id].tracks[source]);
+    for (let i = 0; i < seconds * 10; i++) {
+      const start = element.currentTime;
+      await wait(100);
+      if (element.videoWidth > 0 && element.currentTime > start) return true;
+    }
+    return false;
+  },
+});
+window.ready = true;
+`;
+
+const { outputFiles: [page] } = await build({
+  stdin: { contents: PAGE, resolveDir: root, loader: 'ts' },
+  bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022',
+});
+const files = {
+  '/page.js': page.contents,
+  '/chatly.js': readFileSync(join(root, 'dist/calls/livekit-worker.js')),
+  '/original.js': readFileSync(join(root, 'node_modules/livekit-client/dist/livekit-client.e2ee.worker.js')),
+};
+const web = createServer(({ url }, response) => {
+  response.writeHead(200, { 'Content-Type': files[url] ? 'text/javascript' : 'text/html' });
+  response.end(files[url] ?? '<!doctype html><link rel="icon" href="data:,"><script type="module" src="/page.js"></script>');
+});
+await new Promise((resolve) => web.listen(0, '127.0.0.1', resolve));
+
+const OPTIONS = {
+  chromium: { args: ['--autoplay-policy=no-user-gesture-required'] },
+  firefox: {
+    firefoxUserPrefs: {
+      'media.autoplay.default': 0, 'media.autoplay.block-webaudio': false,
+      'media.peerconnection.ice.obfuscate_host_addresses': false, 'media.peerconnection.ice.loopback': true,
+    },
+  },
+};
+
+function equal(actual, expected, what) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+/** A token as `livekit-server --dev` accepts it */
+function tokenFor(userId) {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const content = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({
+    iss: 'devkey', sub: userId, exp: Math.floor(Date.now() / 1000) + 60, video: { roomJoin: true, room: `check ${process.pid}` },
+  })}`;
+  return `${content}.${createHmac('sha256', 'secret').update(content).digest('base64url')}`;
+}
+
+async function checkWorker(page) {
+  const [own, original] = ['/chatly.js', '/original.js'];
+  const heard = (options) => page.evaluate((options) => window.heard(options), options);
+  equal(await heard({ sendKey: 1, receiveUrl: own, calledEncrypted: true }), true, 'encrypted sound arrives');
+  equal(await heard({ sendKey: 2, receiveUrl: own, calledEncrypted: true }), false, 'sound with another key is heard');
+  // What a dishonest server would do. The first line shows that this check notices it
+  equal(await heard({ receiveUrl: original, calledEncrypted: false }), true, 'LiveKit plays unencrypted sound');
+  equal(await heard({ receiveUrl: own, calledEncrypted: false }), false, 'unencrypted sound is heard');
+  equal(await heard({ receiveUrl: own, calledEncrypted: true, sayAgain: true }), false, 'unencrypted sound is heard later');
+}
+
+async function checkRoom(browser, open) {
+  const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 20_000 });
+  const join = (page, userId, key) =>
+    page.evaluate(([options, key]) => enter(options, key), [{ url: LIVEKIT_URL, token: tokenFor(userId), userId }, key]);
+  const [a, b] = [await open(), await open()];
+  await join(a, 'alice', 1);
+  await a.evaluate(() => Promise.all([room.setTrack('microphone', window.mic = tone()), room.setTrack('camera', picture())]));
+  await join(b, 'bob', 2);
+  await until(b, 'people.alice?.state.microphone && people.alice.state.camera');
+  await until(a, 'events.includes("joined bob")');
+
+  equal(await b.evaluate(() => hears('alice', 3)), false, 'heard without a key');
+  equal(await b.evaluate(() => sees('alice', 'camera', 3)), false, 'seen without a key');
+  await b.evaluate(() => room.setKey('alice', 0, new Uint8Array(32).fill(1)));
+  equal(await b.evaluate(() => hears('alice', 3)), true, 'heard with the key');
+  equal(await b.evaluate(() => sees('alice', 'camera', 10)), true, 'seen with the key');
+
+  // A new key that Bob does not get, such as after he left the group
+  await a.evaluate(() => room.setKey('alice', 1, new Uint8Array(32).fill(9)));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  equal(await b.evaluate(() => hears('alice', 3)), false, 'heard after the key changed');
+  await b.evaluate(() => room.setKey('alice', 1, new Uint8Array(32).fill(9)));
+  equal(await b.evaluate(() => hears('alice', 3)), true, 'heard with the new key');
+
+  await a.evaluate(() => { mic.enabled = false; return room.setTrack('microphone', mic); });
+  await until(b, '!people.alice.state.microphone');
+  await a.evaluate(() => { mic.enabled = true; return room.setTrack('microphone', mic); });
+  await until(b, 'people.alice.state.microphone');
+  await a.evaluate(() => Promise.all([room.setTrack('screen', picture()), room.setTrack('camera', null)]));
+  await until(b, 'people.alice.state.screen && !people.alice.state.camera');
+  equal(await b.evaluate(() => sees('alice', 'screen', 10)), true, 'the screen is seen');
+
+  const again = await open();
+  await join(again, 'alice', 1);
+  await until(a, 'events.includes("ended replaced")');
+  await again.evaluate(() => room.leave());
+  await until(b, 'events.includes("left alice")');
+  equal(await a.evaluate(() => mic.readyState), 'live', 'the track belongs to the app');
+}
+
+async function check(name) {
+  const executablePath = process.env[`${name.toUpperCase()}_PATH`];
+  const browser = await playwright[name].launch({ ...OPTIONS[name], ...(executablePath && { executablePath }) });
+  try {
+    const problems = [];
+    const open = async () => {
+      const page = await (await browser.newContext()).newPage();
+      page.on('pageerror', (error) => problems.push(String(error)));
+      const evaluate = page.evaluate.bind(page);
+      page.evaluate = (code, ...rest) => {
+        let timer;
+        const late = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Takes too long: ${code}`)), 30_000);
+        });
+        return Promise.race([evaluate(code, ...rest), late]).finally(() => clearTimeout(timer));
+      };
+      await page.goto(`http://127.0.0.1:${web.address().port}/`);
+      await page.waitForFunction('window.ready');
+      return page;
+    };
+    await checkWorker(await open());
+    if (LIVEKIT_URL) await checkRoom(browser, open);
+    equal(problems, [], 'errors in the page');
+    console.log(`OK: encryption of group calls in ${name} ${browser.version()}${LIVEKIT_URL ? ', also through LiveKit' : ''}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+try {
+  for (const name of browsers) await check(name);
+} finally {
+  web.close();
+}
