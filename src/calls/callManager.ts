@@ -1,7 +1,7 @@
 import { EventEmitter } from "events";
 import { generateUUID } from "../crypto/uuid.js";
 import type { ChatSDK, ReceivedCallSignal } from "../index.js";
-import { SDKError, SessionError, ValidationError } from "../utils/errors.js";
+import { ConfigError, SDKError, SessionError, ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { Call } from "./call.js";
 import type { CallEndReason } from "./call.js";
@@ -16,6 +16,8 @@ export interface CallManagerOptions {
   allowCall?: (contactId: string) => boolean | Promise<boolean>;
   /** How long to call before giving up, in ms. Default: 45 seconds. */
   ringTimeout?: number;
+  /** Settings for the connection, such as `iceServers` */
+  rtcConfiguration?: RTCConfiguration;
 }
 
 /** A call that came while the user could not answer it. */
@@ -98,6 +100,7 @@ export class CallManager extends EventEmitter {
   /** Call a contact. Resolves once the invite was sent, not when they answer. */
   async call(contactId: string, options: { video?: boolean } = {}): Promise<Call> {
     if (this.closed) throw new SessionError("This CallManager is closed");
+    if (typeof RTCPeerConnection === "undefined") throw new ConfigError("Calls need WebRTC, which only browsers have");
     if (contactId === this.userId) throw new ValidationError("You cannot call yourself");
     if (this.activeCall) throw new SessionError("There is already a call", { callId: this.activeCall.id });
     const call = this.create(generateUUID(), contactId, "outgoing", options.video ?? false);
@@ -172,8 +175,11 @@ export class CallManager extends EventEmitter {
         return call.change("ringing");
       case "accept":
         if (!isCalling) return;
-        clearTimeout(this.timers.get(call));
-        return call.change("connecting");
+        return this.connect(call, true);
+      case "description":
+      case "candidates":
+      case "restart":
+        return call.receive(signal);
       case "decline":
         if (isCalling) call.finish(signal.reason);
         return;
@@ -219,7 +225,7 @@ export class CallManager extends EventEmitter {
       return true;
     }
     // Both called each other. The lower ID wins, which both sides can tell without asking
-    if (activeCall.state !== "connecting" && activeCall.id < invite.callId) {
+    if (!activeCall.isAccepted && activeCall.id < invite.callId) {
       this.tabs?.post({ kind: "answered", callId: invite.callId, missed: false });
       this.drop(invite);
       return true;
@@ -234,15 +240,14 @@ export class CallManager extends EventEmitter {
     const { callId, contactId, video } = invite;
     const { activeCall } = this;
     this.drop(invite, false);
-    if (activeCall && activeCall.state !== "connecting") {
+    if (activeCall && !activeCall.isAccepted) {
       // Both want this call, so nobody has to press a button
       this.remember(activeCall.id);
       this.forget(contactId, activeCall.id);
       activeCall.adopt(callId);
-      clearTimeout(this.timers.get(activeCall));
       this.tabs?.post({ kind: "answered", callId, missed: false });
       this.sendOrFail(activeCall, { action: "accept" });
-      return activeCall.change("connecting");
+      return this.connect(activeCall, false);
     }
     // They would not call again if the call was still going on for them
     activeCall?.finish("hung-up", { action: "end" });
@@ -254,13 +259,25 @@ export class CallManager extends EventEmitter {
 
   private async accept(call: Call): Promise<void> {
     if (this.activeCall) throw new SessionError("End the other call first", { callId: this.activeCall.id });
-    clearTimeout(this.timers.get(call));
-    call.change("connecting");
+    this.connect(call, false); // First, so that it is ready when the offer comes
     this.tabs?.post({ kind: "answered", callId: call.id, missed: false });
     try {
       await this.send(call.contactId, call.id, { action: "accept" });
     } catch (error) {
       call.finish("failed");
+      throw error;
+    }
+  }
+
+  private connect(call: Call, isCaller: boolean): void {
+    clearTimeout(this.timers.get(call));
+    try {
+      call.connect(isCaller, this.options.rtcConfiguration ?? {}, (signal) => {
+        // The connection goes on without the chat server, and gives up by itself
+        this.send(call.contactId, call.id, signal).catch(() => {});
+      });
+    } catch (error) {
+      call.finish("failed", { action: "end" });
       throw error;
     }
   }

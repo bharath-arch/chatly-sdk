@@ -33,6 +33,9 @@ WebRTC encrypts media with keys that the two browsers agree on (DTLS-SRTP). Each
 - Signals go to the transport directly, not through the outbox. If one cannot be sent, the call fails or tries again; nothing is sent after a restart.
 - ICE candidates are collected and sent in batches.
 
+- Every call has the same four lines from the start: microphone, camera, screen and the sound of the screen. Turning something on or off only changes the track of a line, so nothing is negotiated during a call. Only the caller makes offers, so two offers never cross.
+- What is turned on, and hanging up, also go through a data channel between the two browsers. A call goes on while the chat server cannot be reached.
+
 ### 3. A phone rings only after the caller confirmed the call
 
 The invite can be old, and the clocks of two devices can differ. So the recipient's device does not decide by time:

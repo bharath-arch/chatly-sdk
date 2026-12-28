@@ -74,7 +74,7 @@ Run from the repo root.
 | `npm run build` | Build `dist/` with tsup |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats in Chrome and Firefox (`node scripts/check-browsers.mjs`), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats and calls in Chrome and Firefox (`node scripts/check-browsers.mjs`, `node scripts/check-calls.mjs`), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
 
 ---
 

@@ -18,7 +18,9 @@ export type CallSignal =
   | { action: "decline"; reason: "declined" | "busy" }
   | { action: "end" }
   | { action: "description"; type: "offer" | "answer"; sdp: string }
-  | { action: "candidates"; candidates: CallCandidate[] };
+  | { action: "candidates"; candidates: CallCandidate[] }
+  /** Asks the caller for a new offer, because the connection was lost */
+  | { action: "restart" };
 
 const MAX_CALL_ID_LENGTH = 64;
 const MAX_SDP_LENGTH = 200_000;
@@ -49,6 +51,7 @@ export function parseCallSignal(value: unknown): CallSignal | undefined {
     case "ring":
     case "accept":
     case "end":
+    case "restart":
       return { action };
     case "decline": {
       const { reason } = value;

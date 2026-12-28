@@ -80,6 +80,8 @@ jobs:
           exit 1
       - name: Chat between two people in each browser
         run: node scripts/check-browsers.mjs chromium firefox
+      - name: Call between two people in each browser
+        run: node scripts/check-calls.mjs chromium firefox
 
   audit:
     name: Known vulnerabilities
