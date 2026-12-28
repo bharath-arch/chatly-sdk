@@ -81,6 +81,8 @@ export interface GroupCallHandlers {
 
 /** How often to look if everyone is still a member, and to send keys again that got lost */
 const CHECK_INTERVAL = 30_000;
+/** How often to say again what everyone must know, for those whom it did not reach */
+const REPEAT_INTERVAL = 3_000;
 /** At least this long between two reactions of the user */
 const REACTION_PAUSE = 250;
 /** Of someone else, no more than this many are shown in 5 seconds */
@@ -128,6 +130,9 @@ export class GroupCall extends EventEmitter {
   private isChecking = false;
   private mustCheckAgain = false;
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** Whether there is something that the others must know. A lowered hand can get lost too */
+  private hasState = false;
+  private repeating: ReturnType<typeof setInterval> | undefined;
 
   /** Shares the user's screen, once connected. */
   readonly screen = new ScreenShare();
@@ -283,6 +288,7 @@ export class GroupCall extends EventEmitter {
   raiseHand(): void {
     if (this.isOver() || this.hands.has(this.userId)) return;
     this.hands.set(this.userId, Date.now());
+    this.hasState = true;
     this.emit("hands");
     this.sendState();
   }
@@ -290,7 +296,7 @@ export class GroupCall extends EventEmitter {
   lowerHand(): void {
     if (!this.hands.delete(this.userId)) return;
     this.emit("hands");
-    this.tell({ type: "hand", raisedAt: null });
+    this.sendState();
   }
 
   /** Show an emoji to everyone for a moment. Returns false if it came too soon after another. */
@@ -308,10 +314,12 @@ export class GroupCall extends EventEmitter {
     this.data.send(message).catch((error) => logger.warn("Could not tell the others in a group call something", error));
   }
 
-  /** What someone who comes later must know. */
+  /**
+   * What everyone must know, also those who come later. Repeated, because the media server
+   * loses messages to people who are still connecting, and does not say so.
+   */
   private sendState(): void {
-    const raisedAt = this.hands.get(this.userId);
-    if (raisedAt !== undefined) this.tell({ type: "hand", raisedAt });
+    if (this.hasState) this.tell({ type: "hand", raisedAt: this.hands.get(this.userId) ?? null });
   }
 
   private told(contactId: string, message: GroupCallMessage | undefined): void {
@@ -406,6 +414,9 @@ export class GroupCall extends EventEmitter {
     this.screen.attach(send);
     this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
     this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
+    this.repeating = setInterval(() => {
+      if (this.present.size > 0) this.sendState();
+    }, REPEAT_INTERVAL);
     this.check();
   }
 
@@ -539,6 +550,7 @@ export class GroupCall extends EventEmitter {
     this.current = "ended";
     this.reason = reason;
     clearInterval(this.timer);
+    clearInterval(this.repeating);
     this.keys.stop();
     this.local.stop();
     this.screen.end();

@@ -345,7 +345,7 @@ async function checkCall(open) {
   });
   try {
     const until = (page, condition, arg) => page.waitForFunction(condition, arg, { timeout: 30_000 }).catch(() => {
-      throw new Error(`Never happened: ${condition}`);
+      throw new Error(`Never happened for user ${pages.indexOf(page)}: ${condition}`);
     });
     const pages = [await open(), await open(), await open()];
     const users = [];
