@@ -58,6 +58,8 @@ export interface MediaRoomHandlers {
   connected(isConnected: boolean): void;
   /** Who is speaking now, the loudest first. Can contain the user */
   speaking(userIds: string[]): void;
+  /** Someone sent this with `sendData()`, says the media server. It is encrypted */
+  data(userId: string, data: Uint8Array): void;
   /** How well someone is connected, or the user */
   connection(userId: string, quality: ConnectionQuality): void;
   /** Not called after `leave()` */
@@ -80,5 +82,7 @@ export interface MediaRoom {
   setKey(userId: string, index: number, key: Uint8Array): Promise<void>;
   /** Say how well a video is needed. Holds for videos that start later too. Default: `high` */
   setQuality(userId: string, source: VideoSource, quality: VideoQuality): void;
+  /** Send something small to everyone in the room, reliably. It is encrypted already */
+  sendData(data: Uint8Array): Promise<void>;
   leave(): Promise<void>;
 }

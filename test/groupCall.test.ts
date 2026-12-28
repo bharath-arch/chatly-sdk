@@ -142,7 +142,7 @@ describe('people who are not supposed to be there', () => {
     const mallory = await user('mallory');
     await media.join({
       url: `wss://media/${groupId}`, token: `token for ${mallory.id}`, userId: mallory.id, iceServers: [], relayOnly: false,
-      handlers: { joined() {}, left() {}, media() {}, connected() {}, speaking() {}, connection() {}, ended() {} },
+      handlers: { joined() {}, left() {}, media() {}, connected() {}, data() {}, speaking() {}, connection() {}, ended() {} },
     });
     // And she offers a key, to be heard
     await mallory.sdk.sendCallSignal(mallory.id, alice.id, 'call', { action: 'group-key', groupId, index: 0, key: Buffer.alloc(32, 7).toString('base64') });
@@ -206,7 +206,7 @@ describe('someone who cannot be reached', () => {
     await alice.join();
     await media.join({
       ...(await media.directory(bob.id).join((await server.groupStore.list())[0]!.id)), userId: bob.id, iceServers: [], relayOnly: false,
-      handlers: { joined() {}, left() {}, media() {}, connected() {}, speaking() {}, connection() {}, ended() {} },
+      handlers: { joined() {}, left() {}, media() {}, connected() {}, data() {}, speaking() {}, connection() {}, ended() {} },
     });
     const before = network.sent.length;
     await until(() => alice.unreachable.length > 0);
@@ -358,6 +358,70 @@ describe('who to show', () => {
     connection('nobody', 'lost');
     expect(seen(bob.id).connection).toBe('poor');
     expect(own).toEqual(['lost']);
+  });
+});
+
+describe('hands and reactions', () => {
+  const twoPeople = async () => {
+    const all = await setUp(['alice', 'bob', 'carol']);
+    const [alice, bob, carol] = all.users as [User, User, User];
+    const calls = [await alice.join(), await bob.join()] as [GroupCall, GroupCall];
+    await until(() => calls.every(({ participants: [other] }) => other?.hasKey));
+    return { ...all, alice, bob, carol, calls };
+  };
+
+  it('are seen by the others in order, also by those who come later', async () => {
+    const { media, alice, bob, carol, calls } = await twoPeople();
+    const changed = jest.fn();
+    calls[0].on('hands', changed);
+    calls[1].raiseHand();
+    await until(() => calls[0].raisedHands.length === 1);
+    expect(calls[0].participants[0]!.isHandRaised).toBe(true);
+    jest.advanceTimersByTime(1_000);
+    calls[0].raiseHand();
+    calls[0].raiseHand();
+    const late = await carol.join();
+    await until(() => late.raisedHands.length === 2);
+    expect(late.raisedHands).toEqual([bob.id, alice.id]);
+    expect(calls[0].raisedHands).toEqual([bob.id, alice.id]);
+    calls[1].lowerHand();
+    await until(() => late.raisedHands.length === 1 && calls[0].raisedHands.length === 1);
+    expect(changed).toHaveBeenCalledTimes(3);
+    calls[0].leave();
+    await until(() => late.raisedHands.length === 0);
+    expect(Buffer.concat(media.data).toString()).not.toMatch(/hand|raised/);
+  });
+
+  it('show an emoji to everyone, but not too often', async () => {
+    const { alice, calls, roomOf } = await twoPeople();
+    const seen: Array<[string, string]> = [];
+    for (const call of calls) call.on('reaction', ({ userId, emoji }) => seen.push([userId, emoji]));
+    expect(calls[0].react('👍')).toBe(true);
+    expect(calls[0].react('🎉')).toBe(false);
+    await until(() => seen.length === 2);
+    expect(seen).toEqual([[alice.id, '👍'], [alice.id, '👍']]);
+    for (const text of ['', 'a', '👍👍', '<b>', '👍 ', 'x'.repeat(100)]) expect(() => calls[0].react(text)).toThrow('one emoji');
+    jest.advanceTimersByTime(300);
+    expect(calls[0].react('👨‍👩‍👧‍👦')).toBe(true);
+    // Changed software that does not wait
+    const { data } = calls[0] as unknown as { data: { send(content: object): Promise<void> } };
+    for (let i = 0; i < 50; i++) await data.send({ type: 'reaction', emoji: '💥' });
+    await pass(1);
+    expect(seen.filter(([, emoji]) => emoji === '💥').length).toBeLessThanOrEqual(20);
+    expect(roomOf(alice)).toBeDefined();
+  });
+
+  it('are ignored if they are malformed', async () => {
+    const { calls } = await twoPeople();
+    const { data } = calls[0] as unknown as { data: { send(content: unknown): Promise<void> } };
+    const seen = jest.fn();
+    for (const event of ['reaction', 'hands']) calls[1].on(event, seen);
+    for (const bad of [null, 5, {}, { type: 'hand' }, { type: 'hand', raisedAt: 'now' }, { type: 'reaction', emoji: '<img>' }, { type: 'later' }]) await data.send(bad);
+    await pass(1);
+    expect(seen).not.toHaveBeenCalled();
+    await data.send({ type: 'hand', raisedAt: Date.now() + 1e9 }); // A clock that is wrong, or a cheater
+    calls[1].raiseHand();
+    await until(() => calls[1].raisedHands.length === 2);
   });
 });
 

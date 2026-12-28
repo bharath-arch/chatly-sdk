@@ -189,6 +189,21 @@ for (const { id } of await sdk.listGroups()) await calls.groupCallParticipants(i
 
 Group calls do not ring by themselves. The event comes when a member starts one, and while it goes on when someone comes or goes.
 
+### Hands and reactions
+
+```typescript
+const groupCall = calls.activeGroupCall!;
+
+groupCall.raiseHand();
+groupCall.lowerHand();
+groupCall.on('hands', () => showHands(groupCall.raisedHands)); // User IDs, the first one first
+
+groupCall.react('🎉'); // One emoji, up to 4 times per second
+groupCall.on('reaction', ({ userId, emoji }) => showForAMoment(userId, emoji));
+```
+
+They are end-to-end encrypted. Those who join later see which hands are raised, but no earlier reactions. The order of hands follows the clocks of the devices.
+
 ### Large calls
 
 Tell the call which videos the app shows, and how large. This matters more than anything else for calls with many people:

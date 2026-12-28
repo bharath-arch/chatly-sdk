@@ -162,7 +162,7 @@ describe('LiveKitRooms', () => {
     expect(nbf).toBeLessThan(Date.now() / 1000);
     expect(claims).toEqual({
       iss: 'key', sub: 'alice',
-      video: { room: 'room', roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false },
+      video: { room: 'room', roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true, canUpdateOwnMetadata: false },
     });
   });
 

@@ -364,6 +364,8 @@ Events:
 - `participant` with a `GroupCallParticipant` whose media changed, whose key arrived,
   who started or stopped speaking, or whose connection changed
 - `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
+- `hands` when someone raised or lowered their hand, see `raisedHands`
+- `reaction` with a `Reaction`, also for the user's own
 - `connection` with the user's own `ConnectionQuality`
 - `pin` when `pinned` changed, also because they left or stopped
 - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
@@ -451,6 +453,22 @@ What the user pinned. Only for them; the others do not notice.
 
 `Readonly`\<[`Pin`](#pin)\> \| `undefined`
 
+<a id="raisedhands"></a>
+
+##### raisedHands
+
+###### Get Signature
+
+```ts
+get raisedHands(): string[];
+```
+
+The user IDs of those who want to say something, the first one first. Also the user.
+
+###### Returns
+
+`string`[]
+
 #### Methods
 
 <a id="pin-1"></a>
@@ -499,6 +517,50 @@ Say how large the app shows someone's video, so that no more than needed is down
 ###### Returns
 
 `void`
+
+<a id="raisehand"></a>
+
+##### raiseHand()
+
+```ts
+raiseHand(): void;
+```
+
+###### Returns
+
+`void`
+
+<a id="lowerhand"></a>
+
+##### lowerHand()
+
+```ts
+lowerHand(): void;
+```
+
+###### Returns
+
+`void`
+
+<a id="react"></a>
+
+##### react()
+
+```ts
+react(emoji): boolean;
+```
+
+Show an emoji to everyone for a moment. Returns false if it came too soon after another.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `emoji` | `string` |
+
+###### Returns
+
+`boolean`
 
 <a id="leave"></a>
 
@@ -1031,6 +1093,22 @@ Someone else in a group call. The same object for as long as they are in it.
 | <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
 | <a id="property-isspeaking"></a> `isSpeaking` | `readonly` | `boolean` | Said by the media server, which hears how loud someone is, but not what they say |
 | <a id="property-connection"></a> `connection` | `readonly` | [`ConnectionQuality`](#connectionquality) | - |
+| <a id="property-ishandraised"></a> `isHandRaised` | `readonly` | `boolean` | - |
+
+***
+
+<a id="reaction"></a>
+
+### Reaction
+
+An emoji to show for a moment.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-userid-1"></a> `userId` | `string` | Also the user themselves |
+| <a id="property-emoji"></a> `emoji` | `string` | - |
 
 ***
 
@@ -1044,7 +1122,7 @@ Something to show large, whoever speaks.
 
 | Property | Type |
 | ------ | ------ |
-| <a id="property-userid-1"></a> `userId` | `string` |
+| <a id="property-userid-2"></a> `userId` | `string` |
 | <a id="property-source"></a> `source` | [`VideoSource`](#videosource) |
 
 ***
@@ -1161,7 +1239,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid-2"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-3"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -1279,6 +1357,27 @@ Who is speaking now, the loudest first. Can contain the user
 | Parameter | Type |
 | ------ | ------ |
 | `userIds` | `string`[] |
+
+###### Returns
+
+`void`
+
+<a id="data"></a>
+
+##### data()
+
+```ts
+data(userId, data): void;
+```
+
+Someone sent this with `sendData()`, says the media server. It is encrypted
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `data` | `Uint8Array` |
 
 ###### Returns
 
@@ -1407,6 +1506,26 @@ Say how well a video is needed. Holds for videos that start later too. Default: 
 ###### Returns
 
 `void`
+
+<a id="senddata"></a>
+
+##### sendData()
+
+```ts
+sendData(data): Promise<void>;
+```
+
+Send something small to everyone in the room, reliably. It is encrypted already
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `data` | `Uint8Array` |
+
+###### Returns
+
+`Promise`\<`void`\>
 
 <a id="leave-1"></a>
 

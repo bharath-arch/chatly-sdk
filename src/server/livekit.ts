@@ -35,8 +35,8 @@ export class LiveKitRooms implements CallRooms {
         roomJoin: true,
         canPublish: true,
         canSubscribe: true,
-        // Chatly does not use these, and what LiveKit sends this way is not protected by it
-        canPublishData: false,
+        canPublishData: true, // Raised hands and the like, which Chatly encrypts
+
         canUpdateOwnMetadata: false,
       },
       userId
