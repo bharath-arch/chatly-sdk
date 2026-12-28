@@ -394,21 +394,24 @@ describe('hands and reactions', () => {
 
   it('arrive in the end, also if the media server lost them at first', async () => {
     const { media, bob, calls } = await twoPeople();
-    media.losesData = true;
-    calls[1].raiseHand();
-    await pass(1);
+    /** Until the media server got something, and lost it */
+    const lost = async (action: () => void) => {
+      const { length } = media.data;
+      media.losesData = true;
+      action();
+      await until(() => media.data.length > length);
+      await pass(1);
+      media.losesData = false;
+    };
+    await lost(() => calls[1].raiseHand());
     expect(calls[0].raisedHands).toEqual([]);
-    media.losesData = false;
-    await pass(4);
+    await until(() => calls[0].raisedHands.join() === bob.id);
+    await lost(() => calls[1].lowerHand());
     expect(calls[0].raisedHands).toEqual([bob.id]);
-    media.losesData = true;
-    calls[1].lowerHand();
-    await pass(1);
-    media.losesData = false;
-    await pass(4);
-    expect(calls[0].raisedHands).toEqual([]);
-    // And nothing is sent anymore once everyone is gone
+    await until(() => calls[0].raisedHands.length === 0);
+    // And nothing is sent anymore once the call is over
     calls[1].leave();
+    await pass(1);
     const { length } = media.data;
     await pass(10);
     expect(media.data.length).toBe(length);
