@@ -58,13 +58,16 @@ async function workerFrom(url, keyByte) {
 }
 /** Sends a tone from one connection to another, and returns how much of it is heard */
 async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
-  const [from, to] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  const worker = await workerFrom(receiveUrl, 1);
+  // Not for LiveKit's worker, which does not know how to block
+  GuardedPeerConnection.worker = worker;
+  const Connection = receiveUrl === '/chatly.js' ? GuardedPeerConnection : RTCPeerConnection;
+  const [from, to] = [new RTCPeerConnection(), new Connection()];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const sender = from.addTrack(await tone());
   const about = { participantIdentity: 'alice', trackId: 'track', hasPacketTrailer: false };
   if (sendKey) sender.transform = new RTCRtpScriptTransform(await workerFrom('/chatly.js', sendKey), { ...about, kind: 'encode' });
-  const worker = await workerFrom(receiveUrl, 1);
   let receiver;
   to.ontrack = (event) => {
     ({ receiver } = event);
@@ -84,10 +87,10 @@ async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
 }
 
 /** Sends unencrypted media, while the encryption is connected late. Returns what got through */
-async function early(isGuarded) {
+async function early(isGuarded, configuration = {}) {
   const worker = await workerFrom('/chatly.js', 1);
   GuardedPeerConnection.worker = worker;
-  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)()];
+  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)(configuration)];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const elements = {};
@@ -187,7 +190,7 @@ function equal(actual, expected, what) {
 // The key and secret of `livekit-server --dev`
 const rooms = LIVEKIT_URL && new LiveKitRooms({ url: LIVEKIT_URL, apiKey: 'devkey', apiSecret: 'secret' });
 
-async function checkWorker(page) {
+async function checkWorker(name, page) {
   const [own, original] = ['/chatly.js', '/original.js'];
   const heard = (options) => page.evaluate((options) => window.heard(options), options);
   equal(await heard({ sendKey: 1, receiveUrl: own, calledEncrypted: true }), true, 'encrypted sound arrives');
@@ -199,6 +202,11 @@ async function checkWorker(page) {
   // The same before the encryption is connected. Again, the first line shows that it is possible
   equal(await page.evaluate(() => early(false)), { sound: true, picture: true }, 'what passes without the guard');
   equal(await page.evaluate(() => early(true)), { sound: false, picture: false }, 'what passes with the guard');
+  if (name === 'chromium') {
+    // LiveKit uses this option in Chrome, which then holds everything back itself
+    const held = await page.evaluate(() => early(true, { encodedInsertableStreams: true }));
+    equal(held, { sound: false, picture: false }, 'what Chrome lets pass');
+  }
 }
 
 async function checkRoom(name, open) {
@@ -274,7 +282,7 @@ async function check(name) {
       await page.waitForFunction('window.ready');
       return page;
     };
-    await checkWorker(await open());
+    await checkWorker(name, await open());
     if (LIVEKIT_URL) await checkRoom(name, open);
     equal(problems, [], 'errors in the page');
     console.log(`OK: encryption of group calls in ${name} ${browser.version()}${LIVEKIT_URL ? ', also through LiveKit' : ''}`);

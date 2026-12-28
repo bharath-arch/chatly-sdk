@@ -12,35 +12,40 @@ declare const RTCRtpScriptTransform: (new (worker: Worker, options: unknown) => 
  * then, browsers pass media on as it is, and a dishonest server could use that time to play
  * something. This throws media away from the beginning, until LiveKit takes over.
  *
- * `tsup.config.ts` makes LiveKit's client use this instead of `RTCPeerConnection`. In
- * browsers without `RTCRtpScriptTransform`, nothing passes before LiveKit takes over anyway.
+ * With the option `encodedInsertableStreams`, which LiveKit sets in Chrome, the browser does
+ * the same itself.
+ *
+ * `tsup.config.ts` makes LiveKit's client use this instead of `RTCPeerConnection`.
  */
 export class GuardedPeerConnection extends RTCPeerConnection {
   /** Must be set before a connection is made. If it has ended, media stays blocked */
   static worker: Worker | undefined;
 
-  constructor(configuration?: RTCConfiguration) {
+  private readonly mustBlock: boolean;
+
+  constructor(configuration: RTCConfiguration & { encodedInsertableStreams?: boolean } = {}) {
     super(configuration);
+    this.mustBlock = configuration.encodedInsertableStreams !== true;
     // Runs before other listeners, and before the browser lets the first frame through
-    this.addEventListener("track", ({ receiver }) => block(receiver));
+    this.addEventListener("track", ({ receiver }) => this.block(receiver));
   }
 
   override addTransceiver(track: MediaStreamTrack | string, options?: RTCRtpTransceiverInit): RTCRtpTransceiver {
     const transceiver = super.addTransceiver(track, options);
-    block(transceiver.sender);
+    this.block(transceiver.sender);
     return transceiver;
   }
 
   override addTrack(track: MediaStreamTrack, ...streams: MediaStream[]): RTCRtpSender {
     const sender = super.addTrack(track, ...streams);
-    block(sender);
+    this.block(sender);
     return sender;
   }
-}
 
-function block(end: Transformable): void {
-  if (typeof RTCRtpScriptTransform === "undefined" || end.transform) return;
-  const { worker } = GuardedPeerConnection;
-  if (!worker) throw new Error("There is no worker to encrypt with");
-  end.transform = new RTCRtpScriptTransform(worker, { kind: BLOCK });
+  private block(end: Transformable): void {
+    if (!this.mustBlock || end.transform) return;
+    const { worker } = GuardedPeerConnection;
+    if (!worker || typeof RTCRtpScriptTransform === "undefined") throw new Error("Media cannot be encrypted here");
+    end.transform = new RTCRtpScriptTransform(worker, { kind: BLOCK });
+  }
 }
