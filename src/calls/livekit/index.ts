@@ -88,6 +88,7 @@ class LiveKitRoom implements MediaRoom {
   private readonly room: Room;
   private readonly keys = new Keys();
   private readonly published = new Map<MediaSource, LocalAudioTrack | LocalVideoTrack>();
+  private readonly followed = new WeakSet<RemoteParticipant>();
   private work: Promise<unknown> = Promise.resolve();
   private isOver = false;
 
@@ -139,7 +140,8 @@ class LiveKitRoom implements MediaRoom {
   }
 
   private follow(participant: RemoteParticipant): void {
-    if (participant.listenerCount(ParticipantEvent.TrackMuted) > 0) return; // Known already
+    if (this.followed.has(participant)) return;
+    this.followed.add(participant);
     const { handlers } = this.options;
     handlers.joined(participant.identity);
     const changed = () => handlers.media(participant.identity, mediaOf(participant));

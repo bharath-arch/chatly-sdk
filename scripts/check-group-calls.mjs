@@ -186,6 +186,7 @@ async function checkRoom(browser, open) {
   await join(b, 'bob', 2);
   await until(b, 'people.alice?.state.microphone && people.alice.state.camera');
   await until(a, 'events.includes("joined bob")');
+  equal(await b.evaluate(() => events.filter((event) => event.startsWith('joined'))), ['joined alice'], 'who was there before');
 
   equal(await b.evaluate(() => hears('alice', 3)), false, 'heard without a key');
   equal(await b.evaluate(() => sees('alice', 'camera', 3)), false, 'seen without a key');
