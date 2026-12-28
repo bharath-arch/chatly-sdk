@@ -73,6 +73,7 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 | The server decides who is in a group. The v3.0 code reports changes, and `confirmNewMembers` can refuse new members, but clients cannot check who made a change. | A dishonest server can add someone, who then gets the key for new messages, unless the user refuses. | [#33](https://github.com/bharath-arch/chatly-sdk/issues/33) |
 
 **Do not use 2.x where message confidentiality matters.** In 3.0, messages and files are end-to-end encrypted, but [no independent third party has audited it](https://github.com/bharath-arch/chatly-sdk/issues/22). Until then, do not rely on it where a leak could seriously harm someone.
+An AI-assisted static source review of `3.0.1` (`323e926`) using Gemini is documented in [docs/security-review-3.0.1.md](./docs/security-review-3.0.1.md); it does not substitute for an independent human cryptographic audit.
 
 ## Guidance for integrators
 
