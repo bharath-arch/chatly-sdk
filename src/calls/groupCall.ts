@@ -111,7 +111,7 @@ export interface GroupCallHandlers {
 const CHECK_INTERVAL = 30_000;
 /** How often to say again what everyone must know, for those whom it did not reach */
 const REPEAT_INTERVAL = 3_000;
-/** And how many times, after something changed or someone came */
+/** And how many times, after something changed or someone came. Then every CHECK_INTERVAL */
 const REPEATS = 5;
 /** How many people can send keys before it is known that they are in the call */
 const MAX_STRANGERS = 1000;
@@ -698,7 +698,11 @@ export class GroupCall extends EventEmitter {
     this.sendTrack = send;
     this.screen.attach(send);
     this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
-    this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
+    this.timer = setInterval(() => {
+      this.check();
+      // Also for those whom it did not reach for a long time: they must know who records
+      if (this.present.size > 0) this.tellState();
+    }, CHECK_INTERVAL);
     this.repeating = setInterval(() => {
       if (this.repeats === 0 || this.present.size === 0) return;
       this.repeats--;
