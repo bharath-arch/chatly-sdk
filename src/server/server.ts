@@ -7,6 +7,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 import { Reconciler } from "./cluster.js";
 import type { Cluster } from "./cluster.js";
+import { InMemoryCallLinks } from "./callLinks.js";
+import type { CallLinkStore } from "./callLinks.js";
 import { GroupCallService } from "./groupCalls.js";
 import type { CallRooms } from "./groupCalls.js";
 import { IceService } from "./ice.js";
@@ -20,6 +22,7 @@ import {
   CLOSE_TOO_MANY_CONNECTIONS,
   CLOSE_UNAUTHORIZED,
   InvalidFrame,
+  isKeyRequest,
   parseClientFrame,
 } from "./protocol.js";
 import type { ClientFrame, ErrorCode, RelayMessage, ServerFrame, ServerRequest } from "./protocol.js";
@@ -77,6 +80,9 @@ export interface ChatServerOptions {
    * Several people can be hosts. Default: nobody.
    */
   isCallHost?: (groupId: string, userId: string) => boolean | Promise<boolean>;
+
+  /** Where the links are kept with which hosts invite guests. Default: in memory, for one server. */
+  callLinks?: CallLinkStore;
 
   /** Whether someone may write to someone else, for example for block lists. Default: yes. */
   canSend?: (senderId: string, receiverId: string) => Promise<boolean> | boolean;
@@ -185,7 +191,7 @@ export class ChatServer {
     this.ice = options.getIceServers && new IceService(options.getIceServers);
     const { cluster, groupCalls, getGroupMembers } = options;
     if (groupCalls && getGroupMembers) {
-      this.groupCalls = new GroupCallService(groupCalls, getGroupMembers, (error) => this.report(error), options.isCallHost ?? (() => false));
+      this.groupCalls = new GroupCallService(groupCalls, getGroupMembers, (error) => this.report(error), options.isCallHost ?? (() => false), options.callLinks ?? new InMemoryCallLinks());
     }
     this.cluster = cluster;
     // Three missed renewals mean that the server is gone
@@ -514,12 +520,12 @@ export class ChatServer {
   private async handleRequest(userId: string, request: ServerRequest): Promise<unknown> {
     // Not an error: calls also work without, on many networks
     if (request.action === "get-ice-servers") return this.ice?.handle(userId) ?? [];
-    if (request.action === "join-group-call" || request.action === "get-group-call" || request.action === "control-group-call") {
-      if (!this.groupCalls) throw new RequestRefused("invalid", "This server has no group calls");
-      return this.groupCalls.handle(userId, request);
+    if (isKeyRequest(request)) {
+      if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
+      return this.keys.handle(userId, request);
     }
-    if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
-    return this.keys.handle(userId, request);
+    if (!this.groupCalls) throw new RequestRefused("invalid", "This server has no group calls");
+    return this.groupCalls.handle(userId, request);
   }
 
   private async relay(connection: Connection, userId: string, message: RelayMessage): Promise<void> {
@@ -548,7 +554,7 @@ export class ChatServer {
         }
         recipients = [...new Set(members)].filter((member) => member !== userId);
       } else {
-        if (this.options.canSend && !(await this.options.canSend(userId, receiverId!))) {
+        if (this.options.canSend && !(await this.options.canSend(userId, receiverId!)) && !(await this.isCallSignal(userId, message))) {
           return this.refuse(connection, "forbidden", "You cannot write to this user", id);
         }
         recipients = [receiverId!];
@@ -568,6 +574,11 @@ export class ChatServer {
       this.report(error);
       this.refuse(connection, "internal", "The message could not be relayed", id);
     }
+  }
+
+  /** Guests can exchange keys with those in the call, and nothing that a user would see. */
+  private async isCallSignal(userId: string, { type, receiverId }: RelayMessage): Promise<boolean> {
+    return type === "system" && (await this.groupCalls?.areWithGuest(userId, receiverId!)) === true;
   }
 
   private deliver(connection: Connection, message: RelayMessage): void {

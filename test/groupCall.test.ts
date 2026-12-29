@@ -6,7 +6,7 @@ import type { GroupCall } from '../src/calls/groupCall.js';
 import { parseGroupCallMessage } from '../src/calls/groupMessages.js';
 import { parseCallSignal } from '../src/calls/signals.js';
 import { ConfigError, IdentityChangedError, NetworkError, ValidationError } from '../src/index.js';
-import type { ChatSDKConfig, Message } from '../src/index.js';
+import type { ChatSDKConfig, GroupCallDirectory, Message } from '../src/index.js';
 import { newServer, newUser, reinstall } from './helpers/devices.js';
 import { FakeMediaServer } from './helpers/mediaServer.js';
 import { Network } from './helpers/network.js';
@@ -317,7 +317,7 @@ describe('joining', () => {
     await expect(without.join()).rejects.toThrow(ConfigError);
     await users[0]!.calls.close();
     const denied = new CallManager(users[0]!.sdk, {
-      mediaServer: new FakeMediaServer(), groupCalls: { join: async () => ({ url: 'x', token: 'wrong' }), participants: async () => [], control: async () => {} },
+      mediaServer: new FakeMediaServer(), groupCalls: { join: async () => ({ url: 'x', token: 'wrong' }), participants: async () => [] } as unknown as GroupCallDirectory,
     });
     open.push({ close: () => denied.close() });
     await expect(denied.joinGroupCall(groupId)).rejects.toThrow('Wrong token');

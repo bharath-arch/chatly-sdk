@@ -4,6 +4,124 @@ The relay server, for Node.js. Start with [ChatServer](#chatserver).
 
 ## Classes
 
+<a id="inmemorycalllinks"></a>
+
+### InMemoryCallLinks
+
+For one server. Links are gone when it stops.
+
+#### Implements
+
+- [`CallLinkStore`](#calllinkstore)
+
+#### Constructors
+
+<a id="constructor"></a>
+
+##### Constructor
+
+```ts
+new InMemoryCallLinks(): InMemoryCallLinks;
+```
+
+###### Returns
+
+[`InMemoryCallLinks`](#inmemorycalllinks)
+
+#### Methods
+
+<a id="save-1"></a>
+
+##### save()
+
+```ts
+save(link): Promise<void>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `link` | [`CallLink`](#calllink) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`CallLinkStore`](#calllinkstore).[`save`](#save)
+
+<a id="find-1"></a>
+
+##### find()
+
+```ts
+find(id): Promise<CallLink | undefined>;
+```
+
+May return one that expired
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `id` | `string` |
+
+###### Returns
+
+`Promise`\<[`CallLink`](#calllink) \| `undefined`\>
+
+###### Implementation of
+
+[`CallLinkStore`](#calllinkstore).[`find`](#find)
+
+<a id="list-1"></a>
+
+##### list()
+
+```ts
+list(groupId): Promise<CallLink[]>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<[`CallLink`](#calllink)[]\>
+
+###### Implementation of
+
+[`CallLinkStore`](#calllinkstore).[`list`](#list)
+
+<a id="remove-1"></a>
+
+##### remove()
+
+```ts
+remove(id): Promise<void>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `id` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`CallLinkStore`](#calllinkstore).[`remove`](#remove)
+
+***
+
 <a id="livekitrooms"></a>
 
 ### LiveKitRooms
@@ -16,7 +134,7 @@ Rooms on a LiveKit server, for the option `groupCalls` of `ChatServer`.
 
 #### Constructors
 
-<a id="constructor"></a>
+<a id="constructor-1"></a>
 
 ##### Constructor
 
@@ -188,7 +306,7 @@ Save a short text with a room, until it closes. Everyone in the room can read it
 
 [`CallRooms`](#callrooms).[`setNote`](#setnote)
 
-<a id="remove-1"></a>
+<a id="remove-3"></a>
 
 ##### remove()
 
@@ -211,7 +329,7 @@ Put someone out of a room. Does nothing if they are not in it.
 
 ###### Implementation of
 
-[`CallRooms`](#callrooms).[`remove`](#remove)
+[`CallRooms`](#callrooms).[`remove`](#remove-2)
 
 ***
 
@@ -225,7 +343,7 @@ Put someone out of a room. Does nothing if they are not in it.
 
 #### Constructors
 
-<a id="constructor-1"></a>
+<a id="constructor-2"></a>
 
 ##### Constructor
 
@@ -255,7 +373,7 @@ Keeps messages in memory. Waiting messages are lost when the process stops.
 
 #### Constructors
 
-<a id="constructor-2"></a>
+<a id="constructor-3"></a>
 
 ##### Constructor
 
@@ -308,7 +426,7 @@ again must change nothing. Throw `QueueFullError` to refuse it.
 
 [`MessageQueue`](#messagequeue).[`add`](#add)
 
-<a id="list-1"></a>
+<a id="list-3"></a>
 
 ##### list()
 
@@ -330,9 +448,9 @@ A user's waiting messages, oldest first.
 
 ###### Implementation of
 
-[`MessageQueue`](#messagequeue).[`list`](#list)
+[`MessageQueue`](#messagequeue).[`list`](#list-2)
 
-<a id="remove-3"></a>
+<a id="remove-5"></a>
 
 ##### remove()
 
@@ -358,7 +476,7 @@ remove(
 
 ###### Implementation of
 
-[`MessageQueue`](#messagequeue).[`remove`](#remove-2)
+[`MessageQueue`](#messagequeue).[`remove`](#remove-4)
 
 ***
 
@@ -484,6 +602,108 @@ close(): Promise<void>;
 `Promise`\<`void`\>
 
 ## Interfaces
+
+<a id="calllink"></a>
+
+### CallLink
+
+Lets people ask to join the call of a group that they are not in.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-id"></a> `id` | `string` | Random. Whoever knows it can ask to join |
+| <a id="property-groupid"></a> `groupId` | `string` | - |
+| <a id="property-createdby"></a> `createdBy` | `string` | The host who made it |
+| <a id="property-createdat"></a> `createdAt` | `number` | - |
+| <a id="property-expiresat"></a> `expiresAt` | `number` | - |
+
+***
+
+<a id="calllinkstore"></a>
+
+### CallLinkStore
+
+Where links are kept. Several servers need a shared one, such as a table in your database.
+
+#### Methods
+
+<a id="save"></a>
+
+##### save()
+
+```ts
+save(link): Promise<void>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `link` | [`CallLink`](#calllink) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="find"></a>
+
+##### find()
+
+```ts
+find(id): Promise<CallLink | undefined>;
+```
+
+May return one that expired
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `id` | `string` |
+
+###### Returns
+
+`Promise`\<[`CallLink`](#calllink) \| `undefined`\>
+
+<a id="list"></a>
+
+##### list()
+
+```ts
+list(groupId): Promise<CallLink[]>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<[`CallLink`](#calllink)[]\>
+
+<a id="remove"></a>
+
+##### remove()
+
+```ts
+remove(id): Promise<void>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `id` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
 
 <a id="cluster"></a>
 
@@ -698,7 +918,7 @@ The user IDs of those in a room. Empty if there is no such room.
 
 `Promise`\<`string`[]\>
 
-<a id="remove"></a>
+<a id="remove-2"></a>
 
 ##### remove()
 
@@ -1000,10 +1220,10 @@ An encrypted message. The server can read who it is from and to, not what it say
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-id"></a> `id` | `string` | - |
+| <a id="property-id-1"></a> `id` | `string` | - |
 | <a id="property-senderid"></a> `senderId` | `string` | - |
 | <a id="property-receiverid"></a> `receiverId?` | `string` | - |
-| <a id="property-groupid"></a> `groupId?` | `string` | - |
+| <a id="property-groupid-1"></a> `groupId?` | `string` | - |
 | <a id="property-ciphertext"></a> `ciphertext` | `string` | - |
 | <a id="property-iv"></a> `iv` | `string` | - |
 | <a id="property-timestamp"></a> `timestamp` | `number` | - |
@@ -1130,7 +1350,7 @@ Add a group message for every member at once. Without this, `add()` runs for eac
 
 `Promise`\<`void`\>
 
-<a id="list"></a>
+<a id="list-2"></a>
 
 ##### list()
 
@@ -1150,7 +1370,7 @@ A user's waiting messages, oldest first.
 
 `Promise`\<[`RelayMessage`](#relaymessage)[]\>
 
-<a id="remove-2"></a>
+<a id="remove-4"></a>
 
 ##### remove()
 
@@ -1187,7 +1407,7 @@ Who a token belongs to.
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-userid-1"></a> `userId` | `string` | - |
-| <a id="property-expiresat"></a> `expiresAt?` | `number` | When the connection must sign in again, in milliseconds since 1970 |
+| <a id="property-expiresat-1"></a> `expiresAt?` | `number` | When the connection must sign in again, in milliseconds since 1970 |
 
 ***
 
@@ -1209,6 +1429,7 @@ Who a token belongs to.
 | <a id="property-geticeservers"></a> `getIceServers?` | (`userId`) => [`IceServer`](#iceserver)[] \| `Promise`\<[`IceServer`](#iceserver)[]\> | The STUN and TURN servers that a user should use for calls, such as from `createTurnServer()`. Without this, calls work only where a direct connection does. |
 | <a id="property-groupcalls"></a> `groupCalls?` | [`CallRooms`](#callrooms) | The media server for group calls, such as `LiveKitRooms`. Members of a group may join its call. Needs `getGroupMembers`. Without this, there are no group calls. |
 | <a id="property-iscallhost"></a> `isCallHost?` | (`groupId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Who may mute and remove people in the call of a group, lock it, and end it for everyone. Several people can be hosts. Default: nobody. |
+| <a id="property-calllinks"></a> `callLinks?` | [`CallLinkStore`](#calllinkstore) | Where the links are kept with which hosts invite guests. Default: in memory, for one server. |
 | <a id="property-cansend"></a> `canSend?` | (`senderId`, `receiverId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may write to someone else, for example for block lists. Default: yes. |
 | <a id="property-canseepresence"></a> `canSeePresence?` | (`viewerId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may see if someone else is online. Default: no. |
 | <a id="property-queue"></a> `queue?` | [`MessageQueue`](#messagequeue) | Where messages wait for their recipients. Default: in memory, lost on restart. |
@@ -1252,6 +1473,10 @@ type GroupCallControl =
   | {
   type: "lock";
   isLocked: boolean;
+}
+  | {
+  type: "admit" | "refuse";
+  userId: string;
 }
   | {
   type: "end";
@@ -1306,11 +1531,88 @@ While it is locked, only hosts can join
 
 ```ts
 {
+  type: "admit" | "refuse";
+  userId: string;
+}
+```
+
+Let someone in who asked with a link, or not. Then they cannot ask again in this call
+
+***
+
+##### Type Literal
+
+```ts
+{
   type: "end";
 }
 ```
 
 For everyone
+
+***
+
+<a id="knockanswer"></a>
+
+### KnockAnswer
+
+```ts
+type KnockAnswer = 
+  | {
+  status: "not-started";
+}
+  | {
+  status: "waiting";
+}
+  | {
+  status: "member";
+  groupId: string;
+}
+  | object & RoomAccess;
+```
+
+What a client gets that asks to come in.
+
+#### Union Members
+
+##### Type Literal
+
+```ts
+{
+  status: "not-started";
+}
+```
+
+Nobody is in the call
+
+***
+
+##### Type Literal
+
+```ts
+{
+  status: "waiting";
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  status: "member";
+  groupId: string;
+}
+```
+
+They do not need the link
+
+***
+
+`object` & [`RoomAccess`](#roomaccess)
+
+`introducerId` can tell the guest who the others are
 
 ***
 
@@ -1332,6 +1634,25 @@ type GroupCallRequest =
   action: "control-group-call";
   groupId: string;
   control: GroupCallControl;
+}
+  | {
+  action: "create-call-link";
+  groupId: string;
+  lifetime?: number;
+}
+  | {
+  action: "get-call-links";
+  groupId: string;
+}
+  | {
+  action: "revoke-call-link";
+  groupId: string;
+  linkId: string;
+}
+  | {
+  action: "knock";
+  linkId: string;
+  name: string;
 };
 ```
 
@@ -1370,6 +1691,57 @@ type GroupCallRequest =
 ```
 
 For hosts only
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "create-call-link";
+  groupId: string;
+  lifetime?: number;
+}
+```
+
+These three are for hosts only. `lifetime` is in ms
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "get-call-links";
+  groupId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "revoke-call-link";
+  groupId: string;
+  linkId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "knock";
+  linkId: string;
+  name: string;
+}
+```
+
+For everyone who has a link. Repeat it while waiting
 
 ***
 

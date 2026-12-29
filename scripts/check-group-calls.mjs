@@ -170,7 +170,7 @@ Object.assign(window, {
     const user = await chat.createUser(name);
     await chat.setCurrentUser(user);
     await chat.publishKeys();
-    window.calls = new CallManager(chat, { mediaServer: new LiveKitMediaServer(), groupCalls: sdk.serverGroupCalls(transport) });
+    window.calls = new CallManager(chat, { mediaServer: new LiveKitMediaServer(), groupCalls: window.directory = sdk.serverGroupCalls(transport) });
     calls.on('group-call', ({ participants }) => seen.push(participants));
     return user;
   },
@@ -339,9 +339,12 @@ async function checkRoom(name, open) {
 /** Three people in a call, through a chat server that knows who is in the group */
 async function checkCall(open) {
   const members = new Map();
+  const wereMembers = new Set();
   const server = await ChatServer.start({
     port: 0, host: '127.0.0.1', keyDirectory: new InMemoryKeyDirectory(), authenticate: (token) => ({ userId: token }),
     getGroupMembers: async (id) => members.get(id), groupCalls: rooms, isCallHost: (_, id) => id === members.values().next().value[0],
+    // As an app would keep guests from writing to people
+    canSend: (from, to) => [from, to].every((id) => wereMembers.has(id)),
   });
   try {
     const until = (page, condition, arg) => page.waitForFunction(condition, arg, { timeout: 30_000 }).catch(() => {
@@ -354,6 +357,7 @@ async function checkCall(open) {
     const ids = users.map(({ id }) => id);
     const group = { id: crypto.randomUUID(), name: 'Group', members: users, createdAt: Date.now() };
     members.set(group.id, ids);
+    for (const id of ids) wereMembers.add(id);
     for (const page of pages) await page.evaluate((group) => groups.create(group), group);
 
     await a.evaluate((id) => joinCall(id), group.id);
@@ -389,6 +393,28 @@ async function checkCall(open) {
     for (const page of [a, b]) await until(page, 'call.participants.length === 1');
     await new Promise((resolve) => setTimeout(resolve, 5000));
     equal(await a.evaluate(() => received(4)), [ids[1]], 'whom the others hear afterwards');
+
+    // A guest comes with a link, and Alice lets them in
+    const d = await open();
+    const guest = await d.evaluate(([name, port]) => start(name, port), ['guest', server.port]);
+    const link = await a.evaluate((id) => directory.createLink(id), group.id);
+    await d.evaluate((id) => {
+      calls.joinWithLink(id, { name: 'Gina' }).then(async (joined) => {
+        window.call = joined;
+        await Promise.all([call.local.turnOnMicrophone(), call.local.turnOnCamera()]);
+      });
+    }, link.id);
+    await until(a, 'call.waitingGuests[0]?.name === "Gina"');
+    equal((await rooms.participants(`chatly:${group.id}`)).includes(guest.id), false, 'a guest is in the room before they were let in');
+    await a.evaluate((id) => call.admit(id), guest.id);
+    await until(d, 'window.call?.participants.length === 2 && call.participants.every(({ hasKey, media }) => hasKey && media.camera)');
+    for (const page of [a, b]) await until(page, 'call.participants.some(({ isGuest, name, hasKey, media }) => isGuest && name === "Gina" && hasKey && media.microphone && media.camera)');
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    equal(await d.evaluate(() => received(4)), ids.slice(0, 2).sort(), 'whom the guest hears and sees');
+    equal(await b.evaluate(() => received(4)), [ids[0], guest.id].sort(), 'whom Bob hears and sees with a guest');
+    await a.evaluate((id) => call.remove(id), guest.id);
+    await until(d, () => call.endReason === 'removed');
+    for (const page of [a, b]) await until(page, 'call.participants.length === 1');
 
     // Alice is the host
     await a.evaluate(() => call.lock());

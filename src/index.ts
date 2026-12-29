@@ -330,11 +330,12 @@ export class ChatSDK extends EventEmitter {
 
   /**
    * Used by `chatly-sdk/calls`. Sends a signal now or rejects. It does not go through the
-   * outbox: it must not wait for messages, and is worthless after a restart.
+   * outbox: it must not wait for messages, and is worthless after a restart. With
+   * `identityKey`, it is not sent to anyone who has another one.
    *
    * @internal
    */
-  async sendCallSignal(userId: string, contactId: string, callId: string, signal: CallSignal): Promise<void> {
+  async sendCallSignal(userId: string, contactId: string, callId: string, signal: CallSignal, identityKey?: string): Promise<void> {
     if (this.requireUser() !== userId) {
       throw new SessionError('Another user is signed in now', { userId });
     }
@@ -356,8 +357,42 @@ export class ChatSDK extends EventEmitter {
       callId,
       signal,
     });
+    // After encrypting, because it is certain only now which identity can read it
+    if (identityKey !== undefined && !(await this.hasCallIdentity(userId, contactId, identityKey))) {
+      throw new SessionError('This is not the person who was let into the call', { contactId });
+    }
     if (!isConnected()) throw new NetworkError('The connection closed before the signal was sent');
     await transport!.send({ ...envelope, ciphertext, iv: '' });
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. Whether signals of a contact are encrypted with this
+   * identity, once at least one was exchanged.
+   *
+   * @internal
+   */
+  async hasCallIdentity(userId: string, contactId: string, identityKey: string): Promise<boolean> {
+    return (await this.contacts().messenger.knownIdentity(userId, contactId))?.identityKey === identityKey;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. The identity key of a contact, also if the user never wrote
+   * to them.
+   *
+   * @internal
+   */
+  async callIdentity(userId: string, contactId: string): Promise<string | undefined> {
+    return (await this.contacts().messenger.identityOf(userId, contactId))?.identityKey;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. The names in a group, by user ID.
+   *
+   * @internal
+   */
+  async callNames(groupId: string): Promise<Map<string, string>> {
+    const group = await this.config.groupStore.findById(groupId);
+    return new Map(group?.members.map(({ id, username }) => [id, username]));
   }
 
   /**

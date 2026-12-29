@@ -1,5 +1,9 @@
 import type { JoinRoomOptions, MediaRoom, MediaServer, RoomEndReason } from '../../src/calls/mediaServer.js';
 import type { GroupCallDirectory } from '../../src/index.js';
+import { serverGroupCalls } from '../../src/index.js';
+import { InMemoryCallLinks } from '../../src/server/callLinks.js';
+import { GroupCallService } from '../../src/server/groupCalls.js';
+import type { CallRooms } from '../../src/server/index.js';
 
 type Source = Parameters<MediaRoom['setTrack']>[0];
 const hex = (key: Uint8Array) => Buffer.from(key).toString('hex');
@@ -51,6 +55,8 @@ export class FakeMediaServer implements MediaServer {
   readonly data: Uint8Array[] = [];
   readonly rooms = new Map<string, FakeRoom[]>();
   readonly hosts = new Set<string>();
+  /** What `CallRooms.setNote()` saved, by the address of the room */
+  readonly notes = new Map<string, string>();
   isSupported() { return this.supported; }
 
   async join(options: JoinRoomOptions) {
@@ -65,6 +71,8 @@ export class FakeMediaServer implements MediaServer {
       options.handlers.media(other.options.userId, other.media);
     }
     this.rooms.set(options.url, [...(this.rooms.get(options.url) ?? []), room]);
+    const note = this.notes.get(options.url);
+    if (note) options.handlers.note(note);
     options.handlers.connected(true);
     return room;
   }
@@ -73,6 +81,7 @@ export class FakeMediaServer implements MediaServer {
   exit(room: FakeRoom) {
     if (!this.rooms.get(room.name)?.includes(room)) return;
     this.rooms.set(room.name, this.others(room));
+    if (this.rooms.get(room.name)!.length === 0) this.notes.delete(room.name);
     for (const other of this.others(room)) other.options.handlers.left(room.options.userId);
   }
   end(room: FakeRoom, reason: RoomEndReason) {
@@ -87,7 +96,27 @@ export class FakeMediaServer implements MediaServer {
     return [...(listener.keysOf.get(speaker.options.userId)?.values() ?? [])].includes(speaker.used.at(-1)!);
   }
 
-  /** What `serverGroupCalls()` would be. */
+  /** The real service of a server, with these rooms. Knows who is in which group. */
+  service(getMembers: (groupId: string) => Promise<string[] | undefined>) {
+    const urlOf = (room: string) => room.replace('chatly:', 'wss://media/');
+    const people = (room: string) => [...(this.rooms.get(urlOf(room)) ?? [])];
+    const rooms: CallRooms = {
+      createAccess: (room, userId) => ({ url: urlOf(room), token: `token for ${userId}` }),
+      participants: async (room) => people(room).map(({ options }) => options.userId),
+      remove: async (room, userId) => people(room).filter(({ options }) => options.userId === userId).forEach((one) => this.end(one, 'removed')),
+      mute: async (room, userId, source) => people(room).filter(({ options }) => options.userId === userId).forEach(({ options }) => options.handlers.muted(source)),
+      close: async (room) => people(room).forEach((one) => this.end(one, 'closed')),
+      note: async (room) => this.notes.get(urlOf(room)),
+      setNote: async (room, note) => {
+        this.notes.set(urlOf(room), note);
+        for (const { options } of people(room)) options.handlers.note(note);
+      },
+    };
+    const service = new GroupCallService(rooms, getMembers, (error) => { throw error; }, (_, userId) => this.hosts.has(userId), new InMemoryCallLinks());
+    return { service, directoryOf: (userId: string) => serverGroupCalls({ request: (request) => service.handle(userId, request as never) }) };
+  }
+
+  /** What `serverGroupCalls()` would be, without guests. */
   directory(userId: string): GroupCallDirectory {
     return {
       join: async (groupId) => ({ url: `wss://media/${groupId}`, token: `token for ${userId}`, isHost: this.hosts.has(userId) }),
@@ -99,11 +128,11 @@ export class FakeMediaServer implements MediaServer {
           if (control.type === 'lock') handlers.note(JSON.stringify({ isLocked: control.isLocked, removed: [] }));
           else if (control.type === 'end') this.end(room, 'closed');
           else if (control.type === 'remove') { if (id === control.userId) this.end(room, 'removed'); }
-          else if (control.userId ? control.userId === id : !this.hosts.has(id)) handlers.muted(control.source);
+          else if (control.type === 'mute' && (control.userId ? control.userId === id : !this.hosts.has(id))) handlers.muted(control.source);
         }
       },
       participants: async (groupId) => (this.rooms.get(`wss://media/${groupId}`) ?? []).map(({ options }) => options.userId),
-    };
+    } as Partial<GroupCallDirectory> as GroupCallDirectory;
   }
 }
 export type { FakeRoom };

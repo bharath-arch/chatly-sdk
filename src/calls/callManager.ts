@@ -1,7 +1,7 @@
 import { EventEmitter } from "events";
 import { EVENTS } from "../constants.js";
 import { generateUUID } from "../crypto/uuid.js";
-import type { ChatSDK, GroupCallDirectory, ReceivedCallSignal } from "../index.js";
+import type { ChatSDK, GroupCallDirectory, GroupCallKnock, ReceivedCallSignal } from "../index.js";
 import type { SDKError } from "../utils/errors.js";
 import { ConfigError, SessionError, ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
@@ -46,6 +46,17 @@ export interface CallOptions {
   local?: LocalMedia;
 }
 
+export interface LinkOptions {
+  /** What the others see. Up to 80 characters */
+  name: string;
+  /** Go on with the microphone and camera of a preview */
+  local?: LocalMedia;
+  /** Stops asking */
+  signal?: AbortSignal;
+  /** `not-started` while nobody is in the call, then `waiting` until a host decides */
+  onStatus?: (status: "not-started" | "waiting") => void;
+}
+
 /** A call that came while the user could not answer it. */
 export interface MissedCall {
   /** The same in every tab, so that an app can store it once */
@@ -75,6 +86,8 @@ const SEND_RETRY_DELAY = 1000;
 const TAB_DELAY = 100;
 const MAX_INVITES = 20;
 const MAX_FINISHED = 200;
+/** How often to ask whether a host let the user in */
+const KNOCK_INTERVAL = 4_000;
 /** Between telling two members about a group call. Half of what the server allows, so that keys get through */
 const ANNOUNCE_DELAY = 200;
 
@@ -157,32 +170,14 @@ export class CallManager extends EventEmitter {
    */
   async joinGroupCall(groupId: string, options: { local?: LocalMedia } = {}): Promise<GroupCall> {
     this.checkFree();
-    const { mediaServer, groupCalls } = this.options;
-    if (!mediaServer || !groupCalls) throw new ConfigError("Group calls need the options mediaServer and groupCalls");
-    if (!mediaServer.isSupported()) {
-      throw new MediaError("This browser cannot encrypt group calls end-to-end", "not-supported");
-    }
+    const { mediaServer, groupCalls } = this.groupOptions();
     const { local = new LocalMedia() } = options;
     local.claim();
-    const { userId } = this;
-    const callId = generateUUID(); // Names the encryption sessions in which this user sends keys
-    const contacts = new Set<string>();
     const refused = new Set<string>();
-    const call = new GroupCall(groupId, userId, local, {
-      members: () => this.sdk.callMembers(userId, groupId, refused),
-      send: (contactId, signal) => {
-        contacts.add(contactId);
-        return this.send(contactId, callId, signal);
-      },
-      control: (control) => groupCalls.control(groupId, control),
-      ended: () => {
-        this.groupCall = undefined;
-        for (const contactId of contacts) this.forget(contactId, callId);
-      },
-    });
-    this.groupCall = call;
+    const getMembers = () => this.sdk.callMembers(this.userId, groupId, refused);
+    const call = this.createGroupCall(groupId, local, groupCalls, getMembers);
     try {
-      const members = await this.sdk.callMembers(userId, groupId, refused); // Fails early, and asks about new members first
+      const members = await getMembers(); // Fails early, and asks about new members first
       const [access, configuration] = await Promise.all([groupCalls.join(groupId), this.configuration(call)]);
       const others = await groupCalls.participants(groupId);
       if (call.state !== "ended") await call.start(mediaServer, access, configuration);
@@ -192,6 +187,104 @@ export class CallManager extends EventEmitter {
       throw error;
     }
     if ((call.state as string) === "ended") throw new SessionError("The call ended", { reason: call.endReason });
+    return call;
+  }
+
+  /**
+   * Ask to join a call with a link, as someone who is not in the group. Resolves once a host
+   * let the user in, and they are in the call. Rejects with the `code` `forbidden` in
+   * `details` if the link is not valid or a host refused, and `locked` if the call is locked.
+   *
+   * The user is shown as a guest, under `name`. Before that, publish their keys with
+   * `publishKeys()`.
+   */
+  async joinWithLink(linkId: string, options: LinkOptions): Promise<GroupCall> {
+    this.checkFree();
+    const { mediaServer, groupCalls } = this.groupOptions();
+    const { name, signal, onStatus, local = new LocalMedia() } = options;
+    let last: string | undefined;
+    for (;;) {
+      if (signal?.aborted) throw new SessionError("The user does not want to join anymore");
+      const answer = await this.knock(groupCalls, linkId, name);
+      if (signal?.aborted) throw new SessionError("The user does not want to join anymore");
+      if (answer?.status === "member") return this.joinGroupCall(answer.groupId, { local });
+      if (answer?.status === "admitted") return this.joinAsGuest(mediaServer, groupCalls, answer, local);
+      if (answer && answer.status !== last) onStatus?.(answer.status);
+      last = answer?.status ?? last;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, KNOCK_INTERVAL);
+        signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      if (this.closed) throw new SessionError("This CallManager is closed");
+    }
+  }
+
+  /** `undefined` if it did not work, but may the next time. */
+  private async knock(groupCalls: GroupCallDirectory, linkId: string, name: string): Promise<GroupCallKnock | undefined> {
+    try {
+      return await groupCalls.knock(linkId, name);
+    } catch (error) {
+      if ((error as Partial<SDKError> | undefined)?.retryable !== true) throw error;
+      logger.warn("Could not ask to join a call, and tries again", error);
+      return undefined;
+    }
+  }
+
+  private async joinAsGuest(
+    mediaServer: MediaServer,
+    groupCalls: GroupCallDirectory,
+    { groupId, introducerId, url, token }: Extract<GroupCallKnock, { status: "admitted" }>,
+    local: LocalMedia
+  ): Promise<GroupCall> {
+    this.checkFree(); // Perhaps the user took another call while waiting
+    local.claim();
+    const call = this.createGroupCall(groupId, local, groupCalls, async () => [], introducerId);
+    try {
+      const configuration = await this.configuration(call);
+      if (call.state !== "ended") await call.start(mediaServer, { url, token }, configuration);
+    } catch (error) {
+      call.finish("failed");
+      throw error;
+    }
+    if ((call.state as string) === "ended") throw new SessionError("The call ended", { reason: call.endReason });
+    return call;
+  }
+
+  private groupOptions(): { mediaServer: MediaServer; groupCalls: GroupCallDirectory } {
+    const { mediaServer, groupCalls } = this.options;
+    if (!mediaServer || !groupCalls) throw new ConfigError("Group calls need the options mediaServer and groupCalls");
+    if (!mediaServer.isSupported()) {
+      throw new MediaError("This browser cannot encrypt group calls end-to-end", "not-supported");
+    }
+    return { mediaServer, groupCalls };
+  }
+
+  private createGroupCall(
+    groupId: string,
+    local: LocalMedia,
+    groupCalls: GroupCallDirectory,
+    members: () => Promise<string[]>,
+    introducerId?: string
+  ): GroupCall {
+    const { userId } = this;
+    const callId = generateUUID(); // Names the encryption sessions in which this user sends keys
+    const contacts = new Set<string>();
+    const call = new GroupCall(groupId, userId, local, {
+      members,
+      send: (contactId, signal, identityKey) => {
+        contacts.add(contactId);
+        return this.send(contactId, callId, signal, identityKey);
+      },
+      hasIdentity: (contactId, identityKey) => this.sdk.hasCallIdentity(userId, contactId, identityKey),
+      identityOf: (contactId) => this.sdk.callIdentity(userId, contactId),
+      names: () => this.sdk.callNames(groupId),
+      control: (control) => groupCalls.control(groupId, control),
+      ended: () => {
+        this.groupCall = undefined;
+        for (const contactId of contacts) this.forget(contactId, callId);
+      },
+    }, introducerId);
+    this.groupCall = call;
     return call;
   }
 
@@ -284,7 +377,7 @@ export class CallManager extends EventEmitter {
   /** `isFirst` is false for a signal that another tab decrypted. That one replies to it. */
   private receive({ callId, contactId, signal }: ReceivedCallSignal, isFirst: boolean): void {
     if (this.closed || this.finished.has(callId)) return;
-    if (signal.action === "group-key") {
+    if (signal.action === "group-key" || signal.action === "group-who" || signal.action === "group-people") {
       if (this.groupCall?.groupId === signal.groupId) this.groupCall.receive(contactId, signal);
       return;
     }
@@ -521,12 +614,12 @@ export class CallManager extends EventEmitter {
   }
 
   /** Send a signal after those before it. Tries for a while, because connections drop. */
-  private send(contactId: string, callId: string, signal: CallSignal): Promise<void> {
+  private send(contactId: string, callId: string, signal: CallSignal, identityKey?: string): Promise<void> {
     const giveUpAt = Date.now() + SEND_TIMEOUT;
     return this.inTurn(contactId, callId, async () => {
       for (;;) {
         try {
-          return await this.sdk.sendCallSignal(this.userId, contactId, callId, signal);
+          return await this.sdk.sendCallSignal(this.userId, contactId, callId, signal, identityKey);
         } catch (error) {
           // Not `instanceof`, because an app can load the main package as another module format
           const canRetry = (error as Partial<SDKError> | undefined)?.retryable === true && Date.now() < giveUpAt;

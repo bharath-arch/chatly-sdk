@@ -54,6 +54,7 @@ Use short-lived tokens, and always use `wss://`: put the server behind a proxy t
 | `keyDirectory` | Where users' public encryption keys are stored | Key requests are refused |
 | `getIceServers(userId)` | STUN and TURN servers for calls, see [below](#calls) | None |
 | `isCallHost(groupId, userId)` | Whether someone may mute and remove people in the group's call, lock it, and end it | Nobody is a host |
+| `callLinks` | Where links for guests are kept, see [below](#guests) | In memory |
 | `groupCalls` | The media server for group calls, see [below](#group-calls) | None: no group calls |
 | `canSend(from, to)` | Whether someone may write to someone, such as for block lists | Everyone may |
 | `canSeePresence(viewer, user)` | Whether someone may see if someone is online | Nobody may |
@@ -167,6 +168,17 @@ await server.checkGroupCall(groupId);
 - Someone who was removed can come back with a token that they got less than a minute before. They are put out again within 30 seconds.
 - A user can ask 30 times at once, and then every 2 seconds.
 - LiveKit sees who is in a call and when, how much they send, and their IP addresses. The name of a room contains the group ID.
+
+#### Guests
+
+[Links for guests](./calls.md#guests-and-the-waiting-room) need two things from your app:
+
+- **A user for each guest.** Make a random user ID and a token for it when someone opens a link, and let `authenticate` accept it for a few hours. Limit how many one address can get.
+- **A place for the links**, with the option `callLinks`. Without it they are kept in memory: a restart forgets them, and several servers do not share them. Implement `CallLinkStore` with a table: `id`, `groupId`, `createdBy`, `createdAt`, `expiresAt`.
+
+A guest is an ordinary user to the server, so use `canSend` to decide whom they can write to. Even if it allows nobody, the server lets guests and the others in the same call exchange keys. If the connection moves to another server of a cluster during a call, that no longer works until they join again, so then let `canSend` allow it.
+
+Who waits and who was let in is saved in LiveKit's metadata of the room, until the call is over. Everyone in the call can read that.
 
 #### Run LiveKit
 

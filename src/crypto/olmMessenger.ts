@@ -181,6 +181,11 @@ export class OlmMessenger {
     return this.loadPeer(userId, peerId);
   }
 
+  /** The identity that is known of someone, or else the one that they published. */
+  async identityOf(userId: string, peerId: string): Promise<PublicIdentity | undefined> {
+    return (await this.loadPeer(userId, peerId)) ?? (await this.publishedIdentity(peerId));
+  }
+
   private async seal(
     envelope: DirectEnvelope,
     content: Payload["content"],
