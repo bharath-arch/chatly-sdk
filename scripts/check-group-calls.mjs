@@ -60,6 +60,25 @@ async function workerFrom(url, keyByte) {
   return worker;
 }
 /** Sends a tone from one connection to another, and returns how much of it is heard */
+/** What a track itself contains, before it is sent. -1 for video */
+async function loudness(track) {
+  if (track.kind !== 'audio') return -1;
+  const [from, to] = [new RTCPeerConnection(), new RTCPeerConnection()];
+  from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
+  to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
+  let receiver;
+  to.ontrack = (event) => { ({ receiver } = event); play(event.track); };
+  from.addTrack(track);
+  await from.setLocalDescription(await from.createOffer());
+  await to.setRemoteDescription(from.localDescription);
+  await to.setLocalDescription(await to.createAnswer());
+  await from.setRemoteDescription(to.localDescription);
+  await wait(2500);
+  const result = await energy(receiver);
+  from.close();
+  to.close();
+  return result;
+}
 async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
   const worker = await workerFrom(receiveUrl, 1);
   // Not for LiveKit's worker, which does not know how to block
@@ -158,6 +177,7 @@ Object.assign(window, {
 Object.assign(window, {
   seen: [],
   async start(name, port) {
+    window.cryptoErrors = [];
     const transport = new sdk.WebSocketClient('ws://127.0.0.1:' + port, { getToken: (id) => id });
     window.chat = new sdk.ChatSDK({
       transport, keyStore: new sdk.InMemoryKeyStore(), keyDirectory: new sdk.ServerKeyDirectory(transport),
@@ -179,6 +199,10 @@ Object.assign(window, {
   /** The people of whom a picture and sound arrives */
   async received(seconds) {
     window.missing = [];
+    if (!call.room.room.isWatched) {
+      call.room.room.isWatched = true;
+      call.room.room.on('encryptionError', (error) => cryptoErrors.push(String(error)));
+    }
     const arrived = await Promise.all(call.participants.map(async ({ userId, streams }) => {
       const participant = call.room.room.remoteParticipants.get(userId);
       const [sound, camera] = ['microphone', 'camera'].map((source) => participant.getTrackPublication(source));
@@ -195,6 +219,8 @@ Object.assign(window, {
       const heardNow = (await energy(sound.track.receiver)) - before;
       if (heardNow > 0.001 && video.videoWidth > 0 && video.currentTime > start) return userId;
       window.missing.push({
+        soundStats: [...(await sound.track.receiver.getStats()).values()].filter(({ type }) => type === 'inbound-rtp').map(({ packetsReceived, packetsLost, packetsDiscarded, totalSamplesReceived, concealedSamples, silentConcealedSamples, jitterBufferEmittedCount, audioLevel, totalAudioEnergy }) => ({ packetsReceived, packetsLost, packetsDiscarded, totalSamplesReceived, concealedSamples, silentConcealedSamples, jitterBufferEmittedCount, audioLevel, totalAudioEnergy })),
+        track: [sound.track.mediaStreamTrack.readyState, sound.track.mediaStreamTrack.muted, sound.track.mediaStreamTrack.enabled, sound.track.mediaStreamTrack === sound.track.receiver.track], errors: window.cryptoErrors,
         energy: heardNow, width: video.videoWidth, moved: video.currentTime - start, framesBefore, framesAfter: await frames(),
         camera: { enabled: camera.isEnabled, subscribed: camera.isSubscribed, muted: camera.isMuted, state: camera.track.streamState }, sound: { subscribed: sound.isSubscribed, muted: sound.isMuted },
       });
@@ -206,6 +232,7 @@ Object.assign(window, {
   sending: async () => Promise.all([...call.room.published].map(async ([source, track]) => ({
     source, state: track.mediaStreamTrack.readyState, enabled: track.mediaStreamTrack.enabled, muted: track.isMuted,
     encodings: track.sender?.getParameters().encodings?.map(({ active, rid }) => [rid, active]),
+    level: await loudness(track.mediaStreamTrack),
     stats: [...(await track.sender?.getStats() ?? new Map()).values()].filter(({ type }) => type === 'outbound-rtp').map(({ rid, packetsSent, framesEncoded }) => [rid, packetsSent, framesEncoded]),
   }))),
 });
