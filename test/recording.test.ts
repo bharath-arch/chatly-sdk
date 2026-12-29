@@ -202,7 +202,8 @@ describe('a recording', () => {
     await pass(2);
     expect(FakeRecorder.all[0]!.state).toBe('inactive');
     recorded.outputIsReady = true;
-    await Promise.all([starting, pass(1)]);
+    await until(() => FakeRecorder.all[0]!.state === 'recording');
+    await starting;
     expect(FakeRecorder.all[0]!.state).toBe('recording');
   });
 
@@ -210,9 +211,10 @@ describe('a recording', () => {
     const { calls: [call] } = await setUp();
     recorded.canPlay = false;
     const starting = call.startRecording({ to: new Target() });
-    starting.catch(() => {});
-    await pass(6);
-    await expect(starting).rejects.toMatchObject({ reason: 'not-supported' });
+    let error: unknown;
+    starting.catch((one: unknown) => (error = one));
+    await until(() => error !== undefined);
+    expect(error).toMatchObject({ reason: 'not-supported' });
     await until(() => call.recordedBy.length === 0);
     Reflect.deleteProperty(globalThis, 'MediaRecorder');
     await expect(call.startRecording({ to: new Target() })).rejects.toMatchObject({ reason: 'not-supported' });
