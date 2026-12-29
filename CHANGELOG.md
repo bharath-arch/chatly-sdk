@@ -7,6 +7,8 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 ### Added
 
 - **1:1 audio and video calls with screen sharing, as `chatly-sdk/calls`.** Experimental: the API can change in a minor version, and no independent third party has audited it. Runs in Chrome and Firefox. Setting up a call is end-to-end encrypted, and the media goes directly between the two browsers, or through a TURN server that cannot read it. See the [guide](docs/calls.md).
+- **Group calls, with `chatly-sdk/calls/livekit`.** Experimental, like 1:1 calls. They go through a [LiveKit](https://livekit.io) server, which you can run yourself and which cannot see or hear them: everyone has a random key, sent to the other members over Olm and replaced whenever someone comes or goes. With active speaker, pinning, screen sharing, and events when a call is in progress. LiveKit's client is part of the file, changed so that a dishonest media server cannot play unencrypted media into a call.
+- `groupCalls`, `LiveKitRooms` and `checkGroupCall()` in `chatly-sdk/server`, and `serverGroupCalls()`: only the members of a group may join its call
 - `getIceServers` and `createTurnServer()` in `chatly-sdk/server`, and `serverIceServers()`: STUN and TURN servers with passwords that expire
 
 ## chatly-sdk 3.0.1

@@ -138,7 +138,7 @@ const server = await ChatServer.start({
 ### Group calls
 
 > [!NOTE]
-> Group calls are in development, and not part of a release yet.
+> [Group calls](./calls.md#group-calls) are experimental, and not independently audited.
 
 Group calls go through a media server, because sending video directly to everyone does not work beyond a few people. Chatly supports [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which you can run yourself. It passes the media on, but cannot decrypt it.
 
@@ -163,6 +163,47 @@ await server.checkGroupCall(groupId);
 - Someone who is not a member gets the same answer as for a group that does not exist.
 - A user can ask 30 times at once, and then every 2 seconds.
 - LiveKit sees who is in a call and when, how much they send, and their IP addresses. The name of a room contains the group ID.
+
+#### Run LiveKit
+
+LiveKit's [guide](https://docs.livekit.io/home/self-hosting/deployment/) covers the installation. A minimal configuration:
+
+```yaml
+# livekit.yaml
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+keys:
+  your-api-key: a-long-random-secret # The same as in LiveKitRooms
+room:
+  empty_timeout: 60 # Seconds until an empty room is closed
+```
+
+| Port | Purpose | Open to the internet |
+|---|---|---|
+| 7880 (TCP) | Signalling and API | Only through a proxy with HTTPS, as `wss://livekit.example.com` |
+| 7881 (TCP) | Media where UDP is blocked | Yes |
+| 50000 to 60000 (UDP) | Media | Yes |
+
+Chatly is tested with LiveKit 1.13.11. LiveKit can record rooms and send them elsewhere, but gets only encrypted media from Chatly, so these features do not work.
+
+For people behind strict firewalls, use the TURN server of `getIceServers`, or the one that is part of LiveKit.
+
+#### Bandwidth
+
+A camera sends up to 2.3 Mbit/s: one picture each with 720, 360 and 180 lines, which need 1.7, 0.45 and 0.16 Mbit/s. LiveKit passes on the one that fits. These are the limits that LiveKit's client sets, not measurements.
+
+| Call | Each person downloads | LiveKit sends in all |
+|---|---|---|
+| 4 people, all videos large | 5 Mbit/s | 20 Mbit/s |
+| 10 people, all videos large | 15 Mbit/s | 153 Mbit/s |
+| 10 people, one large and the rest small | 3 Mbit/s | 30 Mbit/s |
+| 25 people, one large and the rest small | 5 Mbit/s | 135 Mbit/s |
+
+So let the app say which videos are small, with [`setQuality()`](./calls.md#large-calls).
 
 ## Rate limits
 

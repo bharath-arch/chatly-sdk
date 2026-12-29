@@ -57,7 +57,7 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 
 ### Calls (experimental)
 
-1:1 calls are new, and nobody but their authors has reviewed them. This is what they are designed to protect, see the [design record](docs/adr/0002-calls.md):
+Calls are new, and nobody but their authors has reviewed them. This is what they are designed to protect, see the [design record](docs/adr/0002-calls.md):
 
 | Asset | Goal |
 |---|---|
@@ -71,7 +71,7 @@ What stays visible:
 - **The other person in a 1:1 call** sees the user's IP address, unless all media goes through TURN (`relayOnly`).
 - **Participants** can record a call. Nothing can prevent that.
 
-Group calls (in development) go through a media server, which gets no keys. What it can still do:
+Group calls go through a media server, which gets no keys. What it can still do:
 
 - Leave media out, delay it, or send again what someone said earlier in the same call. LiveKit's encryption does not notice that.
 - Say wrongly that someone is muted, or that a camera is a screen. It cannot make one person look like another, because everyone has a key of their own.
