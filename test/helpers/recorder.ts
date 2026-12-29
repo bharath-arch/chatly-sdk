@@ -25,11 +25,11 @@ export class FakeRecorder {
 }
 
 /** The sound and pictures that a recording uses now */
-export const recorded = { sounds: new Set<unknown>(), pictures: [] as unknown[], texts: [] as string[], canPlay: true };
+export const recorded = { sounds: new Set<unknown>(), pictures: [] as unknown[], texts: [] as string[], canPlay: true, outputIsReady: true };
 
 export function installRecorder() {
   FakeRecorder.all = [];
-  Object.assign(recorded, { sounds: new Set(), pictures: [], texts: [], canPlay: true });
+  Object.assign(recorded, { sounds: new Set(), pictures: [], texts: [], canPlay: true, outputIsReady: true });
   const context = {
     fillRect(x: number) { if (x === 0) recorded.pictures = []; },
     drawImage(video: { srcObject: { getVideoTracks(): unknown[] } }) { recorded.pictures.push(video.srcObject.getVideoTracks()[0]); },
@@ -40,6 +40,8 @@ export function installRecorder() {
     ? { getContext: () => context, captureStream: () => { const stream = new MediaStream(); stream.addTrack(new FakeTrack('video') as never); return stream; } }
     : { videoWidth: 640, videoHeight: 480, play: async () => {} };
   class FakeContext {
+    private time = 0;
+    get currentTime() { return recorded.outputIsReady ? ++this.time : this.time; }
     resume = () => (recorded.canPlay ? Promise.resolve() : new Promise(() => {}));
     close = async () => {};
     createMediaStreamDestination() {

@@ -41,6 +41,8 @@ const PICTURES_PER_SECOND = 20;
 /** ms of each piece */
 const PIECE = 1_000;
 const START_TIMEOUT = 5_000;
+/** Seconds that the clock of the sound must have moved */
+const RUNNING_FOR = 0.1;
 /** If writing is slower than recording, it stops instead of filling the memory */
 const MAX_WAITING_BYTES = 64 * 1024 * 1024;
 const VIDEO_TYPES = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
@@ -53,7 +55,8 @@ interface Picture {
 
 /** A recording that runs. Made by `GroupCall.startRecording()`. */
 export class Recording {
-  readonly startedAt = Date.now();
+  /** When the first picture was recorded, or was meant to */
+  startedAt = Date.now();
   /** Resolves once everything is written, however it ended. Never rejects */
   readonly finished: Promise<RecordingEnd>;
   private resolve!: (end: RecordingEnd) => void;
@@ -120,16 +123,29 @@ export class Recording {
     // The browser starts it only after the user did something in the page, and Firefox also
     // only if the computer can play sound. Without sound, there would be no file at all
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let isLate = false;
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new MediaError("This browser does not process sound now", "not-supported")), START_TIMEOUT);
+      timer = setTimeout(() => {
+        isLate = true;
+        reject(new MediaError("This browser does not process sound now", "not-supported"));
+      }, START_TIMEOUT);
     });
     try {
-      await Promise.race([this.mixer.resume(), late]);
+      await Promise.race([late, (async () => {
+        await this.mixer.resume();
+        // It says that it runs, but can stand still for seconds while the sound output opens,
+        // and the first words would be missing
+        const { currentTime } = this.mixer;
+        while (!isLate && !this.end && this.mixer.currentTime - currentTime < RUNNING_FOR) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      })()]);
     } finally {
       clearTimeout(timer);
     }
     if (this.end) return;
     this.update();
+    this.startedAt = Date.now();
     this.recorder.start(PIECE);
     this.stopTicking = everyInterval(1000 / PICTURES_PER_SECOND, () => {
       try {

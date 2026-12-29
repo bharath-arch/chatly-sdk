@@ -1450,7 +1450,7 @@ Resolves once everything is written.
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="startedat"></a> `startedAt` | `readonly` | `number` | - |
+| <a id="startedat"></a> `startedAt` | `public` | `number` | When the first picture was recorded, or was meant to |
 | <a id="finished"></a> `finished` | `readonly` | `Promise`\<[`RecordingEnd`](#recordingend)\> | Resolves once everything is written, however it ended. Never rejects |
 
 ***

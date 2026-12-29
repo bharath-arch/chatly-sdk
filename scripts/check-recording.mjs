@@ -38,17 +38,13 @@ Object.assign(window, {
     const target = await RecordingFile.create();
     let pieces = 0;
     const recording = new Recording(call, 'me', { to: { write: (piece) => { pieces++; return target.write(piece); }, close: () => target.close() }, nameOf: (id) => id });
-    const clock = [];
-    const begin = performance.now();
     await recording.start();
-    const ticks = setInterval(() => clock.push([Math.round(performance.now() - begin), Math.round(recording.mixer.currentTime * 1000)]), 500);
     await wait(4000);
     // Then one shares a screen
     const [green] = call.participants;
     green.streams.screen = new MediaStream([picture('#ff0')]);
     green.media.screen = true;
     await wait(4000);
-    clearInterval(ticks);
     const end = await recording.stop();
     const file = await target.file('call.webm', recording.mimeType);
 
@@ -68,7 +64,7 @@ Object.assign(window, {
     const samples = decoded.getChannelData(0);
     const loudness = 10 * Math.log10(samples.reduce((sum, x) => sum + x * x, 0) / samples.length + 1e-12);
     await target.remove();
-    return { clock: clock.join(' '), end, type: file.type, size: file.size, pieces, size2: [video.videoWidth, video.videoHeight], grid, shared, seconds, loudness, soundSeconds: decoded.duration };
+    return { end, type: file.type, size: file.size, pieces, size2: [video.videoWidth, video.videoHeight], grid, shared, seconds, loudness, soundSeconds: decoded.duration };
   },
 });
 window.ready = true;
@@ -104,9 +100,8 @@ async function run(name) {
     await page.waitForFunction('window.ready');
 
     const result = await page.evaluate(() => record());
-    console.log(JSON.stringify(result));
     check(result.end.reason === 'stopped' && result.pieces >= 5 && result.size > 10_000, 'it is written in pieces', result);
-    check(result.size2.join() === '1280,720' && Math.abs(result.seconds - 8) < 1.5 && Math.abs(result.soundSeconds - 8) < 1.5, 'its size and length', result);
+    check(result.size2.join() === '1280,720' && Math.abs(result.seconds - 8) < 1.5 && Math.abs(result.soundSeconds - result.seconds) < 0.5, 'its size and length', result);
     check(result.grid.join() === '100,010,001,111', 'me, green, blue and white in a grid', result);
     check(result.shared.join() === '110,100,010,001,111', 'the yellow screen, and people next to it', result);
     check(result.loudness > -60, 'sound', result);

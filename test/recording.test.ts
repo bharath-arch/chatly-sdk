@@ -194,6 +194,18 @@ describe('a recording', () => {
     expect(size).toBe(3600 * 300_000 + 3);
   });
 
+  it('waits until the sound output is open, so that the first words are not missing', async () => {
+    const { calls: [call] } = await setUp();
+    recorded.outputIsReady = false;
+    const starting = call.startRecording({ to: new Target() });
+    await until(() => FakeRecorder.all.length === 1);
+    await pass(2);
+    expect(FakeRecorder.all[0]!.state).toBe('inactive');
+    recorded.outputIsReady = true;
+    await Promise.all([starting, pass(1)]);
+    expect(FakeRecorder.all[0]!.state).toBe('recording');
+  });
+
   it('needs a browser that can, and one that processes sound', async () => {
     const { calls: [call] } = await setUp();
     recorded.canPlay = false;
