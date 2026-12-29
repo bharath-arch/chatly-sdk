@@ -65,13 +65,14 @@ Object.assign(window, {
       air = 0.9 * air + 0.3 * (Math.random() * 2 - 1);
       sound[i] = (0.8 * air + 0.3 * Math.sin(2 * Math.PI * 120 * i / 48000)) * 0.03;
     }
+    const before = loudness(sound.subarray(48000)); // Firefox takes the buffer away when it starts
     const source = Object.assign(context.createBufferSource(), { buffer });
     const node = new AudioWorkletNode(context, 'chatly-noise', { processorOptions: { wasm: base64ToBytes(WASM_BASE64).buffer } });
     const error = new Promise((_, reject) => (node.onprocessorerror = () => reject(new Error('The worklet failed'))));
     source.connect(node).connect(context.destination);
     source.start();
     const result = (await Promise.race([context.startRendering(), error])).getChannelData(0);
-    return loudness(sound.subarray(48000)) - loudness(result.subarray(48000));
+    return before - loudness(result.subarray(48000));
   },
   async microphone() {
     const local = new LocalMedia();
