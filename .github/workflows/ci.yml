@@ -84,6 +84,14 @@ jobs:
         run: |
           sudo apt-get install -y coturn
           node scripts/check-calls.mjs chromium firefox
+      - name: Remove noise and backgrounds in each browser
+        # Firefox processes no sound without an output, and the runner has none
+        run: |
+          sudo apt-get update --quiet=2
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
+          node scripts/check-effects.mjs chromium firefox
+          pulseaudio --kill
       - name: Meet in a group call in each browser
         env:
           LIVEKIT_URL: ws://127.0.0.1:7880
@@ -93,6 +101,21 @@ jobs:
             --dev --bind 0.0.0.0 --node-ip "$(hostname -I | cut -d ' ' -f 1)"
           timeout 60 sh -c 'until curl --silent --fail http://127.0.0.1:7880; do sleep 1; done'
           node scripts/check-group-calls.mjs chromium firefox || { docker logs --tail 40 livekit; exit 1; }
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: crates/chatly-audio-wasm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup is on the runner, and installs what rust-toolchain.toml says
+      - run: rustup toolchain install
+      - run: cargo test --locked --release
 
   audit:
     name: Known vulnerabilities

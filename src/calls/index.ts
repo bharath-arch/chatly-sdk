@@ -15,6 +15,7 @@ export type { GroupCallEndReason, GroupCallParticipant, GroupCallState, Pin, Rea
 export type { GroupCallInfo } from "./groupCallWatcher.js";
 export { LocalMedia } from "./localMedia.js";
 export type { DeviceOptions, LocalSource } from "./localMedia.js";
+export type { TrackProcessor } from "./trackProcessor.js";
 export { listDevices, MediaError, onDevicesChanged } from "./media.js";
 export type { Devices, MediaErrorReason } from "./media.js";
 export { KEY_SLOTS } from "./mediaServer.js";

@@ -76,6 +76,7 @@ import { ChatServer } from 'chatly-sdk/server';
 import { CallManager } from 'chatly-sdk/calls';
 import type { MediaServer } from 'chatly-sdk/calls';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
+import { NoiseRemoval } from 'chatly-sdk/calls/effects';
 import { RedisQueue } from 'chatly-sdk/server/redis';
 export const mediaServer: MediaServer = new LiveKitMediaServer();
 export const callsOf = (sdk: ChatSDK): CallManager => new CallManager(sdk);
@@ -98,6 +99,7 @@ try {
   if (/["']ws["']/.test(code('index.js'))) throw new Error('The main package loads the server');
   if (/RTCPeerConnection/.test(code('index.js'))) throw new Error('The main package loads calls');
   if (/livekit/i.test(code('calls/index.js'))) throw new Error('1:1 calls load LiveKit');
+  if (/chatly-noise/.test(code('calls/index.js'))) throw new Error('Calls load effects that nobody asked for');
   writeFileSync(join(directory, 'check.mjs'), SCRIPT);
   execFileSync('node', ['check.mjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
 
@@ -110,7 +112,7 @@ try {
   execFileSync('node', [tsc, ...options, '--module', 'nodenext', 'types.mts', 'types.cts'], { cwd: directory, stdio: 'inherit' });
   execFileSync('node', [tsc, ...options, '--module', 'esnext', '--moduleResolution', 'bundler', 'types.mts'], { cwd: directory, stdio: 'inherit' });
 
-  writeFileSync(join(directory, 'app.js'), "import { ChatSDK } from 'chatly-sdk'; import { CallManager } from 'chatly-sdk/calls'; import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit'; console.log(ChatSDK, CallManager, LiveKitMediaServer);");
+  writeFileSync(join(directory, 'app.js'), "import { ChatSDK } from 'chatly-sdk'; import { CallManager } from 'chatly-sdk/calls'; import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit'; import { NoiseRemoval } from 'chatly-sdk/calls/effects'; console.log(ChatSDK, CallManager, LiveKitMediaServer, NoiseRemoval);");
   const { errors, warnings } = await build({
     absWorkingDir: directory, entryPoints: ['app.js'], bundle: true, platform: 'browser', format: 'esm', write: false,
   });

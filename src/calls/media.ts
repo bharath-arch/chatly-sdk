@@ -6,8 +6,9 @@ import { SDKError } from "../utils/errors.js";
  * - `in-use`: another program uses it, or it does not work
  * - `cancelled`: the user closed the dialog to choose a screen
  * - `not-supported`: this browser cannot do it, or the page is not served over HTTPS
+ * - `too-slow`: an effect needs a faster device
  */
-export type MediaErrorReason = "permission-denied" | "not-found" | "in-use" | "cancelled" | "not-supported";
+export type MediaErrorReason = "permission-denied" | "not-found" | "in-use" | "cancelled" | "not-supported" | "too-slow";
 
 /** The camera, microphone or screen cannot be used. `reason` says what to tell the user. */
 export class MediaError extends SDKError {
