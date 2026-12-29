@@ -21,6 +21,7 @@ import {
   RoomEvent,
   setLogLevel,
   Track,
+  TrackEvent,
   VideoQuality as LiveKitVideoQuality,
 } from "livekit-client";
 import type { RemoteParticipant, RemoteTrackPublication } from "livekit-client";
@@ -103,6 +104,8 @@ class LiveKitRoom implements MediaRoom {
   private readonly followed = new WeakSet<RemoteParticipant>();
   /** What the app asked for, by user ID and source */
   private readonly qualities = new Map<string, VideoQuality>();
+  /** What the user is turning on or off now. All other changes come from the server */
+  private readonly changing = new Set<MediaSource>();
   private work: Promise<unknown> = Promise.resolve();
   private isOver = false;
 
@@ -141,6 +144,7 @@ class LiveKitRoom implements MediaRoom {
       })
       .on(RoomEvent.TrackUnsubscribed, (_track, _publication, participant) => changed(participant))
       .on(RoomEvent.TrackUnpublished, (_publication, participant) => changed(participant))
+      .on(RoomEvent.RoomMetadataChanged, (note) => handlers.note(note))
       .on(RoomEvent.Reconnecting, () => handlers.connected(false))
       .on(RoomEvent.Reconnected, () => handlers.connected(true))
       .on(RoomEvent.Disconnected, (reason) => this.disconnected(reason));
@@ -163,6 +167,7 @@ class LiveKitRoom implements MediaRoom {
       throw error;
     }
     for (const participant of this.room.remoteParticipants.values()) this.follow(participant);
+    if (this.room.metadata) this.options.handlers.note(this.room.metadata);
     this.options.handlers.connected(true);
   }
 
@@ -201,7 +206,15 @@ class LiveKitRoom implements MediaRoom {
   }
 
   setTrack(source: MediaSource, track: MediaStreamTrack | null): Promise<void> {
-    const result = this.work.then(() => (this.isOver ? undefined : this.publish(source, track)));
+    const result = this.work.then(async () => {
+      if (this.isOver) return;
+      this.changing.add(source);
+      try {
+        await this.publish(source, track);
+      } finally {
+        this.changing.delete(source);
+      }
+    });
     this.work = result.catch(() => {});
     return result;
   }
@@ -227,6 +240,12 @@ class LiveKitRoom implements MediaRoom {
       ? new LocalAudioTrack(track, undefined, true)
       : new LocalVideoTrack(track, undefined, true);
     if (!isOn) await local.mute();
+    // LiveKit's client turns a microphone on if its server says so. Only the user may do that
+    const unmute = local.unmute.bind(local);
+    Object.assign(local, { unmute: async () => (this.changing.has(source) ? unmute() : local) });
+    local.on(TrackEvent.Muted, () => {
+      if (!this.changing.has(source)) this.options.handlers.muted(source);
+    });
     this.published.set(source, local);
     try {
       await localParticipant.publishTrack(local, { source: SOURCES[source] });
@@ -264,8 +283,9 @@ function endReason(reason: DisconnectReason | undefined): RoomEndReason {
     case DisconnectReason.DUPLICATE_IDENTITY:
       return "replaced";
     case DisconnectReason.PARTICIPANT_REMOVED:
-    case DisconnectReason.ROOM_DELETED:
       return "removed";
+    case DisconnectReason.ROOM_DELETED:
+      return "closed";
     default:
       return "failed";
   }

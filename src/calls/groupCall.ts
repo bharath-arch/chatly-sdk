@@ -1,9 +1,10 @@
 import { EventEmitter } from "events";
+import type { GroupCallControl } from "../index.js";
 import { base64ToBytes, bytesToBase64 } from "../crypto/utils.js";
 import { ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
-import type { MediaState, RemoteStreams } from "./connection.js";
+import type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 import { GroupData } from "./groupData.js";
 import { GroupKeys } from "./groupKeys.js";
 import { isEmoji, parseGroupCallMessage } from "./groupMessages.js";
@@ -27,7 +28,8 @@ export type GroupCallState = "connecting" | "connected" | "reconnecting" | "ende
 /**
  * - `left`: the user left
  * - `replaced`: the user joined from another tab
- * - `removed`: the user was put out, for example because they are not a member anymore
+ * - `removed`: a host put the user out, or they are not a member anymore
+ * - `closed`: a host ended the call for everyone
  * - `failed`: the connection was lost and could not be restored
  */
 export type GroupCallEndReason = "left" | RoomEndReason;
@@ -73,6 +75,7 @@ export interface GroupCallHandlers {
   /** Who may be in the call and get the user's key */
   members(): Promise<string[]>;
   send(contactId: string, signal: CallSignal): Promise<void>;
+  control(control: GroupCallControl): Promise<void>;
   ended(call: GroupCall): void;
 }
 
@@ -96,6 +99,9 @@ const MAX_REACTIONS = 20;
  * - `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
  * - `hands` when someone raised or lowered their hand, see `raisedHands`
  * - `reaction` with a `Reaction`, also for the user's own
+ * - `muted` with a `MediaSource`, when a host turned off something of the user. They can turn
+ *   it on again
+ * - `locked` with whether the call is locked now
  * - `connection` with the user's own `ConnectionQuality`
  * - `pin` when `pinned` changed, also because they left or stopped
  * - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
@@ -119,6 +125,8 @@ export class GroupCall extends EventEmitter {
   private readonly qualities = new Map<string, VideoQuality>();
   private lastSpeaker: string | undefined;
   private pinnedNow: Pin | undefined;
+  private canHost = false;
+  private locked = false;
   private isChecking = false;
   private mustCheckAgain = false;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -214,6 +222,64 @@ export class GroupCall extends EventEmitter {
     if (this.pinnedNow && !this.people.get(this.pinnedNow.userId)?.media[this.pinnedNow.source]) this.pin(undefined);
   }
 
+  /** Whether the user may use `mute()`, `remove()`, `lock()` and `endForEveryone()`. */
+  get isHost(): boolean {
+    return this.canHost;
+  }
+
+  /** While a call is locked, only hosts can join. */
+  get isLocked(): boolean {
+    return this.locked;
+  }
+
+  /**
+   * Turn off someone's microphone, camera or screen, as a host. They can turn it on again;
+   * nobody can do that for them. Like the other controls, this is done by the server, and
+   * rejects if the user is not a host.
+   */
+  mute(userId: string, source: "microphone" | "camera" | "screen" = "microphone"): Promise<void> {
+    return this.handlers.control({ type: "mute", userId, source });
+  }
+
+  /** Mute everyone who is not a host. */
+  muteEveryone(): Promise<void> {
+    return this.handlers.control({ type: "mute", source: "microphone" });
+  }
+
+  /** Put someone out. They cannot come back until the call is over. */
+  remove(userId: string): Promise<void> {
+    return this.handlers.control({ type: "remove", userId });
+  }
+
+  /** Let nobody else in, except hosts. Or open the call again, with `false`. */
+  lock(isLocked = true): Promise<void> {
+    return this.handlers.control({ type: "lock", isLocked });
+  }
+
+  endForEveryone(): Promise<void> {
+    return this.handlers.control({ type: "end" });
+  }
+
+  private async mutedByHost(source: MediaSource): Promise<void> {
+    // Also here, so that the app shows it, and the light of the camera goes out
+    if (source === "microphone") await this.local.mute();
+    else if (source === "camera") await this.local.turnOffCamera();
+    else await this.screen.stop();
+    if (!this.isOver() && source !== "screenAudio") this.emit("muted", source);
+  }
+
+  private noted(note: string): void {
+    let isLocked = false;
+    try {
+      isLocked = (JSON.parse(note) as { isLocked?: unknown } | null)?.isLocked === true;
+    } catch {
+      // Nothing that this version knows
+    }
+    if (isLocked === this.locked) return;
+    this.locked = isLocked;
+    this.emit("locked", isLocked);
+  }
+
   /** The user IDs of those who want to say something, the first one first. Also the user. */
   get raisedHands(): string[] {
     return [...this.hands].sort(([, a], [, b]) => a - b).map(([id]) => id);
@@ -296,10 +362,12 @@ export class GroupCall extends EventEmitter {
   }
 
   /** @internal */
-  async start(server: MediaServer, access: RoomAccess, configuration: RTCConfiguration): Promise<void> {
+  async start(server: MediaServer, access: RoomAccess & { isHost?: boolean }, configuration: RTCConfiguration): Promise<void> {
     const { iceServers = [], iceTransportPolicy } = configuration;
+    this.canHost = access.isHost ?? false;
     const room = await server.join({
-      ...access,
+      url: access.url,
+      token: access.token,
       userId: this.userId,
       iceServers,
       relayOnly: iceTransportPolicy === "relay",
@@ -319,6 +387,10 @@ export class GroupCall extends EventEmitter {
           const person = this.people.get(id);
           if (person) this.show(person, media);
         },
+        muted: (source) => {
+          this.mutedByHost(source).catch((error) => logger.error("Could not turn off what a host muted", error));
+        },
+        note: (note) => this.noted(note),
         data: (id, data) => this.data.receive(id, data),
         speaking: (ids) => this.speakersChanged(ids),
         connection: (id, quality) => {

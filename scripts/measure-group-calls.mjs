@@ -21,6 +21,7 @@ class Rooms {
   createAccess(_room, userId) { return { url: 'ws://media', token: userId }; }
   async participants() { return [...this.people.keys()]; }
   async remove() {}
+  async note() {}
   isSupported() { return true; }
   async join({ userId, handlers }) {
     const person = { handlers, keys: new Map(), own: undefined };
@@ -33,6 +34,7 @@ class Rooms {
     return {
       setTrack: async () => {},
       setQuality() {},
+      sendData: async () => {},
       setKey: async (id, index, key) => {
         const text = Buffer.from(key).toString('hex');
         person.keys.set(id, (person.keys.get(id) ?? new Set()).add(text));

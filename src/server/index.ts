@@ -8,7 +8,7 @@ export type { Authenticated, ChatServerOptions } from "./server.js";
 export type { Cluster } from "./cluster.js";
 export { createTurnServer } from "./ice.js";
 export type { IceServer, TurnOptions } from "./ice.js";
-export type { CallRooms, GroupCallRequest, RoomAccess } from "./groupCalls.js";
+export type { CallRooms, CallSource, GroupCallControl, GroupCallRequest, RoomAccess } from "./groupCalls.js";
 export { LiveKitRooms } from "./livekit.js";
 export type { LiveKitRoomsOptions } from "./livekit.js";
 export type { KeyDirectory } from "./keys.js";

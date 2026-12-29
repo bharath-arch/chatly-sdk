@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { CallRooms, RoomAccess } from "./groupCalls.js";
+import type { CallRooms, CallSource, RoomAccess } from "./groupCalls.js";
 
 export interface LiveKitRoomsOptions {
   /** The address of the LiveKit server for clients, such as `wss://livekit.example.com` */
@@ -14,6 +14,19 @@ export interface LiveKitRoomsOptions {
 /** A client connects at once. LiveKit gives those in a room new tokens by itself. */
 const TOKEN_LIFETIME = 60;
 const REQUEST_TIMEOUT = 5_000;
+
+/** How LiveKit calls what someone sends. */
+const SOURCES: Record<CallSource, string[]> = {
+  microphone: ["MICROPHONE"],
+  camera: ["CAMERA"],
+  screen: ["SCREEN_SHARE", "SCREEN_SHARE_AUDIO"],
+};
+
+interface Participant {
+  identity: string;
+  state?: string;
+  tracks?: Array<{ sid: string; source?: string; muted?: boolean }>;
+}
 
 type Grant = Record<string, string | boolean>;
 
@@ -45,24 +58,48 @@ export class LiveKitRooms implements CallRooms {
   }
 
   async participants(room: string): Promise<string[]> {
-    const result = await this.request("ListParticipants", room, {});
-    const participants = (result as { participants?: Array<{ identity: string; state?: string }> } | undefined)?.participants;
-    return (participants ?? []).filter(({ state }) => state !== "DISCONNECTED").map(({ identity }) => identity);
+    return (await this.list(room)).map(({ identity }) => identity);
+  }
+
+  private async list(room: string): Promise<Participant[]> {
+    const result = (await this.request("ListParticipants", { room })) as { participants?: Participant[] } | undefined;
+    return (result?.participants ?? []).filter(({ state }) => state !== "DISCONNECTED");
+  }
+
+  async mute(room: string, userId: string, source: CallSource): Promise<void> {
+    const person = (await this.list(room)).find(({ identity }) => identity === userId);
+    const tracks = (person?.tracks ?? []).filter((track) => !track.muted && SOURCES[source].includes(track.source ?? ""));
+    await Promise.all(
+      tracks.map(({ sid }) => this.request("MutePublishedTrack", { room, identity: userId, track_sid: sid, muted: true }))
+    );
+  }
+
+  async close(room: string): Promise<void> {
+    await this.request("DeleteRoom", { room }, { roomCreate: true });
+  }
+
+  async note(room: string): Promise<string | undefined> {
+    const result = await this.request("ListRooms", { names: [room] }, { roomList: true });
+    return (result as { rooms?: Array<{ metadata?: string }> } | undefined)?.rooms?.[0]?.metadata || undefined;
+  }
+
+  async setNote(room: string, note: string): Promise<void> {
+    await this.request("UpdateRoomMetadata", { room, metadata: note });
   }
 
   async remove(room: string, userId: string): Promise<void> {
-    await this.request("RemoveParticipant", room, { identity: userId });
+    await this.request("RemoveParticipant", { room, identity: userId });
   }
 
   /** `undefined` if the room or the person is not there. */
-  private async request(method: string, room: string, body: object): Promise<unknown> {
+  private async request(method: string, body: Record<string, unknown> & { room?: string }, grant?: Grant): Promise<unknown> {
     const response = await fetch(`${this.apiUrl}/twirp/livekit.RoomService/${method}`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${this.token({ room, roomAdmin: true })}`,
+        Authorization: `Bearer ${this.token(grant ?? { room: body.room!, roomAdmin: true })}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ room, ...body }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT),
     });
     if (response.ok) return response.json();

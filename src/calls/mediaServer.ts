@@ -47,8 +47,9 @@ export interface RemoteMedia {
 
 /** - `replaced`: the user joined from another tab or device
  *  - `removed`: the server put the user out
+ *  - `closed`: the call was ended for everyone
  *  - `failed`: the connection was lost and could not be restored */
-export type RoomEndReason = "replaced" | "removed" | "failed";
+export type RoomEndReason = "replaced" | "removed" | "closed" | "failed";
 
 export interface MediaRoomHandlers {
   /** Also called for those who were there before */
@@ -62,6 +63,13 @@ export interface MediaRoomHandlers {
   data(userId: string, data: Uint8Array): void;
   /** How well someone is connected, or the user */
   connection(userId: string, quality: ConnectionQuality): void;
+  /**
+   * The server stopped something that the user sent, because a host wanted it. The server must
+   * have no way to turn something on
+   */
+  muted(source: MediaSource): void;
+  /** What the chat server saved with the room. Everyone in it gets the same */
+  note(note: string): void;
   /** Not called after `leave()` */
   ended(reason: RoomEndReason): void;
 }

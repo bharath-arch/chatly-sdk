@@ -132,7 +132,7 @@ Object.assign(window, {
         joined: (id) => events.push('joined ' + id), left: (id) => events.push('left ' + id),
         connected: (is) => events.push('connected ' + is), ended: (reason) => events.push('ended ' + reason),
         media: (id, media) => { people[id] = media; },
-        speaking: (ids) => { if (ids.includes('alice')) window.aliceSpoke = true; }, data() {}, connection: (id, quality) => events.push('connection ' + id + ' ' + quality),
+        speaking: (ids) => { if (ids.includes('alice')) window.aliceSpoke = true; }, data() {}, muted: (source) => events.push('muted ' + source), note: (note) => events.push('note ' + note), connection: (id, quality) => events.push('connection ' + id + ' ' + quality),
       },
     });
     await room.setKey(options.userId, 0, new Uint8Array(32).fill(ownKey));
@@ -306,6 +306,18 @@ async function checkRoom(name, open) {
   await until(b, '!people.alice.state.microphone');
   await a.evaluate(() => { mic.enabled = true; return room.setTrack('microphone', mic); });
   await until(b, 'people.alice.state.microphone');
+  // A host turns it off, and only the user can turn it on again
+  await rooms.mute(roomName, 'alice', 'microphone');
+  await until(a, 'events.includes("muted microphone")');
+  await until(b, '!people.alice.state.microphone');
+  await a.evaluate(() => room.room.engine.emit('remoteMute', room.published.get('microphone').sid, false)); // What a dishonest server would ask for
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  equal(await a.evaluate(() => mic.enabled), false, 'the server turned on the microphone');
+  await a.evaluate(() => { mic.enabled = true; return room.setTrack('microphone', mic); });
+  await until(b, 'people.alice.state.microphone');
+  await rooms.setNote(roomName, 'hello');
+  for (const page of [a, b]) await until(page, 'events.includes("note hello")');
+  equal(await rooms.note(roomName), 'hello', 'the note of the room');
   await a.evaluate(() => Promise.all([room.setTrack('screen', picture()), room.setTrack('camera', null)]));
   await until(b, 'people.alice.state.screen && !people.alice.state.camera');
   equal(await b.evaluate(() => sees('alice', 'screen', 10)), true, 'the screen is seen');
@@ -329,7 +341,7 @@ async function checkCall(open) {
   const members = new Map();
   const server = await ChatServer.start({
     port: 0, host: '127.0.0.1', keyDirectory: new InMemoryKeyDirectory(), authenticate: (token) => ({ userId: token }),
-    getGroupMembers: async (id) => members.get(id), groupCalls: rooms,
+    getGroupMembers: async (id) => members.get(id), groupCalls: rooms, isCallHost: (_, id) => id === members.values().next().value[0],
   });
   try {
     const until = (page, condition, arg) => page.waitForFunction(condition, arg, { timeout: 30_000 }).catch(() => {
@@ -372,8 +384,19 @@ async function checkCall(open) {
     await new Promise((resolve) => setTimeout(resolve, 5000));
     equal(await a.evaluate(() => received(4)), [ids[1]], 'whom the others hear afterwards');
 
-    await a.evaluate(() => call.leave());
+    // Alice is the host
+    await a.evaluate(() => call.lock());
+    await until(b, 'call.isLocked');
     await b.evaluate(() => call.leave());
+    await b.evaluate((id) => calls.joinGroupCall(id).then(() => { throw new Error('He came into a locked call'); }, () => {}), group.id);
+    await a.evaluate(() => call.lock(false));
+    await b.evaluate((id) => joinCall(id), group.id);
+    await until(a, 'call.participants[0]?.media.microphone');
+    await a.evaluate(() => call.muteEveryone());
+    await until(b, '!call.local.isMicrophoneOn');
+    await until(a, '!call.participants[0].media.microphone && call.local.isMicrophoneOn');
+    await a.evaluate(() => call.endForEveryone());
+    for (const page of [a, b]) await until(page, () => call.endReason === 'closed');
     await until(b, 'seen.at(-1).length === 0');
   } finally {
     await server.close();

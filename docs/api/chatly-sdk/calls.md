@@ -366,6 +366,9 @@ Events:
 - `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
 - `hands` when someone raised or lowered their hand, see `raisedHands`
 - `reaction` with a `Reaction`, also for the user's own
+- `muted` with a `MediaSource`, when a host turned off something of the user. They can turn
+  it on again
+- `locked` with whether the call is locked now
 - `connection` with the user's own `ConnectionQuality`
 - `pin` when `pinned` changed, also because they left or stopped
 - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
@@ -453,6 +456,38 @@ What the user pinned. Only for them; the others do not notice.
 
 `Readonly`\<[`Pin`](#pin)\> \| `undefined`
 
+<a id="ishost"></a>
+
+##### isHost
+
+###### Get Signature
+
+```ts
+get isHost(): boolean;
+```
+
+Whether the user may use `mute()`, `remove()`, `lock()` and `endForEveryone()`.
+
+###### Returns
+
+`boolean`
+
+<a id="islocked"></a>
+
+##### isLocked
+
+###### Get Signature
+
+```ts
+get isLocked(): boolean;
+```
+
+While a call is locked, only hosts can join.
+
+###### Returns
+
+`boolean`
+
 <a id="raisedhands"></a>
 
 ##### raisedHands
@@ -517,6 +552,95 @@ Say how large the app shows someone's video, so that no more than needed is down
 ###### Returns
 
 `void`
+
+<a id="mute"></a>
+
+##### mute()
+
+```ts
+mute(userId, source?): Promise<void>;
+```
+
+Turn off someone's microphone, camera or screen, as a host. They can turn it on again;
+nobody can do that for them. Like the other controls, this is done by the server, and
+rejects if the user is not a host.
+
+###### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `userId` | `string` | `undefined` |
+| `source?` | `"microphone"` \| `"camera"` \| `"screen"` | `"microphone"` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="muteeveryone"></a>
+
+##### muteEveryone()
+
+```ts
+muteEveryone(): Promise<void>;
+```
+
+Mute everyone who is not a host.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="remove"></a>
+
+##### remove()
+
+```ts
+remove(userId): Promise<void>;
+```
+
+Put someone out. They cannot come back until the call is over.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="lock"></a>
+
+##### lock()
+
+```ts
+lock(isLocked?): Promise<void>;
+```
+
+Let nobody else in, except hosts. Or open the call again, with `false`.
+
+###### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `isLocked?` | `boolean` | `true` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="endforeveryone"></a>
+
+##### endForEveryone()
+
+```ts
+endForEveryone(): Promise<void>;
+```
+
+###### Returns
+
+`Promise`\<`void`\>
 
 <a id="raisehand"></a>
 
@@ -723,7 +847,7 @@ the choice is for the next time. If the new one does not work, the old one stays
 
 `Promise`\<`void`\>
 
-<a id="mute"></a>
+<a id="mute-1"></a>
 
 ##### mute()
 
@@ -1404,6 +1528,47 @@ How well someone is connected, or the user
 
 `void`
 
+<a id="muted"></a>
+
+##### muted()
+
+```ts
+muted(source): void;
+```
+
+The server stopped something that the user sent, because a host wanted it. The server must
+have no way to turn something on
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `source` | keyof [`MediaState`](#mediastate) |
+
+###### Returns
+
+`void`
+
+<a id="note"></a>
+
+##### note()
+
+```ts
+note(note): void;
+```
+
+What the chat server saved with the room. Everyone in it gets the same
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `note` | `string` |
+
+###### Returns
+
+`void`
+
 <a id="ended"></a>
 
 ##### ended()
@@ -1631,7 +1796,8 @@ type GroupCallEndReason = "left" | RoomEndReason;
 
 - `left`: the user left
 - `replaced`: the user joined from another tab
-- `removed`: the user was put out, for example because they are not a member anymore
+- `removed`: a host put the user out, or they are not a member anymore
+- `closed`: a host ended the call for everyone
 - `failed`: the connection was lost and could not be restored
 
 ***
@@ -1719,11 +1885,12 @@ type VideoSource = "camera" | "screen";
 ### RoomEndReason
 
 ```ts
-type RoomEndReason = "replaced" | "removed" | "failed";
+type RoomEndReason = "replaced" | "removed" | "closed" | "failed";
 ```
 
 - `replaced`: the user joined from another tab or device
  - `removed`: the server put the user out
+ - `closed`: the call was ended for everyone
  - `failed`: the connection was lost and could not be restored
 
 ## Functions

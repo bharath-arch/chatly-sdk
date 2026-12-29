@@ -85,6 +85,109 @@ The user IDs of those in a room. Empty if there is no such room.
 
 [`CallRooms`](#callrooms).[`participants`](#participants)
 
+<a id="mute-1"></a>
+
+##### mute()
+
+```ts
+mute(
+   room, 
+   userId, 
+   source
+): Promise<void>;
+```
+
+Stop what someone sends. They can turn it on again themselves, and nobody else can.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `userId` | `string` |
+| `source` | [`CallSource`](#callsource) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`mute`](#mute)
+
+<a id="close-1"></a>
+
+##### close()
+
+```ts
+close(room): Promise<void>;
+```
+
+Close a room, with everyone in it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`close`](#close)
+
+<a id="note-1"></a>
+
+##### note()
+
+```ts
+note(room): Promise<string | undefined>;
+```
+
+What `setNote()` saved. `undefined` if there is no such room, or nothing was saved
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+
+###### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`note`](#note)
+
+<a id="setnote-1"></a>
+
+##### setNote()
+
+```ts
+setNote(room, note): Promise<void>;
+```
+
+Save a short text with a room, until it closes. Everyone in the room can read it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `note` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`CallRooms`](#callrooms).[`setNote`](#setnote)
+
 <a id="remove-1"></a>
 
 ##### remove()
@@ -368,7 +471,7 @@ seconds by itself; call it after removing a member, to do it at once.
 
 `Promise`\<`void`\>
 
-<a id="close"></a>
+<a id="close-2"></a>
 
 ##### close()
 
@@ -611,6 +714,93 @@ Put someone out of a room. Does nothing if they are not in it.
 | ------ | ------ |
 | `room` | `string` |
 | `userId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="mute"></a>
+
+##### mute()
+
+```ts
+mute(
+   room, 
+   userId, 
+   source
+): Promise<void>;
+```
+
+Stop what someone sends. They can turn it on again themselves, and nobody else can.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `userId` | `string` |
+| `source` | [`CallSource`](#callsource) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="close"></a>
+
+##### close()
+
+```ts
+close(room): Promise<void>;
+```
+
+Close a room, with everyone in it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="note"></a>
+
+##### note()
+
+```ts
+note(room): Promise<string | undefined>;
+```
+
+What `setNote()` saved. `undefined` if there is no such room, or nothing was saved
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+
+###### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+<a id="setnote"></a>
+
+##### setNote()
+
+```ts
+setNote(room, note): Promise<void>;
+```
+
+Save a short text with a room, until it closes. Everyone in the room can read it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `room` | `string` |
+| `note` | `string` |
 
 ###### Returns
 
@@ -1018,6 +1208,7 @@ Who a token belongs to.
 | <a id="property-keydirectory"></a> `keyDirectory?` | [`KeyDirectory`](#keydirectory) | Where users' public encryption keys are stored. Lets clients use `ServerKeyDirectory`. Without this, they need another way to exchange keys. |
 | <a id="property-geticeservers"></a> `getIceServers?` | (`userId`) => [`IceServer`](#iceserver)[] \| `Promise`\<[`IceServer`](#iceserver)[]\> | The STUN and TURN servers that a user should use for calls, such as from `createTurnServer()`. Without this, calls work only where a direct connection does. |
 | <a id="property-groupcalls"></a> `groupCalls?` | [`CallRooms`](#callrooms) | The media server for group calls, such as `LiveKitRooms`. Members of a group may join its call. Needs `getGroupMembers`. Without this, there are no group calls. |
+| <a id="property-iscallhost"></a> `isCallHost?` | (`groupId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Who may mute and remove people in the call of a group, lock it, and end it for everyone. Several people can be hosts. Default: nobody. |
 | <a id="property-cansend"></a> `canSend?` | (`senderId`, `receiverId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may write to someone else, for example for block lists. Default: yes. |
 | <a id="property-canseepresence"></a> `canSeePresence?` | (`viewerId`, `userId`) => `boolean` \| `Promise`\<`boolean`\> | Whether someone may see if someone else is online. Default: no. |
 | <a id="property-queue"></a> `queue?` | [`MessageQueue`](#messagequeue) | Where messages wait for their recipients. Default: in memory, lost on restart. |
@@ -1030,6 +1221,98 @@ Who a token belongs to.
 | <a id="property-onerror"></a> `onError?` | (`error`) => `void` | Called when one of the functions above or the queue fails. Default: writes the type and location of the error, but not its text, which can contain user data. |
 
 ## Type Aliases
+
+<a id="callsource"></a>
+
+### CallSource
+
+```ts
+type CallSource = "microphone" | "camera" | "screen";
+```
+
+What someone can send in a call.
+
+***
+
+<a id="groupcallcontrol"></a>
+
+### GroupCallControl
+
+```ts
+type GroupCallControl = 
+  | {
+  type: "mute";
+  userId?: string;
+  source: CallSource;
+}
+  | {
+  type: "remove";
+  userId: string;
+}
+  | {
+  type: "lock";
+  isLocked: boolean;
+}
+  | {
+  type: "end";
+};
+```
+
+What a host can do.
+
+#### Union Members
+
+##### Type Literal
+
+```ts
+{
+  type: "mute";
+  userId?: string;
+  source: CallSource;
+}
+```
+
+Without `userId`: everyone who is not a host
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "remove";
+  userId: string;
+}
+```
+
+Until the call is over, they cannot come back
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "lock";
+  isLocked: boolean;
+}
+```
+
+While it is locked, only hosts can join
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "end";
+}
+```
+
+For everyone
+
+***
 
 <a id="groupcallrequest"></a>
 
@@ -1044,8 +1327,49 @@ type GroupCallRequest =
   | {
   action: "get-group-call";
   groupId: string;
+}
+  | {
+  action: "control-group-call";
+  groupId: string;
+  control: GroupCallControl;
 };
 ```
+
+#### Union Members
+
+##### Type Literal
+
+```ts
+{
+  action: "join-group-call";
+  groupId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "get-group-call";
+  groupId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "control-group-call";
+  groupId: string;
+  control: GroupCallControl;
+}
+```
+
+For hosts only
 
 ***
 
@@ -1229,7 +1553,13 @@ Replaces the users whose presence this connection follows
 ### ErrorCode
 
 ```ts
-type ErrorCode = "invalid" | "forbidden" | "rate-limited" | "queue-full" | "internal";
+type ErrorCode = 
+  | "invalid"
+  | "forbidden"
+  | "locked"
+  | "rate-limited"
+  | "queue-full"
+  | "internal";
 ```
 
 ***

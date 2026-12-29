@@ -72,6 +72,12 @@ export interface ChatServerOptions {
    */
   groupCalls?: CallRooms;
 
+  /**
+   * Who may mute and remove people in the call of a group, lock it, and end it for everyone.
+   * Several people can be hosts. Default: nobody.
+   */
+  isCallHost?: (groupId: string, userId: string) => boolean | Promise<boolean>;
+
   /** Whether someone may write to someone else, for example for block lists. Default: yes. */
   canSend?: (senderId: string, receiverId: string) => Promise<boolean> | boolean;
 
@@ -179,7 +185,7 @@ export class ChatServer {
     this.ice = options.getIceServers && new IceService(options.getIceServers);
     const { cluster, groupCalls, getGroupMembers } = options;
     if (groupCalls && getGroupMembers) {
-      this.groupCalls = new GroupCallService(groupCalls, getGroupMembers, (error) => this.report(error));
+      this.groupCalls = new GroupCallService(groupCalls, getGroupMembers, (error) => this.report(error), options.isCallHost ?? (() => false));
     }
     this.cluster = cluster;
     // Three missed renewals mean that the server is gone
@@ -508,7 +514,7 @@ export class ChatServer {
   private async handleRequest(userId: string, request: ServerRequest): Promise<unknown> {
     // Not an error: calls also work without, on many networks
     if (request.action === "get-ice-servers") return this.ice?.handle(userId) ?? [];
-    if (request.action === "join-group-call" || request.action === "get-group-call") {
+    if (request.action === "join-group-call" || request.action === "get-group-call" || request.action === "control-group-call") {
       if (!this.groupCalls) throw new RequestRefused("invalid", "This server has no group calls");
       return this.groupCalls.handle(userId, request);
     }

@@ -79,6 +79,8 @@ Group calls go through a media server, which gets no keys. What it can still do:
 
 Everyone in a call has the keys of everyone else in it. So someone in the call who works together with the media server could send something in another participant's name, such as sound, a raised hand or a reaction. Messages in the chat do not have this problem.
 
+What a [host](./docs/calls.md#hosts) does is enforced by the chat server and the media server, not by encryption. If the two are dishonest, someone whom a host removed can stay in the call, as long as they are a member of the group. Nobody can turn on someone else's microphone or camera, not even a dishonest server.
+
 Someone who is removed from a group hears the others for up to 30 seconds longer if their devices are not told of it.
 
 As with messages, a server that hands out false keys could take part in a call with a contact who was not verified. Comparing safety numbers reveals it.
