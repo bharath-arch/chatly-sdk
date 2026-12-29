@@ -820,6 +820,8 @@ Events:
 - `change` when something was turned on or off
 - `lost` with `"microphone"` or `"camera"`, when it stopped by itself, for example because
   it was unplugged or the user took back the permission. It is then off.
+- `processor-failed` with `"microphone"` or `"camera"` and an error, when the processor from
+  `useProcessor()` stopped working. `whenFailed` of the processor says what happens then.
 
 #### Extends
 
@@ -912,6 +914,30 @@ new LocalMedia(options?): LocalMedia;
 `EventEmitter.constructor`
 
 #### Methods
+
+<a id="useprocessor"></a>
+
+##### useProcessor()
+
+```ts
+useProcessor(source, processor): Promise<void>;
+```
+
+Change the sound or picture before it is sent, for example with `NoiseRemoval` or
+`BackgroundEffect` from `chatly-sdk/calls/effects`. Works also while the device is on.
+`undefined` sends it as it is again. Rejects if the processor does not start, and then
+nothing changes.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `source` | [`LocalSource`](#localsource) |
+| `processor` | [`TrackProcessor`](#trackprocessor) \| `undefined` |
+
+###### Returns
+
+`Promise`\<`void`\>
 
 <a id="turnonmicrophone"></a>
 
@@ -2089,6 +2115,61 @@ leave(): Promise<void>;
 | <a id="property-audio"></a> `audio?` | `boolean` | Also share sound. Works in Chrome and Edge on computers, mostly for tabs. Elsewhere only the picture is shared; `hasAudio` says which it was. Default: true. |
 | <a id="property-content"></a> `content?` | `"detail"` \| `"motion"` | `detail` keeps text sharp, and shows fewer pictures per second if the connection is slow. `motion` is for videos, and does the opposite. Default: `detail`. |
 
+***
+
+<a id="trackprocessor"></a>
+
+### TrackProcessor
+
+Changes the sound of the microphone or the picture of the camera before it is sent. Two are
+in `chatly-sdk/calls/effects`, and an app can bring its own. One instance is for one
+`LocalMedia`.
+
+#### Methods
+
+<a id="start-1"></a>
+
+##### start()
+
+```ts
+start(track, failed): Promise<MediaStreamTrack>;
+```
+
+Returns the changed track. Called again when the user chose another device, and the track
+that was returned before is not used anymore. The processor must not stop `track`. Call
+`failed` if it does not work anymore later.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `track` | `MediaStreamTrack` |
+| `failed` | (`error`) => `void` |
+
+###### Returns
+
+`Promise`\<`MediaStreamTrack`\>
+
+<a id="stop-2"></a>
+
+##### stop()
+
+```ts
+stop(): void;
+```
+
+The device was turned off. It can be started again afterwards.
+
+###### Returns
+
+`void`
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="property-whenfailed"></a> `whenFailed` | `readonly` | `"continue"` \| `"turn-off"` | What happens if it cannot start, or fails later: - `continue`: the sound or picture is sent as it is - `turn-off`: nothing is sent anymore. For processors that hide something |
+
 ## Type Aliases
 
 <a id="callstate"></a>
@@ -2206,7 +2287,8 @@ type MediaErrorReason =
   | "not-found"
   | "in-use"
   | "cancelled"
-  | "not-supported";
+  | "not-supported"
+  | "too-slow";
 ```
 
 - `permission-denied`: the user or the browser's settings refused it
@@ -2214,6 +2296,7 @@ type MediaErrorReason =
 - `in-use`: another program uses it, or it does not work
 - `cancelled`: the user closed the dialog to choose a screen
 - `not-supported`: this browser cannot do it, or the page is not served over HTTPS
+- `too-slow`: an effect needs a faster device
 
 ***
 

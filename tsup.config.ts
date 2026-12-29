@@ -44,6 +44,7 @@ export default defineConfig([
       index: 'src/index.ts',
       'calls/index': 'src/calls/index.ts',
       'calls/livekit': 'src/calls/livekit/index.ts',
+      'calls/effects': 'src/calls/effects/index.ts',
       node: 'src/node.ts',
       s3: 'src/s3.ts',
       'server/index': 'src/server/index.ts',
@@ -68,8 +69,8 @@ export default defineConfig([
     outExtension: () => ({ js: '.js' }),
   },
   {
-    // The worker as a file, for pages that forbid workers from `blob:`
-    entry: { 'calls/livekit-worker': 'src/calls/livekit/worker.ts' },
+    // The worker and worklet as files, for pages that forbid code from `blob:`
+    entry: { 'calls/livekit-worker': 'src/calls/livekit/worker.ts', 'calls/noise-worklet': 'src/calls/effects/noiseWorklet.ts' },
     format: 'iife',
     platform: 'browser',
     noExternal: [/.*/],

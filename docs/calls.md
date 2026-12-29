@@ -113,6 +113,52 @@ const call = await calls.call(contact.id, { video: true, local }); // Or call.ac
 
 Call `local.stop()` if there is no call after all.
 
+## Effects
+
+Effects change the sound or picture on this device, before it is encrypted and sent. They are a separate import, so apps without them do not load them.
+
+### Remove noise
+
+```typescript
+import { NoiseRemoval } from 'chatly-sdk/calls/effects';
+
+await local.useProcessor('microphone', new NoiseRemoval());
+await local.useMicrophone({ noiseSuppression: false }); // The browser's own is not needed then
+```
+
+It is written in Rust, and removes steady noise such as fans, traffic and the sound of a room: about 30 to 50 dB in our measurements. For flat hiss it is not reliable, with 4 to 24 dB. The sound arrives about 20 ms later. The browser's own noise suppression is weaker, needs nothing, and is on by default; `useMicrophone({ noiseSuppression: false })` turns it off.
+
+If your Content Security Policy does not allow scripts from `blob:`, serve the file `chatly-sdk/calls/noise-worklet` yourself, and pass its address as `workletUrl`.
+
+### Blur or replace the background
+
+This needs a model that finds the person. Chatly does not contain one. [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter/web_js) has a free one, `selfie_segmenter.tflite`. Serve it and the files of `@mediapipe/tasks-vision` from your own server, so that nobody else learns who makes calls:
+
+```javascript
+import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { BackgroundEffect, mediaPipeSegmenter } from 'chatly-sdk/calls/effects';
+
+const segmenter = await ImageSegmenter.createFromOptions(await FilesetResolver.forVisionTasks('/mediapipe'), {
+  baseOptions: { modelAssetPath: '/selfie_segmenter.tflite', delegate: 'GPU' },
+  runningMode: 'VIDEO',
+  outputConfidenceMasks: true,
+});
+const segment = mediaPipeSegmenter(segmenter);
+await local.useProcessor('camera', new BackgroundEffect({ segment })); // Or with an image: { segment, image }
+await local.useProcessor('camera', undefined); // As it is again
+```
+
+**It hides the background from view, but do not rely on it for secrets.** The model makes mistakes, mostly with things next to the person, and they can be visible for a moment.
+
+### If the device is too slow
+
+Both notice it, and `local` emits `processor-failed` with the device and a `MediaError` whose `reason` is `too-slow`:
+
+- Without noise removal, the call goes on with the sound as it is.
+- The background effect first shows fewer pictures per second. If that is not enough, **the camera is turned off**, because showing the room unasked would be worse. Ask the user whether to go on without it.
+
+Your own effect implements `TrackProcessor`, and says with `whenFailed` which of the two it wants.
+
 ## Share a screen
 
 ```typescript

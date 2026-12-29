@@ -77,6 +77,17 @@
       }
     },
     "./calls/livekit-worker": "./dist/calls/livekit-worker.js",
+    "./calls/effects": {
+      "import": {
+        "types": "./dist/calls/effects.d.ts",
+        "default": "./dist/calls/effects.js"
+      },
+      "require": {
+        "types": "./dist/calls/effects.d.cts",
+        "default": "./dist/calls/effects.cjs"
+      }
+    },
+    "./calls/noise-worklet": "./dist/calls/noise-worklet.js",
     "./browser": {
       "types": "./dist/index.d.ts",
       "default": "./dist/chatly.browser.js"
@@ -90,7 +101,8 @@
     "SECURITY.md",
     "docs/migration-v2-to-v3.md",
     "src/crypto/vodozemac/generated/THIRD_PARTY_NOTICES.txt",
-    "src/calls/livekit/THIRD_PARTY_NOTICES.txt"
+    "src/calls/livekit/THIRD_PARTY_NOTICES.txt",
+    "src/calls/effects/generated/THIRD_PARTY_NOTICES.txt"
   ],
   "engines": {
     "node": ">=22"

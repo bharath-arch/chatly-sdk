@@ -87,6 +87,8 @@ Encryption of messages and signals already runs in Rust (vodozemac, as WebAssemb
 | Remove noise from 10 ms of audio | 87 µs | - | **Rust**, in an audio worklet ([#71](https://github.com/bharath-arch/chatly-sdk/issues/71)). JavaScript was not measured |
 | Check a signal with 10 candidates | - | 3 µs | TypeScript. Encrypting and decrypting it takes about 0.6 ms, most of it in Rust already |
 
+Noise removal is [`crates/chatly-audio-wasm`](../../crates/chatly-audio-wasm/). It adds 384 KB of WebAssembly, so it is only in `chatly-sdk/calls/effects`. Finding a person for the background effect is left to a library that the app chooses: such models use the graphics processor, and are several megabytes large with their code.
+
 Video and audio are encoded by the browser itself, often in hardware. Every part in Rust gets tests in Rust and tests through its TypeScript interface, and a new one needs a measurement like these.
 
 ## Alternatives considered

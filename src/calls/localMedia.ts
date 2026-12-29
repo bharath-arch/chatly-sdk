@@ -3,6 +3,7 @@ import { SessionError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import type { MediaSource } from "./connection.js";
 import { openDevice } from "./media.js";
+import type { TrackProcessor } from "./trackProcessor.js";
 
 export type LocalSource = "microphone" | "camera";
 
@@ -25,9 +26,14 @@ export type SendTrack = (source: MediaSource, track: MediaStreamTrack | null) =>
  * - `change` when something was turned on or off
  * - `lost` with `"microphone"` or `"camera"`, when it stopped by itself, for example because
  *   it was unplugged or the user took back the permission. It is then off.
+ * - `processor-failed` with `"microphone"` or `"camera"` and an error, when the processor from
+ *   `useProcessor()` stopped working. `whenFailed` of the processor says what happens then.
  */
 export class LocalMedia extends EventEmitter {
   private readonly tracks = new Map<LocalSource, MediaStreamTrack>();
+  /** What is sent instead of the track of the device, if there is a processor */
+  private readonly processed = new Map<LocalSource, MediaStreamTrack>();
+  private readonly processors = new Map<LocalSource, TrackProcessor>();
   private readonly options: Record<LocalSource, DeviceOptions> = { microphone: {}, camera: {} };
   private readonly work: Record<LocalSource, Promise<unknown>> = {
     microphone: Promise.resolve(),
@@ -48,11 +54,66 @@ export class LocalMedia extends EventEmitter {
 
   /** The user's own picture, to show it in a muted `<video>`. */
   get cameraTrack(): MediaStreamTrack | undefined {
-    return this.tracks.get("camera");
+    return this.output("camera");
   }
 
   get microphoneTrack(): MediaStreamTrack | undefined {
-    return this.tracks.get("microphone");
+    return this.output("microphone");
+  }
+
+  private output(source: LocalSource): MediaStreamTrack | undefined {
+    return this.processed.get(source) ?? this.tracks.get(source);
+  }
+
+  /**
+   * Change the sound or picture before it is sent, for example with `NoiseRemoval` or
+   * `BackgroundEffect` from `chatly-sdk/calls/effects`. Works also while the device is on.
+   * `undefined` sends it as it is again. Rejects if the processor does not start, and then
+   * nothing changes.
+   */
+  async useProcessor(source: LocalSource, processor: TrackProcessor | undefined): Promise<void> {
+    await this.inTurn(source, async () => {
+      const previous = this.processors.get(source);
+      if (previous === processor) return;
+      const track = this.tracks.get(source);
+      const result = track && processor ? await this.startProcessor(source, processor, track) : undefined;
+      if (this.isStopped) return processor?.stop();
+      if (processor) this.processors.set(source, processor);
+      else this.processors.delete(source);
+      if (!track) return;
+      this.setProcessed(source, result);
+      await this.changed(source, this.output(source)!);
+      previous?.stop(); // Afterwards, so that there is no gap
+    });
+  }
+
+  private async startProcessor(source: LocalSource, processor: TrackProcessor, track: MediaStreamTrack): Promise<MediaStreamTrack> {
+    const result = await processor.start(track, (error) => {
+      this.inTurn(source, () => this.processorFailed(source, processor, track, error)).catch((problem) =>
+        logger.error("Could not turn off a processor", problem)
+      );
+    });
+    result.enabled = track.enabled;
+    return result;
+  }
+
+  private setProcessed(source: LocalSource, track: MediaStreamTrack | undefined): void {
+    if (track) this.processed.set(source, track);
+    else this.processed.delete(source);
+  }
+
+  private async processorFailed(source: LocalSource, processor: TrackProcessor, track: MediaStreamTrack, error: Error): Promise<void> {
+    if (this.processors.get(source) !== processor || this.tracks.get(source) !== track) return;
+    logger.warn("A processor stopped working", error);
+    if (processor.whenFailed === "turn-off") {
+      await this.closeDevice(source);
+    } else {
+      this.processors.delete(source);
+      this.processed.delete(source);
+      await this.changed(source, track);
+      processor.stop();
+    }
+    this.emit("processor-failed", source, error);
   }
 
   /** Turn the microphone on, or unmute it. Throws a `MediaError` if that is not possible. */
@@ -60,8 +121,8 @@ export class LocalMedia extends EventEmitter {
     await this.inTurn("microphone", async () => {
       const track = this.tracks.get("microphone");
       if (!track) return this.open("microphone", this.options.microphone);
-      track.enabled = true;
-      await this.changed("microphone", track);
+      this.enable("microphone", true);
+      await this.changed("microphone", this.output("microphone")!);
     });
   }
 
@@ -79,14 +140,16 @@ export class LocalMedia extends EventEmitter {
    */
   async mute(): Promise<void> {
     // At once, and not after a device that is still being opened
-    const muted = this.tracks.get("microphone");
-    if (muted) muted.enabled = false;
+    this.enable("microphone", false);
     await this.inTurn("microphone", async () => {
-      const track = this.tracks.get("microphone");
-      if (!track) return;
-      track.enabled = false;
-      await this.changed("microphone", track);
+      if (!this.tracks.has("microphone")) return;
+      this.enable("microphone", false);
+      await this.changed("microphone", this.output("microphone")!);
     });
+  }
+
+  private enable(source: LocalSource, isOn: boolean): void {
+    for (const track of [this.tracks.get(source), this.processed.get(source)]) if (track) track.enabled = isOn;
   }
 
   /** Turn the camera on. Throws a `MediaError` if that is not possible. */
@@ -111,7 +174,9 @@ export class LocalMedia extends EventEmitter {
     this.isStopped = true;
     this.send = undefined;
     for (const track of this.tracks.values()) this.release(track);
+    for (const processor of this.processors.values()) processor.stop();
     this.tracks.clear();
+    this.processed.clear();
   }
 
   /**
@@ -130,7 +195,7 @@ export class LocalMedia extends EventEmitter {
   async attach(send: SendTrack): Promise<void> {
     if (this.isStopped) return;
     this.send = send;
-    await Promise.all([...this.tracks].map(([source, track]) => send(source, track)));
+    await Promise.all([...this.tracks.keys()].map((source) => send(source, this.output(source)!)));
   }
 
   private async choose(source: LocalSource, options: DeviceOptions): Promise<void> {
@@ -154,10 +219,36 @@ export class LocalMedia extends EventEmitter {
     }
     const previous = this.tracks.get(source);
     if (previous) track.enabled = previous.enabled;
+    const processor = this.processors.get(source);
+    let result: MediaStreamTrack | undefined;
+    if (processor) {
+      try {
+        result = await this.startProcessor(source, processor, track);
+      } catch (error) {
+        if (processor.whenFailed === "turn-off") {
+          track.stop();
+          // It worked with the one before, but was stopped for the new one
+          if (previous) await this.closeDevice(source);
+          throw error;
+        }
+        logger.warn("A processor did not start", error);
+        this.processors.delete(source);
+        this.emit("processor-failed", source, error);
+      }
+      if (this.isStopped) {
+        track.stop();
+        processor.stop();
+        return;
+      }
+      // Muted in the meantime
+      if (previous) track.enabled = previous.enabled;
+      if (result) result.enabled = track.enabled;
+    }
     this.tracks.set(source, track);
+    this.setProcessed(source, result);
     // Not called when it is stopped by this class
     track.onended = () => this.deviceLost(source, track);
-    await this.changed(source, track);
+    await this.changed(source, this.output(source)!);
     if (previous) this.release(previous); // Afterwards, so that there is no gap
   }
 
@@ -174,7 +265,9 @@ export class LocalMedia extends EventEmitter {
     const track = this.tracks.get(source);
     if (!track) return;
     this.tracks.delete(source);
+    this.processed.delete(source);
     this.release(track);
+    this.processors.get(source)?.stop();
     await this.changed(source, null);
   }
 

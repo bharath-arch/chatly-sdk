@@ -107,6 +107,7 @@ npm install chatly-sdk
 | `chatly-sdk` | Everything for the app, except the parts below | Node.js 22+, Chrome, Firefox |
 | `chatly-sdk/calls` | [Audio and video calls](./docs/calls.md) with screen sharing (experimental) | Chrome, Firefox |
 | `chatly-sdk/calls/livekit` | [Group calls](./docs/calls.md#group-calls) through LiveKit (experimental) | Chrome, Firefox |
+| `chatly-sdk/calls/effects` | [Noise removal and background blur](./docs/calls.md#effects) (experimental) | Chrome, Firefox |
 | `chatly-sdk/node` | `EncryptedFileKeyStore`, `LocalStorageProvider` | Node.js 22+ |
 | `chatly-sdk/server` | [`ChatServer`](./docs/server.md), the relay server | Node.js 22+ |
 | `chatly-sdk/server/redis` | Connects several servers; also run `npm install redis` | Node.js 22+ |

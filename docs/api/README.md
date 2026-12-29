@@ -2,6 +2,7 @@
 
 ## Modules
 
+- [chatly-sdk/calls/effects](chatly-sdk/calls/effects.md)
 - [chatly-sdk/calls](chatly-sdk/calls.md)
 - [chatly-sdk/calls/livekit](chatly-sdk/calls/livekit.md)
 - [chatly-sdk](chatly-sdk.md)
