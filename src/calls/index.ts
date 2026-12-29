@@ -11,7 +11,7 @@ export { Call } from "./call.js";
 export type { CallEndReason, CallState } from "./call.js";
 export type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 export { GroupCall } from "./groupCall.js";
-export type { GroupCallEndReason, GroupCallParticipant, GroupCallState, Pin } from "./groupCall.js";
+export type { GroupCallEndReason, GroupCallParticipant, GroupCallState, Pin, Reaction } from "./groupCall.js";
 export type { GroupCallInfo } from "./groupCallWatcher.js";
 export { LocalMedia } from "./localMedia.js";
 export type { DeviceOptions, LocalSource } from "./localMedia.js";

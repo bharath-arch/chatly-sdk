@@ -131,6 +131,9 @@ class LiveKitRoom implements MediaRoom {
         this.applyQuality(publication, participant.identity);
         changed(participant);
       })
+      .on(RoomEvent.DataReceived, (data, participant) => {
+        if (participant) handlers.data(participant.identity, data);
+      })
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => handlers.speaking(speakers.map(({ identity }) => identity)))
       .on(RoomEvent.ConnectionQualityChanged, (quality, { identity }) => {
         const known = qualityOf(quality);
@@ -175,6 +178,10 @@ class LiveKitRoom implements MediaRoom {
 
   setKey(userId: string, index: number, key: Uint8Array): Promise<void> {
     return this.keys.set(userId, index, key);
+  }
+
+  async sendData(data: Uint8Array): Promise<void> {
+    if (!this.isOver) await this.room.localParticipant.publishData(new Uint8Array(data), { reliable: true });
   }
 
   setQuality(userId: string, source: VideoSource, quality: VideoQuality): void {

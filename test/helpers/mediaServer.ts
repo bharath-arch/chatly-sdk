@@ -29,6 +29,11 @@ class FakeRoom implements MediaRoom {
   }
   readonly qualities: Array<[string, string, string]> = [];
   setQuality(userId: string, source: string, quality: string) { this.qualities.push([userId, source, quality]); }
+  async sendData(data: Uint8Array) {
+    this.server.data.push(data);
+    if (this.server.losesData) return;
+    for (const other of this.server.others(this)) other.options.handlers.data(this.options.userId, data);
+  }
   async leave() { this.server.exit(this); }
   get media() {
     const isOn = (source: Source) => this.tracks.get(source)?.enabled ?? false;
@@ -40,6 +45,10 @@ class FakeRoom implements MediaRoom {
 /** A media server in memory. Does what it is told, but a test can also make it lie. */
 export class FakeMediaServer implements MediaServer {
   supported = true;
+  /** Whether it loses what is sent with `sendData()`, as LiveKit does for those whose data channel is not open yet */
+  losesData = false;
+  /** Everything it passed on with `sendData()` */
+  readonly data: Uint8Array[] = [];
   readonly rooms = new Map<string, FakeRoom[]>();
   isSupported() { return this.supported; }
 

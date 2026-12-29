@@ -4,7 +4,10 @@ import { ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
 import type { MediaState, RemoteStreams } from "./connection.js";
+import { GroupData } from "./groupData.js";
 import { GroupKeys } from "./groupKeys.js";
+import { isEmoji, parseGroupCallMessage } from "./groupMessages.js";
+import type { GroupCallMessage } from "./groupMessages.js";
 import type { LocalMedia, SendTrack } from "./localMedia.js";
 import type {
   ConnectionQuality,
@@ -41,6 +44,14 @@ export interface GroupCallParticipant {
   /** Said by the media server, which hears how loud someone is, but not what they say */
   readonly isSpeaking: boolean;
   readonly connection: ConnectionQuality;
+  readonly isHandRaised: boolean;
+}
+
+/** An emoji to show for a moment. */
+export interface Reaction {
+  /** Also the user themselves */
+  userId: string;
+  emoji: string;
 }
 
 /** Something to show large, whoever speaks. */
@@ -54,6 +65,7 @@ interface Participant extends GroupCallParticipant {
   hasKey: boolean;
   isSpeaking: boolean;
   connection: ConnectionQuality;
+  isHandRaised: boolean;
 }
 
 /** What a group call needs from the `CallManager`. */
@@ -66,6 +78,12 @@ export interface GroupCallHandlers {
 
 /** How often to look if everyone is still a member, and to send keys again that got lost */
 const CHECK_INTERVAL = 30_000;
+/** How often to say again what everyone must know, for those whom it did not reach */
+const REPEAT_INTERVAL = 3_000;
+/** At least this long between two reactions of the user */
+const REACTION_PAUSE = 250;
+/** Of someone else, no more than this many are shown in 5 seconds */
+const MAX_REACTIONS = 20;
 
 /**
  * The call of a group, which the user is in.
@@ -76,6 +94,8 @@ const CHECK_INTERVAL = 30_000;
  * - `participant` with a `GroupCallParticipant` whose media changed, whose key arrived,
  *   who started or stopped speaking, or whose connection changed
  * - `speaker` with the `GroupCallParticipant` who speaks now, or spoke last
+ * - `hands` when someone raised or lowered their hand, see `raisedHands`
+ * - `reaction` with a `Reaction`, also for the user's own
  * - `connection` with the user's own `ConnectionQuality`
  * - `pin` when `pinned` changed, also because they left or stopped
  * - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
@@ -90,6 +110,10 @@ export class GroupCall extends EventEmitter {
   /** Keys that arrived before their sender was seen, or was known to be a member */
   private readonly arrivedKeys = new Map<string, Array<{ index: number; key: string }>>();
   private readonly keys: GroupKeys;
+  private readonly data: GroupData;
+  /** By user ID, with the time. Also the user's own */
+  private readonly hands = new Map<string, number>();
+  private readonly reactions = new Map<string, number[]>();
   private room: MediaRoom | undefined;
   private readonly speaking = new Set<string>();
   private readonly qualities = new Map<string, VideoQuality>();
@@ -98,6 +122,9 @@ export class GroupCall extends EventEmitter {
   private isChecking = false;
   private mustCheckAgain = false;
   private timer: ReturnType<typeof setInterval> | undefined;
+  /** Whether there is something that the others must know. A lowered hand can get lost too */
+  private hasState = false;
+  private repeating: ReturnType<typeof setInterval> | undefined;
 
   /** Shares the user's screen, once connected. */
   readonly screen = new ScreenShare();
@@ -115,10 +142,20 @@ export class GroupCall extends EventEmitter {
       userId,
       send: (contactId, index, key) =>
         handlers.send(contactId, { action: "group-key", groupId, index, key: bytesToBase64(key) }),
-      use: async (id, index, key) => this.room?.setKey(id, index, key),
+      use: async (id, index, key) => {
+        await this.room?.setKey(id, index, key);
+        this.data.setKey(id, index, key);
+        this.sendState(); // Those who came do not know it yet
+      },
       failed: (contactId, error) => {
         if (this.current !== "ended") this.emit("unreachable", contactId, error);
       },
+    });
+    this.data = new GroupData({
+      groupId,
+      userId,
+      send: async (data) => this.room?.sendData(data),
+      received: (contactId, content) => this.told(contactId, parseGroupCallMessage(content)),
     });
   }
 
@@ -177,6 +214,73 @@ export class GroupCall extends EventEmitter {
     if (this.pinnedNow && !this.people.get(this.pinnedNow.userId)?.media[this.pinnedNow.source]) this.pin(undefined);
   }
 
+  /** The user IDs of those who want to say something, the first one first. Also the user. */
+  get raisedHands(): string[] {
+    return [...this.hands].sort(([, a], [, b]) => a - b).map(([id]) => id);
+  }
+
+  raiseHand(): void {
+    if (this.isOver() || this.hands.has(this.userId)) return;
+    this.hands.set(this.userId, Date.now());
+    this.hasState = true;
+    this.emit("hands");
+    this.sendState();
+  }
+
+  lowerHand(): void {
+    if (!this.hands.delete(this.userId)) return;
+    this.emit("hands");
+    this.sendState();
+  }
+
+  /** Show an emoji to everyone for a moment. Returns false if it came too soon after another. */
+  react(emoji: string): boolean {
+    if (!isEmoji(emoji)) throw new ValidationError("A reaction must be one emoji");
+    const now = Date.now();
+    if (this.isOver() || now - (this.reactions.get(this.userId)?.at(-1) ?? -Infinity) < REACTION_PAUSE) return false;
+    this.reactions.set(this.userId, [now]);
+    this.tell({ type: "reaction", emoji });
+    this.emit("reaction", { userId: this.userId, emoji } satisfies Reaction);
+    return true;
+  }
+
+  private tell(message: GroupCallMessage): void {
+    this.data.send(message).catch((error) => logger.warn("Could not tell the others in a group call something", error));
+  }
+
+  /**
+   * What everyone must know, also those who come later. Repeated, because the media server
+   * loses messages to people who are still connecting, and does not say so.
+   */
+  private sendState(): void {
+    if (this.hasState) this.tell({ type: "hand", raisedAt: this.hands.get(this.userId) ?? null });
+  }
+
+  private told(contactId: string, message: GroupCallMessage | undefined): void {
+    const person = this.people.get(contactId);
+    if (!message || !person) return;
+    switch (message.type) {
+      case "hand": {
+        const { raisedAt } = message;
+        if (person.isHandRaised === (raisedAt !== null)) return;
+        person.isHandRaised = raisedAt !== null;
+        // Nobody can have raised it later than now, whatever their clock says
+        if (raisedAt === null) this.hands.delete(contactId);
+        else this.hands.set(contactId, Math.min(raisedAt, Date.now()));
+        this.emit("participant", person);
+        this.emit("hands");
+        return;
+      }
+      case "reaction": {
+        const now = Date.now();
+        const recent = (this.reactions.get(contactId) ?? []).filter((at) => now - at < 5_000);
+        if (recent.length >= MAX_REACTIONS) return;
+        this.reactions.set(contactId, [...recent, now]);
+        this.emit("reaction", { userId: contactId, emoji: message.emoji } satisfies Reaction);
+      }
+    }
+  }
+
   leave(): void {
     this.finish("left");
   }
@@ -215,6 +319,7 @@ export class GroupCall extends EventEmitter {
           const person = this.people.get(id);
           if (person) this.show(person, media);
         },
+        data: (id, data) => this.data.receive(id, data),
         speaking: (ids) => this.speakersChanged(ids),
         connection: (id, quality) => {
           if (id === this.userId) return void this.emit("connection", quality);
@@ -237,6 +342,9 @@ export class GroupCall extends EventEmitter {
     this.screen.attach(send);
     this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
     this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
+    this.repeating = setInterval(() => {
+      if (this.present.size > 0) this.sendState();
+    }, REPEAT_INTERVAL);
     this.check();
   }
 
@@ -285,12 +393,15 @@ export class GroupCall extends EventEmitter {
     for (const id of [...this.people.keys()]) {
       if (allowed.includes(id)) continue;
       this.people.delete(id);
+      this.reactions.delete(id);
+      this.data.forget(id);
+      if (this.hands.delete(id)) this.emit("hands");
       hasChanged = true;
     }
     for (const id of allowed) {
       if (this.people.has(id)) continue;
       const streams = { microphone: new MediaStream(), camera: new MediaStream(), screen: new MediaStream() };
-      const person: Participant = { userId: id, streams, media: { ...NOTHING }, hasKey: false, isSpeaking: this.speaking.has(id), connection: "good" };
+      const person: Participant = { userId: id, streams, media: { ...NOTHING }, hasKey: false, isSpeaking: this.speaking.has(id), connection: "good", isHandRaised: false };
       this.people.set(id, person);
       const media = this.present.get(id);
       if (media) this.show(person, media, false);
@@ -308,8 +419,10 @@ export class GroupCall extends EventEmitter {
     const keys = this.arrivedKeys.get(person.userId) ?? [];
     this.arrivedKeys.delete(person.userId);
     for (const { index, key } of keys) {
-      this.room?.setKey(person.userId, index, base64ToBytes(key)).then(
+      const bytes = base64ToBytes(key);
+      this.room?.setKey(person.userId, index, bytes).then(
         () => {
+          this.data.setKey(person.userId, index, bytes);
           if (person.hasKey || this.people.get(person.userId) !== person) return;
           person.hasKey = true;
           this.emit("participant", person);
@@ -365,6 +478,7 @@ export class GroupCall extends EventEmitter {
     this.current = "ended";
     this.reason = reason;
     clearInterval(this.timer);
+    clearInterval(this.repeating);
     this.keys.stop();
     this.local.stop();
     this.screen.end();

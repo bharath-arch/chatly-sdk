@@ -132,7 +132,7 @@ Object.assign(window, {
         joined: (id) => events.push('joined ' + id), left: (id) => events.push('left ' + id),
         connected: (is) => events.push('connected ' + is), ended: (reason) => events.push('ended ' + reason),
         media: (id, media) => { people[id] = media; },
-        speaking: (ids) => { if (ids.includes('alice')) window.aliceSpoke = true; }, connection: (id, quality) => events.push('connection ' + id + ' ' + quality),
+        speaking: (ids) => { if (ids.includes('alice')) window.aliceSpoke = true; }, data() {}, connection: (id, quality) => events.push('connection ' + id + ' ' + quality),
       },
     });
     await room.setKey(options.userId, 0, new Uint8Array(32).fill(ownKey));
@@ -333,7 +333,7 @@ async function checkCall(open) {
   });
   try {
     const until = (page, condition, arg) => page.waitForFunction(condition, arg, { timeout: 30_000 }).catch(() => {
-      throw new Error(`Never happened: ${condition}`);
+      throw new Error(`Never happened for user ${pages.indexOf(page)}: ${condition}`);
     });
     const pages = [await open(), await open(), await open()];
     const users = [];
@@ -346,6 +346,7 @@ async function checkCall(open) {
 
     await a.evaluate((id) => joinCall(id), group.id);
     await until(b, (id) => seen.at(-1)?.includes(id), ids[0]); // Bob hears of it
+    await a.evaluate(() => call.raiseHand());
     await b.evaluate((id) => joinCall(id), group.id);
     await c.evaluate((id) => joinCall(id), group.id);
     const hasAll = 'call.participants.length === 2 && call.participants.every(({ hasKey, media }) => hasKey && media.microphone && media.camera)';
@@ -354,6 +355,12 @@ async function checkCall(open) {
     for (const [index, page] of pages.entries()) {
       equal(await page.evaluate(() => received(4)), ids.filter((id) => id !== ids[index]).sort(), `whom user ${index} hears and sees`);
     }
+
+    // Alice raised her hand before the others came
+    for (const page of pages) await until(page, (id) => call.raisedHands.join() === id, ids[0]);
+    await c.evaluate(() => { window.reactions = []; call.on('reaction', ({ emoji }) => reactions.push(emoji)); });
+    await b.evaluate(() => call.react('🎉'));
+    await until(c, 'reactions.join() === "🎉"');
 
     // Carol is removed. She is put out, and the others go on
     members.set(group.id, ids.slice(0, 2));
