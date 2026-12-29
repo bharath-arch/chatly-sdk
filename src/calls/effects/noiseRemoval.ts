@@ -53,7 +53,7 @@ export class NoiseRemoval implements TrackProcessor {
       const destination = context.createMediaStreamDestination();
       context.createMediaStreamSource(new MediaStream([track])).connect(node).connect(destination);
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new MediaError("The noise removal did not start", "not-supported")), START_TIMEOUT);
+        const timer = setTimeout(() => reject(new MediaError(`The noise removal did not start, and the audio is ${context.state}`, "not-supported")), START_TIMEOUT);
         const fail = (message: string, reason: MediaErrorReason) => {
           clearTimeout(timer);
           const error = new MediaError(message, reason);
@@ -63,7 +63,8 @@ export class NoiseRemoval implements TrackProcessor {
         node.onprocessorerror = () => fail("The noise removal stopped working", "not-supported");
         node.port.onmessage = ({ data }) => {
           if (data === "too-slow") return fail("This device is too slow to remove noise", "too-slow");
-          // The browser starts it only after the user did something in the page
+          // The browser starts it only after the user did something in the page, and Firefox also
+          // only if the computer can play sound
           context.resume().then(() => {
             clearTimeout(timer);
             resolve();
