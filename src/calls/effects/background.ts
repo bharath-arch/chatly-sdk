@@ -24,7 +24,7 @@ const START_TIMEOUT = 15_000;
 const RATES = [30, 20, 12];
 /** Pictures after which to look if the device keeps up */
 const RATED_FRAMES = 30;
-/** The background is made this small, and large again. Nothing can be recognized then */
+/** The background is made this small or smaller, and large again */
 const BLURRED_WIDTH = 32;
 /** The model finds people, but is not sure at the edges. Below, it is the background */
 const [SURE_BACKGROUND, SURE_PERSON] = [0.3, 0.7];
@@ -205,13 +205,19 @@ class Run {
       context.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
       return;
     }
-    // Not `filter`, which Safari does not have
-    const smallHeight = Math.max(1, Math.round((BLURRED_WIDTH * height) / width));
-    if (small.width !== BLURRED_WIDTH || small.height !== smallHeight) Object.assign(small, { width: BLURRED_WIDTH, height: smallHeight });
+    // Not `filter`, which Safari does not have. Half as large each time, which averages the
+    // pixels. In one step, Firefox leaves most of them out, and the result is not smooth
+    let [w, h] = [Math.ceil(width / 2), Math.ceil(height / 2)];
+    if (small.width !== w || small.height !== h) Object.assign(small, { width: w, height: h });
     const smallContext = small.getContext("2d", { alpha: false })!;
-    smallContext.imageSmoothingQuality = context.imageSmoothingQuality = "high";
-    smallContext.drawImage(picture, 0, 0, BLURRED_WIDTH, smallHeight);
-    context.drawImage(small, 0, 0, width, height);
+    smallContext.drawImage(picture, 0, 0, w, h);
+    while (w > BLURRED_WIDTH) {
+      const [nextWidth, nextHeight] = [Math.ceil(w / 2), Math.ceil(h / 2)];
+      smallContext.drawImage(small, 0, 0, w, h, 0, 0, nextWidth, nextHeight);
+      [w, h] = [nextWidth, nextHeight];
+    }
+    context.imageSmoothingQuality = "high";
+    context.drawImage(small, 0, 0, w, h, 0, 0, width, height);
   }
 }
 
