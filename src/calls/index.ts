@@ -30,5 +30,9 @@ export type {
   VideoQuality,
   VideoSource,
 } from "./mediaServer.js";
+export { Polls } from "./polls.js";
+export type { NewPoll, Poll } from "./polls.js";
+export { Questions } from "./questions.js";
+export type { Question } from "./questions.js";
 export { canShareScreen, ScreenShare } from "./screenShare.js";
 export type { ScreenShareOptions } from "./screenShare.js";

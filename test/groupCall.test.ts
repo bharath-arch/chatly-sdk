@@ -3,8 +3,9 @@ import type { CallManagerOptions } from '../src/calls/callManager.js';
 import type { Call } from '../src/calls/call.js';
 import type { GroupCallInfo } from '../src/calls/groupCallWatcher.js';
 import type { GroupCall } from '../src/calls/groupCall.js';
+import { parseGroupCallMessage } from '../src/calls/groupMessages.js';
 import { parseCallSignal } from '../src/calls/signals.js';
-import { ConfigError, IdentityChangedError, NetworkError } from '../src/index.js';
+import { ConfigError, IdentityChangedError, NetworkError, ValidationError } from '../src/index.js';
 import type { ChatSDKConfig, Message } from '../src/index.js';
 import { newServer, newUser, reinstall } from './helpers/devices.js';
 import { FakeMediaServer } from './helpers/mediaServer.js';
@@ -528,6 +529,161 @@ describe('hands and reactions', () => {
     calls[1].raiseHand();
     await until(() => calls[1].raisedHands.length === 2);
   });
+});
+
+describe('polls', () => {
+  const three = async () => {
+    const all = await setUp(['alice', 'bob', 'carol']);
+    const [alice, bob, carol] = all.users as [User, User, User];
+    const calls = [await alice.join(), await bob.join()] as [GroupCall, GroupCall];
+    await until(() => calls.every(({ participants: [other] }) => other?.hasKey));
+    return { ...all, alice, bob, carol, calls, bobTells: (content: unknown) => (calls[1] as unknown as { data: { send(content: unknown): Promise<void> } }).data.send(content) };
+  };
+  const counts = (call: GroupCall) => call.polls.all.map(({ counts }) => counts.join());
+
+  it('count one vote per person, which they can change until it is closed', async () => {
+    const { alice, carol, calls: [a, b], media } = await three();
+    const id = a.polls.create({ question: 'Lunch?', options: ['Pizza', 'Soup'] });
+    await until(() => b.polls.all.length === 1);
+    expect(b.polls.all[0]).toEqual({ id, userId: alice.id, question: 'Lunch?', options: ['Pizza', 'Soup'], isMultiple: false, isClosed: false, counts: [0, 0], ownVote: [] });
+    b.polls.vote(id, 0);
+    b.polls.vote(id, 1);
+    a.polls.vote(id, 1);
+    await until(() => [a, b].every((call) => counts(call)[0] === '0,2'));
+    expect(b.polls.all[0]!.ownVote).toEqual([1]);
+    a.polls.vote(id, []);
+    await until(() => counts(b)[0] === '0,1');
+
+    // Also for those who come later, and with their vote
+    const c = await carol.join();
+    await until(() => counts(c)[0] === '0,1');
+    c.polls.vote(id, 0);
+    await until(() => [a, b].every((call) => counts(call)[0] === '1,1'));
+
+    expect(() => b.polls.close(id)).toThrow('Only the one who started');
+    a.polls.close(id);
+    await until(() => [b, c].every(({ polls }) => polls.all[0]!.isClosed));
+    expect(() => b.polls.vote(id, 0)).toThrow('closed');
+    // The vote of someone who leaves still counts
+    b.leave();
+    await pass(1);
+    expect([counts(a), counts(c)]).toEqual([['1,1'], ['1,1']]);
+    expect(Buffer.concat(media.data).toString()).not.toMatch(/Lunch|Pizza|poll|vote/);
+  });
+
+  it('can allow several options', async () => {
+    const { calls: [a, b] } = await three();
+    const [one, many] = [false, true].map((isMultiple) => a.polls.create({ question: 'When?', options: ['Mo', 'Tu', 'We'], isMultiple })) as [string, string];
+    await until(() => b.polls.all.length === 2);
+    b.polls.vote(many, [0, 2, 2]);
+    expect(() => b.polls.vote(one, [0, 2])).toThrow('no such choice');
+    for (const bad of [3, -1, 0.5, NaN]) expect(() => b.polls.vote(many, bad)).toThrow('no such choice');
+    await until(() => counts(a).join('|') === '0,0,0|1,0,1');
+  });
+
+  it('cannot be cheated by one participant', async () => {
+    const { bob, calls: [a, b], bobTells } = await three();
+    const id = a.polls.create({ question: 'Red?', options: ['Yes', 'No'] });
+    await until(() => b.polls.all.length === 1);
+    // Several votes, in every way
+    await bobTells({ type: 'votes', votes: [[id, [0, 1]]] });
+    await bobTells({ type: 'votes', votes: [[id, [0, 0]]] });
+    await bobTells({ type: 'votes', votes: [[id, [7]]] });
+    await pass(1);
+    expect(counts(a)).toEqual(['0,0']);
+    await bobTells({ type: 'votes', votes: [[id, [0]], [id, [0]]] });
+    await until(() => counts(a)[0] === '1,0');
+    // To close someone else's poll with another result, he would need its ID. This makes one of his own
+    await bobTells({ type: 'poll', id: id.split('/')[1], question: 'Red?', options: ['Yes', 'No'], isMultiple: false, result: [9, 0] });
+    await until(() => a.polls.all.length === 2);
+    expect(a.polls.all.map(({ userId, isClosed }) => [userId === bob.id, isClosed])).toEqual([[false, false], [true, true]]);
+    // His own cannot change after people voted, or after it was closed
+    const poll = { type: 'poll', id: 'x', question: 'Tea?', options: ['Yes', 'No'], isMultiple: false };
+    await bobTells({ ...poll, result: null });
+    await bobTells({ ...poll, question: 'Coffee?', options: ['No', 'Yes'], result: null });
+    await bobTells({ ...poll, options: ['A', 'B', 'C'], result: [1, 1, 1] });
+    await bobTells({ ...poll, result: [1, 0] });
+    await bobTells({ ...poll, result: [0, 5] });
+    await bobTells({ ...poll, result: null });
+    await until(() => a.polls.all[2]?.isClosed === true);
+    await pass(1);
+    expect(a.polls.all[2]).toMatchObject({ question: 'Tea?', options: ['Yes', 'No'], counts: [1, 0] });
+  });
+
+  it('have limits', async () => {
+    const { calls: [a, b], bobTells } = await three();
+    const options = ['Yes', 'No'];
+    for (const bad of [
+      { question: ' ', options }, { question: 'x'.repeat(301), options }, { question: 'x', options: ['Yes'] }, { question: 'x', options: ['Yes', 'Yes'] },
+      { question: 'x', options: ['Yes', ''] }, { question: 'x', options: [...'abcdefghijk'] },
+    ]) expect(() => a.polls.create(bad)).toThrow(ValidationError);
+    for (const action of [() => a.polls.vote('x', 0), () => a.polls.close('x')]) expect(action).toThrow('no such poll');
+    // The largest one still fits into a message
+    a.polls.create({ question: '\u0001'.repeat(300), options: [...'abcdefghij'].map((letter) => letter + '€'.repeat(99)) });
+    for (let i = 1; i < 20; i++) a.polls.create({ question: 'x', options });
+    expect(() => a.polls.create({ question: 'x', options })).toThrow('20 polls');
+    await until(() => b.polls.all.length === 20);
+    for (let i = 0; i < 70; i++) await bobTells({ type: 'poll', id: `${i}`, question: 'x', options, isMultiple: false, result: null });
+    await until(() => a.polls.all.length === 80);
+    await pass(1);
+    expect(a.polls.all.length).toBe(80);
+  });
+});
+
+describe('questions', () => {
+  it('are asked, voted for and answered', async () => {
+    const { users: [alice, bob, carol] } = await setUp(['alice', 'bob', 'carol']) as unknown as { users: [User, User, User] };
+    const [a, b] = [await alice.join(), await bob.join()];
+    const all = (call: GroupCall) => call.questions.all.map(({ text, upvotes, answeredBy }) => `${text} ${upvotes}${answeredBy ? ' answered' : ''}`).join();
+    const [why, how] = [a.questions.ask('Why?'), a.questions.ask('How?')];
+    await until(() => all(b) === 'Why? 0,How? 0');
+    b.questions.upvote(how);
+    b.questions.upvote(how);
+    await until(() => all(a) === 'How? 1,Why? 0'); // The one with more votes first
+    expect(b.questions.all[0]).toEqual({ id: how, userId: alice.id, text: 'How?', upvotes: 1, isUpvoted: true, answeredBy: undefined });
+    const c = await carol.join();
+    await until(() => all(c) === 'How? 1,Why? 0');
+    c.questions.upvote(how);
+    b.questions.markAnswered(how);
+    await until(() => [a, b, c].every((call) => all(call) === 'Why? 0,How? 2 answered'));
+    expect(a.questions.all[1]!.answeredBy).toBe(bob.id);
+    b.questions.markAnswered(how, false);
+    b.questions.upvote(how, false);
+    await until(() => all(a) === 'How? 1,Why? 0');
+    expect(() => a.questions.upvote(why)).toThrow('own question');
+    expect(() => a.questions.upvote('x')).toThrow('no such question');
+    for (const bad of ['', '  ', 'x'.repeat(501)]) expect(() => a.questions.ask(bad)).toThrow(ValidationError);
+  });
+
+  it('do not believe someone who votes for their own, twice, or changes the text', async () => {
+    const { users: [alice, bob] } = await setUp(['alice', 'bob']) as unknown as { users: [User, User] };
+    const [a, b] = [await alice.join(), await bob.join()];
+    await until(() => [a, b].every(({ participants: [other] }) => other?.hasKey));
+    const tell = (content: unknown) => (b as unknown as { data: { send(content: unknown): Promise<void> } }).data.send(content);
+    const id = a.questions.ask('Why?');
+    await tell({ type: 'question', id: 'own', text: 'Me?' });
+    await tell({ type: 'question', id: 'own', text: 'You?' });
+    await tell({ type: 'marks', upvoted: [id, id], answered: [] });
+    await tell({ type: 'marks', upvoted: [`${bob.id}/own`, id], answered: [] });
+    await until(() => a.questions.all.some(({ upvotes }) => upvotes === 1));
+    expect(a.questions.all.map(({ text, upvotes }) => [text, upvotes])).toEqual([['Why?', 1], ['Me?', 0]]);
+  });
+});
+
+it('polls and questions that are malformed are ignored', () => {
+  const poll = { type: 'poll', id: 'a', question: 'q', options: ['1', '2'], isMultiple: true, result: null };
+  const good = [
+    poll, { ...poll, result: [0, 3] }, { type: 'votes', votes: [['x/a', [0]]] }, { type: 'question', id: 'a', text: 't' },
+    { type: 'marks', upvoted: ['x/a'], answered: [] },
+  ];
+  // What is not known is left out
+  for (const message of good) expect(parseGroupCallMessage({ ...message, more: 1 })).toEqual(message);
+  for (const bad of [
+    { ...poll, id: 'a/b' }, { ...poll, id: 5 }, { ...poll, question: ' ' }, { ...poll, options: ['1'] }, { ...poll, options: 'ab' }, { ...poll, options: ['1', 2] },
+    { ...poll, isMultiple: 1 }, { ...poll, result: [1] }, { ...poll, result: [1, -1] }, { ...poll, result: [1, 1.5] }, { ...poll, result: undefined },
+    { type: 'votes', votes: {} }, { type: 'votes', votes: [['x']] }, { type: 'votes', votes: [['x', ['0']]] }, { type: 'votes', votes: Array(41).fill(['x', [0]]) },
+    { type: 'question', id: 'a', text: '' }, { type: 'question', text: 't' }, { type: 'marks', upvoted: ['x'] }, { type: 'marks', upvoted: ['x', 'x'], answered: [] },
+  ]) expect(parseGroupCallMessage(bad)).toBeUndefined();
 });
 
 describe('a call in progress', () => {

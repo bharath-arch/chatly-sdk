@@ -77,7 +77,7 @@ Group calls go through a media server, which gets no keys. What it can still do:
 - Say wrongly that someone is muted, or that a camera is a screen. It cannot make one person look like another, because everyone has a key of their own.
 - See who is in a call, when, and how much they send.
 
-Everyone in a call has the keys of everyone else in it. So someone in the call who works together with the media server could send something in another participant's name, such as sound, a raised hand or a reaction. Messages in the chat do not have this problem.
+Everyone in a call has the keys of everyone else in it. So someone in the call who works together with the media server could send something in another participant's name, such as sound, a raised hand or a vote in a poll. Do not use polls for decisions that matter. Messages in the chat do not have this problem.
 
 What a [host](./docs/calls.md#hosts) does is enforced by the chat server and the media server, not by encryption. If the two are dishonest, someone whom a host removed can stay in the call, as long as they are a member of the group. Nobody can turn on someone else's microphone or camera, not even a dishonest server.
 

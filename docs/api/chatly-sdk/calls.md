@@ -703,6 +703,8 @@ leave(): void;
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
 | <a id="screen-1"></a> `screen` | `readonly` | [`ScreenShare`](#screenshare) | Shares the user's screen, once connected. |
+| <a id="polls"></a> `polls` | `readonly` | [`Polls`](#polls-1) | - |
+| <a id="questions"></a> `questions` | `readonly` | [`Questions`](#questions-1) | - |
 | <a id="groupid"></a> `groupId` | `readonly` | `string` | - |
 | <a id="local-1"></a> `local` | `readonly` | [`LocalMedia`](#localmedia) | The user's own microphone and camera. Off until the app turns them on |
 
@@ -995,6 +997,197 @@ toJSON(): object;
 | <a id="code"></a> `code` | `public readonly` | `string` | `undefined` | [`SDKError`](../chatly-sdk.md#sdkerror).[`code`](../chatly-sdk.md#code) |
 | <a id="retryable"></a> `retryable` | `public readonly` | `boolean` | `false` | [`SDKError`](../chatly-sdk.md#sdkerror).[`retryable`](../chatly-sdk.md#retryable) |
 | <a id="details"></a> `details?` | `public readonly` | `Record`\<`string`, `unknown`\> | `undefined` | [`SDKError`](../chatly-sdk.md#sdkerror).[`details`](../chatly-sdk.md#details) |
+
+***
+
+<a id="polls-1"></a>
+
+### Polls
+
+The polls of a group call. They exist only as long as it goes on, and on the devices of
+those who are in it. Emits `changed`.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="all"></a>
+
+##### all
+
+###### Get Signature
+
+```ts
+get all(): Poll[];
+```
+
+The oldest first.
+
+###### Returns
+
+[`Poll`](#poll)[]
+
+#### Methods
+
+<a id="create"></a>
+
+##### create()
+
+```ts
+create(__namedParameters): string;
+```
+
+Ask everyone something. Returns the ID of the poll.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `__namedParameters` | [`NewPoll`](#newpoll) |
+
+###### Returns
+
+`string`
+
+<a id="vote"></a>
+
+##### vote()
+
+```ts
+vote(pollId, choice): void;
+```
+
+Choose one or more options, by their positions. Replaces an earlier vote, and an empty
+list takes it back.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `pollId` | `string` |
+| `choice` | `number` \| `number`[] |
+
+###### Returns
+
+`void`
+
+<a id="close-1"></a>
+
+##### close()
+
+```ts
+close(pollId): void;
+```
+
+Nobody can vote anymore, and everyone sees the same result. Only for the user's own polls.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `pollId` | `string` |
+
+###### Returns
+
+`void`
+
+***
+
+<a id="questions-1"></a>
+
+### Questions
+
+Questions of those in a group call. They exist only as long as it goes on, and on the
+devices of those who are in it. Emits `changed`.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="all-1"></a>
+
+##### all
+
+###### Get Signature
+
+```ts
+get all(): Question[];
+```
+
+Open questions first, then those with the most votes, then the oldest.
+
+###### Returns
+
+[`Question`](#question)[]
+
+#### Methods
+
+<a id="ask"></a>
+
+##### ask()
+
+```ts
+ask(text): string;
+```
+
+Returns the ID of the question.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `text` | `string` |
+
+###### Returns
+
+`string`
+
+<a id="upvote"></a>
+
+##### upvote()
+
+```ts
+upvote(questionId, isUpvoted?): void;
+```
+
+Say that the user wants to know this too, or not anymore.
+
+###### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `questionId` | `string` | `undefined` |
+| `isUpvoted?` | `boolean` | `true` |
+
+###### Returns
+
+`void`
+
+<a id="markanswered"></a>
+
+##### markAnswered()
+
+```ts
+markAnswered(questionId, isAnswered?): void;
+```
+
+Everyone in the call can do this, and everyone sees who did. Only the same person can
+take it back. If only hosts should, show the button to them only.
+
+###### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `questionId` | `string` | `undefined` |
+| `isAnswered?` | `boolean` | `true` |
+
+###### Returns
+
+`void`
 
 ***
 
@@ -1703,6 +1896,56 @@ leave(): Promise<void>;
 ###### Returns
 
 `Promise`\<`void`\>
+
+***
+
+<a id="poll"></a>
+
+### Poll
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="property-id"></a> `id` | `readonly` | `string` | - |
+| <a id="property-userid-4"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-question"></a> `question` | `readonly` | `string` | - |
+| <a id="property-options"></a> `options` | `readonly` | readonly `string`[] | - |
+| <a id="property-ismultiple"></a> `isMultiple` | `readonly` | `boolean` | Whether one person can choose several options |
+| <a id="property-isclosed"></a> `isClosed` | `readonly` | `boolean` | - |
+| <a id="property-counts"></a> `counts` | `readonly` | readonly `number`[] | How many people chose each option, in the order of `options` |
+| <a id="property-ownvote"></a> `ownVote` | `readonly` | readonly `number`[] | What the user chose, as positions in `options`. Empty if they did not vote |
+
+***
+
+<a id="newpoll"></a>
+
+### NewPoll
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-question-1"></a> `question` | `string` | - |
+| <a id="property-options-1"></a> `options` | `string`[] | From 2 to 10 |
+| <a id="property-ismultiple-1"></a> `isMultiple?` | `boolean` | - |
+
+***
+
+<a id="question"></a>
+
+### Question
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="property-id-1"></a> `id` | `readonly` | `string` | - |
+| <a id="property-userid-5"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-text"></a> `text` | `readonly` | `string` | - |
+| <a id="property-upvotes"></a> `upvotes` | `readonly` | `number` | How many people want to know this too |
+| <a id="property-isupvoted"></a> `isUpvoted` | `readonly` | `boolean` | Whether the user is one of them |
+| <a id="property-answeredby"></a> `answeredBy` | `readonly` | `string` \| `undefined` | Who said that it was answered |
 
 ***
 
