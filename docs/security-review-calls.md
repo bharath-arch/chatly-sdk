@@ -30,6 +30,7 @@ None of these was in a released version.
 |---|---|---|
 | Medium | Someone who went to a breakout room while the browser still asked them which screen to share, shared it with the main call | A screen that was chosen after leaving a call is not sent. Recordings and captions cannot be started in the main call from a room either |
 | Medium | In Firefox, leaving a breakout room ended the worker that blocks unencrypted media in the main call. New media stayed silent there. Nothing got through unencrypted | Every connection has its own |
+| Not a security problem | In Firefox, sound sometimes did not come back after a breakout room | Lines for sound are muted instead of closed |
 | Low | A dishonest server could give a breakout room the ID of the main call. Devices would then have taken the key of one for the other | Room IDs that are in use already are ignored |
 | Low | A dishonest server could keep every device busy with a countdown that ends far in the future | Timers have a limit |
 | Low | A name that a member passes on about a guest could contain characters that turn around or hide the text after it | They are removed |

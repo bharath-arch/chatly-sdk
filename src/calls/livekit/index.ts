@@ -224,6 +224,17 @@ class LiveKitRoom implements MediaRoom {
     const published = this.published.get(source);
     if (!track) {
       if (!published) return;
+      if (published instanceof LocalAudioTrack) {
+        // Not unpublished: when a line for sound is closed and opened again, Firefox sometimes
+        // receives nothing on it anymore. First another track, because muting turns the track
+        // itself off, and the user can be using it in a breakout room
+        const nothing = published.mediaStreamTrack.clone();
+        nothing.enabled = false;
+        nothing.stop();
+        await published.replaceTrack(nothing, { userProvidedTrack: true });
+        await published.mute();
+        return;
+      }
       this.published.delete(source);
       await localParticipant.unpublishTrack(published, false);
       return;
