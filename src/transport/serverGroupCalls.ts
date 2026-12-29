@@ -4,7 +4,13 @@ import type { WebSocketClient } from "./websocketClient.js";
 /** What a host can do in the call of a group. */
 export type GroupCallControl =
   /** Without `userId`: everyone who is not a host */
-  | { type: "mute"; userId?: string; source: "microphone" | "camera" | "screen" }
+  /** With `roomId`, in a breakout room */
+  | { type: "mute"; userId?: string; source: "microphone" | "camera" | "screen"; roomId?: string }
+  | { type: "open-breakouts"; rooms: Array<{ name: string; userIds: string[] }> }
+  /** `null` for the main call */
+  | { type: "move"; userId: string; roomId: string | null }
+  /** After `delay` ms */
+  | { type: "close-breakouts"; delay: number }
   | { type: "remove"; userId: string }
   | { type: "lock"; isLocked: boolean }
   | { type: "recording"; isAllowed: boolean }
@@ -24,12 +30,14 @@ export interface GroupCallLink {
 export type GroupCallKnock =
   | { status: "not-started" | "waiting" }
   | { status: "member"; groupId: string }
-  | { status: "admitted"; groupId: string; introducerId: string; url: string; token: string };
+  | { status: "admitted"; groupId: string; introducerId: string; url: string; token: string; serverTime?: number };
 
 /** Asks a server about the calls of groups. */
 export interface GroupCallDirectory {
   /** What is needed to join the call of a group. Rejects if the user is not a member. */
-  join(groupId: string): Promise<{ url: string; token: string; isHost?: boolean }>;
+  join(groupId: string): Promise<{ url: string; token: string; isHost?: boolean; serverTime?: number }>;
+  /** Get access to a breakout room. Rejects if a host did not put the user there. */
+  joinBreakout(groupId: string, roomId: string): Promise<{ url: string; token: string }>;
   /** Make a link for guests. For hosts. `lifetime` is in ms. Default: 7 days */
   createLink(groupId: string, options?: { lifetime?: number }): Promise<GroupCallLink>;
   /** The links that are still valid. For hosts. */
@@ -52,9 +60,13 @@ export function serverGroupCalls(client: Pick<WebSocketClient, "request">): Grou
   return {
     async join(groupId) {
       const access = (await client.request({ action: "join-group-call", groupId })) as
-        | Partial<{ url: unknown; token: unknown; isHost: unknown }>
+        | Partial<{ url: unknown; token: unknown; isHost: unknown; serverTime: unknown }>
         | undefined;
       return { ...roomAccess(access), isHost: access?.isHost === true };
+    },
+    async joinBreakout(groupId, roomId) {
+      const { url, token } = roomAccess((await client.request({ action: "join-breakout", groupId, roomId })) as Partial<Record<string, unknown>> | undefined);
+      return { url, token };
     },
     async createLink(groupId, options = {}) {
       return (await client.request({ action: "create-call-link", groupId, ...options })) as GroupCallLink;
@@ -86,10 +98,10 @@ export function serverGroupCalls(client: Pick<WebSocketClient, "request">): Grou
   };
 }
 
-function roomAccess(access: { url?: unknown; token?: unknown } | undefined): { url: string; token: string } {
-  const { url, token } = access ?? {};
+function roomAccess(access: { url?: unknown; token?: unknown; serverTime?: unknown } | undefined): { url: string; token: string; serverTime?: number } {
+  const { url, token, serverTime } = access ?? {};
   if (typeof url !== "string" || !/^wss?:\/\//.test(url) || typeof token !== "string") {
     throw new NetworkError("The server sent no access to the call");
   }
-  return { url, token };
+  return { url, token, ...(typeof serverTime === "number" && { serverTime }) };
 }

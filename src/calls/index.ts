@@ -33,6 +33,8 @@ export type {
 } from "./mediaServer.js";
 export { BrowserCaptions } from "./browserCaptions.js";
 export type { CaptionsAvailability } from "./browserCaptions.js";
+export { Breakouts } from "./breakouts.js";
+export type { Announcement, BreakoutRoom } from "./breakouts.js";
 export { Captions } from "./captions.js";
 export type { Caption, Captioner } from "./captions.js";
 export { Polls } from "./polls.js";

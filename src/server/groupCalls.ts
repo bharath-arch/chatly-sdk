@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { CallLink, CallLinkStore } from "./callLinks.js";
 import { RequestRefused } from "./keys.js";
 import { Buckets, TokenBucket } from "./limits.js";
@@ -33,7 +33,8 @@ export type CallSource = "microphone" | "camera" | "screen";
 /** What a host can do. */
 export type GroupCallControl =
   /** Without `userId`: everyone who is not a host */
-  | { type: "mute"; userId?: string; source: CallSource }
+  /** With `roomId`, in a breakout room */
+  | { type: "mute"; userId?: string; source: CallSource; roomId?: string }
   /** Until the call is over, they cannot come back */
   | { type: "remove"; userId: string }
   /** While it is locked, only hosts can join */
@@ -42,17 +43,30 @@ export type GroupCallControl =
   | { type: "recording"; isAllowed: boolean }
   /** Let someone in who asked with a link, or not. Then they cannot ask again in this call */
   | { type: "admit" | "refuse"; userId: string }
+  /** Split the call */
+  | { type: "open-breakouts"; rooms: Array<{ name: string; userIds: string[] }> }
+  /** Into a breakout room, or `null` for none */
+  | { type: "move"; userId: string; roomId: string | null }
+  /** Everyone comes back after `delay` ms */
+  | { type: "close-breakouts"; delay: number }
   /** For everyone */
   | { type: "end" };
 
+const MAX_BREAKOUTS = 50;
+/** So that the list fits into the metadata of a room */
+const MAX_ASSIGNED = 500;
+const MAX_BREAKOUT_NAME = 80;
+const MAX_CLOSING_DELAY = 3600_000;
+
 export function parseGroupCallControl(value: unknown, isId: (id: unknown) => id is string): GroupCallControl | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { type, userId, source, isLocked, isAllowed } = value as Record<string, unknown>;
+  const { type, userId, source, isLocked, isAllowed, roomId, rooms, delay } = value as Record<string, unknown>;
   switch (type) {
     case "mute":
       if (source !== "microphone" && source !== "camera" && source !== "screen") return undefined;
-      if (userId === undefined) return { type, source };
-      return isId(userId) ? { type, userId, source } : undefined;
+      if (roomId !== undefined && !isId(roomId)) return undefined;
+      if (userId !== undefined && !isId(userId)) return undefined;
+      return { type, source, ...(userId !== undefined && { userId }), ...(roomId !== undefined && { roomId }) };
     case "remove":
     case "admit":
     case "refuse":
@@ -61,6 +75,21 @@ export function parseGroupCallControl(value: unknown, isId: (id: unknown) => id 
       return typeof isLocked === "boolean" ? { type, isLocked } : undefined;
     case "recording":
       return typeof isAllowed === "boolean" ? { type, isAllowed } : undefined;
+    case "open-breakouts": {
+      if (!Array.isArray(rooms) || rooms.length === 0 || rooms.length > MAX_BREAKOUTS) return undefined;
+      const parsed = (rooms as unknown[]).map((room) => {
+        const { name, userIds } = (room ?? {}) as Record<string, unknown>;
+        const isValid = typeof name === "string" && name.trim() !== "" && name.length <= MAX_BREAKOUT_NAME && Array.isArray(userIds) && userIds.every(isId);
+        return isValid ? { name, userIds: userIds as string[] } : undefined;
+      });
+      if (!parsed.every((room) => room !== undefined)) return undefined;
+      const all = parsed.flatMap(({ userIds }) => userIds);
+      return all.length <= MAX_ASSIGNED && new Set(all).size === all.length ? { type, rooms: parsed } : undefined;
+    }
+    case "move":
+      return isId(userId) && (roomId === null || isId(roomId)) ? { type, userId, roomId } : undefined;
+    case "close-breakouts":
+      return typeof delay === "number" && delay >= 0 && delay <= MAX_CLOSING_DELAY ? { type, delay } : undefined;
     case "end":
       return { type };
     default:
@@ -78,6 +107,7 @@ interface Note {
   waiting: Array<{ userId: string; name: string; at: number }>;
   /** Those who are not members, and whom a host let in */
   admitted: Array<{ userId: string; by: string }>;
+  breakouts?: { rooms: Array<{ id: string; name: string; userIds: string[] }>; endsAt?: number };
 }
 
 /** What a client gets that asks to come in. */
@@ -88,15 +118,16 @@ export type KnockAnswer =
   /** They do not need the link */
   | { status: "member"; groupId: string }
   /** `introducerId` can tell the guest who the others are */
-  | ({ status: "admitted"; groupId: string; introducerId: string } & RoomAccess);
+  | ({ status: "admitted"; groupId: string; introducerId: string; serverTime: number } & RoomAccess);
 
 function parseNote(text: string | undefined): Note {
   try {
-    const { isLocked, isRecordingForbidden, removed, waiting, admitted } = JSON.parse(text ?? "{}") as Partial<Note>;
+    const { isLocked, isRecordingForbidden, removed, waiting, admitted, breakouts } = JSON.parse(text ?? "{}") as Partial<Note>;
     const list = <Item>(items: Item[] | undefined) => (Array.isArray(items) ? items : []);
     return {
       isLocked: isLocked === true, isRecordingForbidden: isRecordingForbidden === true,
       removed: list(removed), waiting: list(waiting), admitted: list(admitted),
+      ...(Array.isArray(breakouts?.rooms) && { breakouts }),
     };
   } catch {
     return { isLocked: false, isRecordingForbidden: false, removed: [], waiting: [], admitted: [] };
@@ -106,6 +137,8 @@ function parseNote(text: string | undefined): Note {
 export type GroupCallRequest =
   | { action: "join-group-call"; groupId: string }
   | { action: "get-group-call"; groupId: string }
+  /** Also for guests */
+  | { action: "join-breakout"; groupId: string; roomId: string }
   /** For hosts only */
   | { action: "control-group-call"; groupId: string; control: GroupCallControl }
   /** These three are for hosts only. `lifetime` is in ms */
@@ -132,6 +165,7 @@ const REQUEST_BURST = 30;
 const EMPTY_FOR = 2 * 60_000;
 
 const roomOf = (groupId: string) => `chatly:${groupId}`;
+const breakoutOf = (roomId: string) => `chatly-breakout:${roomId}`;
 
 /** Lets the members of a group into its call, and nobody else. */
 export class GroupCallService {
@@ -141,6 +175,8 @@ export class GroupCallService {
   /** Groups that may have a call, and until when to keep looking if nobody is in it */
   private readonly active = new Map<string, number>();
   private checking: Promise<void> | undefined;
+  /** Breakout rooms that were opened, by group, to close them when the call is over */
+  private readonly breakouts = new Map<string, Set<string>>();
   private readonly noting = new Map<string, Promise<void>>();
   /** Who got access to which call on this server */
   private readonly callers = new Map<string, string>();
@@ -160,6 +196,7 @@ export class GroupCallService {
     if (retryAfter > 0) throw new RequestRefused("rate-limited", "Too many requests about calls", retryAfter);
     bucket.take(1);
     if (request.action === "knock") return this.knock(userId, request.linkId, request.name);
+    if (request.action === "join-breakout") return this.joinBreakout(userId, request.groupId, request.roomId);
     const { action, groupId } = request;
     const members = await this.getGroupMembers(groupId);
     // The same answer if there is no such group, so that nobody can find out
@@ -172,7 +209,7 @@ export class GroupCallService {
       const access = await this.rooms.createAccess(room, userId);
       this.active.set(groupId, Date.now() + EMPTY_FOR);
       this.callers.set(userId, groupId);
-      return { ...access, isHost };
+      return { ...access, isHost, serverTime: Date.now() };
     }
     if (action !== "get-group-call") {
       if (!(await this.isHost(groupId, userId))) throw new RequestRefused("forbidden", "Only a host can do this");
@@ -227,7 +264,7 @@ export class GroupCallService {
       this.active.set(groupId, Date.now() + EMPTY_FOR);
       this.callers.set(userId, groupId);
       const introducerId = present.includes(admission.by) ? admission.by : present[0]!;
-      return { status: "admitted", groupId, introducerId, url: access.url, token: access.token };
+      return { status: "admitted", groupId, introducerId, url: access.url, token: access.token, serverTime: Date.now() };
     }
     if (note.isLocked) throw new RequestRefused("locked", "The call is locked");
     const now = Date.now();
@@ -241,6 +278,25 @@ export class GroupCallService {
       return { ...current, waiting: [...others, { userId, name, at: now }] };
     });
     return { status: "waiting" };
+  }
+
+  private async joinBreakout(userId: string, groupId: string, roomId: string): Promise<RoomAccess> {
+    const members = (await this.getGroupMembers(groupId)) ?? [];
+    const note = parseNote(await this.rooms.note(roomOf(groupId)));
+    const mayJoin = members.includes(userId) || note.admitted.some((guest) => guest.userId === userId);
+    if (!mayJoin || note.removed.includes(userId) || !(await this.mayBeIn(groupId, note, roomId, userId))) {
+      throw new RequestRefused("forbidden", "This is not your room");
+    }
+    this.breakouts.set(groupId, new Set([...(this.breakouts.get(groupId) ?? []), roomId]));
+    this.callers.set(userId, groupId);
+    const { url, token } = await this.rooms.createAccess(breakoutOf(roomId), userId);
+    return { url, token };
+  }
+
+  private async mayBeIn(groupId: string, { breakouts }: Note, roomId: string, userId: string): Promise<boolean> {
+    const room = breakouts?.rooms.find(({ id }) => id === roomId);
+    if (!room || (breakouts?.endsAt ?? Infinity) <= Date.now()) return false;
+    return room.userIds.includes(userId) || this.isHost(groupId, userId);
   }
 
   /**
@@ -265,12 +321,16 @@ export class GroupCallService {
     const room = roomOf(groupId);
     switch (control.type) {
       case "mute": {
-        const { source, userId } = control;
-        if (userId !== undefined) return this.rooms.mute(room, userId, source);
-        const others = (await this.rooms.participants(room)).filter((id) => id !== hostId);
+        const { source, userId, roomId } = control;
+        if (roomId !== undefined && !parseNote(await this.rooms.note(room)).breakouts?.rooms.some(({ id }) => id === roomId)) {
+          throw new RequestRefused("invalid", "There is no such room");
+        }
+        const place = roomId === undefined ? room : breakoutOf(roomId);
+        if (userId !== undefined) return this.rooms.mute(place, userId, source);
+        const others = (await this.rooms.participants(place)).filter((id) => id !== hostId);
         await Promise.all(
           others.map(async (id) => {
-            if (!(await this.isHost(groupId, id))) await this.rooms.mute(room, id, source);
+            if (!(await this.isHost(groupId, id))) await this.rooms.mute(place, id, source);
           })
         );
         return;
@@ -280,7 +340,8 @@ export class GroupCallService {
         // Saved first, so that they cannot come back in between
         await this.changeNote(room, (note) => without(note, userId, true));
         this.admitted.delete(groupId);
-        return this.rooms.remove(room, userId);
+        await this.rooms.remove(room, userId);
+        return this.checkBreakouts(groupId);
       }
       case "refuse":
         return this.changeNote(room, (note) => without(note, control.userId, true));
@@ -298,8 +359,40 @@ export class GroupCallService {
         return this.changeNote(room, (note) => ({ ...note, isLocked: control.isLocked }));
       case "recording":
         return this.changeNote(room, (note) => ({ ...note, isRecordingForbidden: !control.isAllowed }));
+      case "open-breakouts": {
+        const rooms = control.rooms.map((one) => ({ ...one, id: randomUUID() }));
+        this.breakouts.set(groupId, new Set([...(this.breakouts.get(groupId) ?? []), ...rooms.map(({ id }) => id)]));
+        return this.changeNote(room, (note) => {
+          if ((note.breakouts?.endsAt ?? Infinity) > Date.now() && note.breakouts) {
+            throw new RequestRefused("invalid", "There are breakout rooms already");
+          }
+          return { ...note, breakouts: { rooms } };
+        });
+      }
+      case "move": {
+        const { userId, roomId } = control;
+        await this.changeNote(room, (note) => {
+          const { breakouts } = note;
+          if (!breakouts || (roomId !== null && !breakouts.rooms.some(({ id }) => id === roomId))) {
+            throw new RequestRefused("invalid", "There is no such room");
+          }
+          const rooms = breakouts.rooms.map((one) => {
+            const others = one.userIds.filter((id) => id !== userId);
+            return { ...one, userIds: one.id === roomId ? [...others, userId] : others };
+          });
+          return { ...note, breakouts: { ...breakouts, rooms } };
+        });
+        return this.checkBreakouts(groupId);
+      }
+      case "close-breakouts": {
+        const endsAt = Date.now() + control.delay;
+        await this.changeNote(room, (note) => (note.breakouts ? { ...note, breakouts: { ...note.breakouts, endsAt } } : note));
+        // Everyone's app goes back in time. This is for those that do not
+        return this.checkBreakouts(groupId);
+      }
       case "end":
-        return this.rooms.close(room);
+        await this.rooms.close(room);
+        return this.checkBreakouts(groupId);
     }
   }
 
@@ -320,10 +413,43 @@ export class GroupCallService {
     }
   }
 
+  /** Put out of breakout rooms who does not belong there, and close those that are over. */
+  private async checkBreakouts(groupId: string): Promise<void> {
+    const room = roomOf(groupId);
+    const known = this.breakouts.get(groupId) ?? new Set<string>();
+    const note = parseNote(await this.rooms.note(room));
+    const isOver = (note.breakouts?.endsAt ?? Infinity) <= Date.now();
+    const open = isOver ? [] : (note.breakouts?.rooms ?? []).map(({ id }) => id);
+    for (const id of new Set([...known, ...(note.breakouts?.rooms ?? []).map((one) => one.id)])) {
+      if (!open.includes(id)) await this.rooms.close(breakoutOf(id));
+    }
+    if (open.length > 0) this.breakouts.set(groupId, new Set(open));
+    else this.breakouts.delete(groupId);
+    if (isOver) {
+      await this.changeNote(room, (current) => {
+        const { breakouts, ...rest } = current;
+        // Not if a host opened new ones since
+        return breakouts && (breakouts.endsAt ?? Infinity) <= Date.now() ? rest : current;
+      });
+    }
+    if (open.length === 0) return;
+    const members = (await this.getGroupMembers(groupId)) ?? [];
+    const allowed = [...members, ...note.admitted.map(({ userId }) => userId)].filter((id) => !note.removed.includes(id));
+    await Promise.all(
+      open.map(async (id) => {
+        for (const userId of await this.rooms.participants(breakoutOf(id))) {
+          const mayStay = allowed.includes(userId) && (await this.mayBeIn(groupId, note, id, userId));
+          if (!mayStay) await this.rooms.remove(breakoutOf(id), userId);
+        }
+      })
+    );
+  }
+
   /** Put out everyone who is not a member anymore, or whom a host removed. */
   async check(groupId: string): Promise<void> {
     const room = roomOf(groupId);
     const participants = await this.rooms.participants(room);
+    await this.checkBreakouts(groupId);
     if (participants.length === 0) {
       if ((this.active.get(groupId) ?? 0) < Date.now()) this.active.delete(groupId);
       return;

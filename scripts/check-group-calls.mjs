@@ -181,7 +181,7 @@ Object.assign(window, {
   /** The people of whom a picture and sound arrives */
   async received(seconds) {
     const arrived = await Promise.all(call.participants.map(async ({ userId, streams }) => {
-      const { mediaStreamTrack, receiver } = calls.activeGroupCall.room.room.remoteParticipants.get(userId).getTrackPublication('microphone').track;
+      const { mediaStreamTrack, receiver } = call.room.room.remoteParticipants.get(userId).getTrackPublication('microphone').track;
       const element = play(mediaStreamTrack);
       const video = play(streams.camera.getVideoTracks()[0]);
       const before = await energy(receiver);
@@ -436,6 +436,24 @@ async function checkCall(name, open) {
       await until(b, 'recordings.at(-1) === "forbidden"');
       await until(a, 'call.recordedBy.length === 0');
     }
+
+    // Bob goes to a breakout room, where Alice visits him, and both come back
+    await a.evaluate((id) => call.breakouts.open([{ name: 'Red', userIds: [id] }]), ids[1]);
+    await until(b, 'call.breakouts.ownRoom?.name === "Red"');
+    await b.evaluate(() => call.breakouts.enter().then(() => {}));
+    await until(a, '!call.participants[0].media.microphone && !call.participants[0].media.camera');
+    await a.evaluate(() => call.breakouts.enter(call.breakouts.rooms[0].id).then(() => {}));
+    const inRoom = 'call.breakouts.current?.participants.length === 1 && call.breakouts.current.participants.every(({ hasKey, media }) => hasKey && media.microphone && media.camera)';
+    for (const page of [a, b]) await until(page, inRoom);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    for (const [page, other] of [[a, ids[1]], [b, ids[0]]]) {
+      equal(await page.evaluate(() => { window.mainCall = call; window.call = call.breakouts.current; return received(4); }), [other], 'whom one hears and sees in a room');
+      await page.evaluate(() => { window.call = mainCall; });
+    }
+    await a.evaluate(() => { call.breakouts.announce('Time is up'); return call.breakouts.close(3); });
+    for (const page of [a, b]) await until(page, '!call.breakouts.current && call.participants[0].media.microphone && call.participants[0].media.camera');
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    for (const [page, other] of [[a, ids[1]], [b, ids[0]]]) equal(await page.evaluate(() => received(4)), [other], 'whom one hears and sees after coming back');
 
     // Alice is the host
     await a.evaluate(() => call.lock());

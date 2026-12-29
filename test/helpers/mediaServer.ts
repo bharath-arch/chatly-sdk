@@ -98,7 +98,7 @@ export class FakeMediaServer implements MediaServer {
 
   /** The real service of a server, with these rooms. Knows who is in which group. */
   service(getMembers: (groupId: string) => Promise<string[] | undefined>) {
-    const urlOf = (room: string) => room.replace('chatly:', 'wss://media/');
+    const urlOf = (room: string) => room.replace(/^chatly(-breakout)?:/, 'wss://media/');
     const people = (room: string) => [...(this.rooms.get(urlOf(room)) ?? [])];
     const rooms: CallRooms = {
       createAccess: (room, userId) => ({ url: urlOf(room), token: `token for ${userId}` }),

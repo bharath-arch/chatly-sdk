@@ -4642,6 +4642,7 @@ join(groupId): Promise<{
   url: string;
   token: string;
   isHost?: boolean;
+  serverTime?: number;
 }>;
 ```
 
@@ -4659,6 +4660,34 @@ What is needed to join the call of a group. Rejects if the user is not a member.
   `url`: `string`;
   `token`: `string`;
   `isHost?`: `boolean`;
+  `serverTime?`: `number`;
+\}\>
+
+<a id="joinbreakout"></a>
+
+##### joinBreakout()
+
+```ts
+joinBreakout(groupId, roomId): Promise<{
+  url: string;
+  token: string;
+}>;
+```
+
+Get access to a breakout room. Rejects if a host did not put the user there.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `roomId` | `string` |
+
+###### Returns
+
+`Promise`\<\{
+  `url`: `string`;
+  `token`: `string`;
 \}\>
 
 <a id="createlink"></a>
@@ -4893,6 +4922,20 @@ type GroupCallControl =
   type: "mute";
   userId?: string;
   source: "microphone" | "camera" | "screen";
+  roomId?: string;
+}
+  | {
+  type: "open-breakouts";
+  rooms: object[];
+}
+  | {
+  type: "move";
+  userId: string;
+  roomId: string | null;
+}
+  | {
+  type: "close-breakouts";
+  delay: number;
 }
   | {
   type: "remove";
@@ -4926,10 +4969,49 @@ What a host can do in the call of a group.
   type: "mute";
   userId?: string;
   source: "microphone" | "camera" | "screen";
+  roomId?: string;
 }
 ```
 
-Without `userId`: everyone who is not a host
+With `roomId`, in a breakout room
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "open-breakouts";
+  rooms: object[];
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "move";
+  userId: string;
+  roomId: string | null;
+}
+```
+
+`null` for the main call
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "close-breakouts";
+  delay: number;
+}
+```
+
+After `delay` ms
 
 ***
 
@@ -5006,6 +5088,7 @@ type GroupCallKnock =
   introducerId: string;
   url: string;
   token: string;
+  serverTime?: number;
 };
 ```
 

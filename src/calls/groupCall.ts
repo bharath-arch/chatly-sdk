@@ -8,6 +8,7 @@ import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
 import type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 import { GroupData } from "./groupData.js";
+import { Breakouts } from "./breakouts.js";
 import { Captions } from "./captions.js";
 import { Polls } from "./polls.js";
 import { Questions } from "./questions.js";
@@ -100,6 +101,8 @@ export interface GroupCallHandlers {
   identityOf(contactId: string): Promise<string | undefined>;
   names(): Promise<Map<string, string>>;
   control(control: GroupCallControl): Promise<void>;
+  /** Join a breakout room of `main`. `created` gets the call before it is connected */
+  joinBreakout(main: GroupCall, roomId: string, created: (call: GroupCall) => void): Promise<GroupCall>;
   ended(call: GroupCall): void;
 }
 
@@ -154,6 +157,10 @@ export class GroupCall extends EventEmitter {
   private readonly qualities = new Map<string, VideoQuality>();
   private lastSpeaker: string | undefined;
   private pinnedNow: Pin | undefined;
+  /** While the user is in a breakout room, nothing of this call is played, or sent */
+  private isAway = false;
+  private sendTrack: SendTrack | undefined;
+  private clockDifference = 0;
   private readonly others: CallPeople;
   /** The group, as this device knows it. Empty for a guest */
   private members: ReadonlySet<string> = new Set();
@@ -178,6 +185,8 @@ export class GroupCall extends EventEmitter {
   readonly polls: Polls;
   readonly questions: Questions;
   readonly captions: Captions;
+  /** Of the main call. In a breakout room there are none */
+  readonly breakouts: Breakouts;
 
   /** @internal */
   constructor(
@@ -187,10 +196,12 @@ export class GroupCall extends EventEmitter {
     readonly local: LocalMedia,
     private readonly handlers: GroupCallHandlers,
     /** If the user is a guest: who tells them who the others are */
-    introducerId?: string
+    introducerId?: string,
+    /** If this is a breakout room: the call that it belongs to, which knows who may take part */
+    private readonly main?: GroupCall
   ) {
     super();
-    this.others = new CallPeople({
+    this.others = main?.others ?? new CallPeople({
       userId,
       introducerId,
       ask: (contactId) => this.signal(contactId, { action: "group-who", groupId }),
@@ -198,6 +209,18 @@ export class GroupCall extends EventEmitter {
     this.polls = new Polls(userId, () => this.sendState());
     this.questions = new Questions(userId, () => this.sendState());
     this.captions = new Captions({ userId, local, tell: (message) => this.tell(message), sendState: () => this.sendState() });
+    this.breakouts = new Breakouts({
+      userId,
+      isHost: () => this.canHost && !this.main,
+      clockDifference: () => this.clockDifference,
+      control: (control) => handlers.control(control),
+      join: (roomId, created) => {
+        if (this.main) throw new SessionError("This is a breakout room already");
+        return handlers.joinBreakout(this, roomId, created);
+      },
+      away: (isAway) => this.setAway(isAway),
+      sendState: () => this.sendState(),
+    });
     this.keys = new GroupKeys({
       userId,
       send: (contactId, index, key) =>
@@ -264,6 +287,7 @@ export class GroupCall extends EventEmitter {
   }
 
   private applyQuality(userId: string, source: VideoSource): void {
+    if (this.isAway) return this.room?.setQuality(userId, source, "off");
     const isPinned = this.pinnedNow?.userId === userId && this.pinnedNow.source === source;
     const quality = this.qualities.get(JSON.stringify([userId, source])) ?? "high";
     this.room?.setQuality(userId, source, isPinned ? "high" : quality);
@@ -349,7 +373,7 @@ export class GroupCall extends EventEmitter {
 
   /** Whether `startRecording()` works for the user. Hosts always can. */
   get mayRecord(): boolean {
-    return this.canHost || !this.recordingForbidden;
+    return this.canHost || !(this.main ?? this).recordingForbidden;
   }
 
   /**
@@ -412,18 +436,22 @@ export class GroupCall extends EventEmitter {
     let isLocked = false;
     let isForbidden = false;
     let waiting: unknown;
+    let breakouts: unknown;
     try {
-      const parsed = JSON.parse(note) as { isLocked?: unknown; waiting?: unknown; isRecordingForbidden?: unknown } | null;
+      const parsed = JSON.parse(note) as { isLocked?: unknown; waiting?: unknown; isRecordingForbidden?: unknown; breakouts?: unknown } | null;
       isLocked = parsed?.isLocked === true;
       isForbidden = parsed?.isRecordingForbidden === true;
       waiting = parsed?.waiting;
+      breakouts = parsed?.breakouts;
     } catch {
       // Nothing that this version knows
     }
+    if (this.main) return; // Everything is saved with the main call
+    this.breakouts.noted(breakouts);
     if (this.canHost) this.guestsWait(waiting);
     if (isForbidden !== this.recordingForbidden) {
       this.recordingForbidden = isForbidden;
-      if (!this.mayRecord) this.recording?.finish("forbidden");
+      for (const call of [this, this.breakouts.current]) if (call && !call.mayRecord) call.recording?.finish("forbidden");
       this.emit("recording-allowed", !isForbidden);
     }
     if (isLocked === this.locked) return;
@@ -520,6 +548,7 @@ export class GroupCall extends EventEmitter {
 
   private tellState(): void {
     if (this.isOver()) return;
+    for (const message of this.breakouts.messages()) this.tell(message);
     if (this.hasState) this.tell({ type: "hand", raisedAt: this.hands.get(this.userId) ?? null });
     if (this.hasRecorded) this.tell({ type: "recording", isOn: this.recorders.has(this.userId) });
     for (const message of [...this.polls.messages(), ...this.questions.messages(), ...this.captions.messages()]) this.tell(message);
@@ -557,6 +586,8 @@ export class GroupCall extends EventEmitter {
       case "poll":
       case "votes":
         return this.polls.told(contactId, message);
+      case "announcement":
+        return this.breakouts.told(contactId, message);
       case "caption":
       case "captions-wanted":
         return this.captions.told(contactId, message);
@@ -570,6 +601,31 @@ export class GroupCall extends EventEmitter {
     this.finish("left");
   }
 
+  /** The user goes to a breakout room, or comes back. */
+  private async setAway(isAway: boolean): Promise<void> {
+    if (this.isAway === isAway || !this.room || !this.sendTrack) return;
+    this.isAway = isAway;
+    for (const [id, media] of this.present) {
+      const person = this.people.get(id);
+      if (person && media) this.show(person, media);
+      for (const source of ["camera", "screen"] as const) this.applyQuality(id, source);
+    }
+    if (!isAway) return this.local.attach(this.sendTrack);
+    // Otherwise what the user says in the room would be in the main call too
+    this.captions.stop();
+    this.recording?.finish("stopped");
+    await Promise.all([this.local.detach(this.sendTrack), this.screen.stop()]);
+  }
+
+  /**
+   * Who may be in a breakout room of this call. Guests are known to `others`.
+   *
+   * @internal
+   */
+  get membersNow(): string[] {
+    return [...this.members];
+  }
+
   /**
    * Tell a member that there is a call.
    *
@@ -581,9 +637,10 @@ export class GroupCall extends EventEmitter {
   }
 
   /** @internal */
-  async start(server: MediaServer, access: RoomAccess & { isHost?: boolean }, configuration: RTCConfiguration): Promise<void> {
+  async start(server: MediaServer, access: RoomAccess & { isHost?: boolean; serverTime?: number }, configuration: RTCConfiguration): Promise<void> {
     const { iceServers = [], iceTransportPolicy } = configuration;
     this.canHost = access.isHost ?? false;
+    if (access.serverTime !== undefined) this.clockDifference = Date.now() - access.serverTime;
     const room = await server.join({
       url: access.url,
       token: access.token,
@@ -630,6 +687,7 @@ export class GroupCall extends EventEmitter {
     await this.keys.start();
     if (this.isOver()) return;
     const send: SendTrack = (source, track) => room.setTrack(source, track);
+    this.sendTrack = send;
     this.screen.attach(send);
     this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
     this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
@@ -703,10 +761,11 @@ export class GroupCall extends EventEmitter {
     const present = [...this.present.keys()].filter((id) => id !== this.userId);
     const allowed = present.filter((id) => members.has(id) || this.others.get(id));
     const isMember = (id: string) => (this.isGuest ? this.others.get(id)?.isGuest === false : members.has(id));
-    this.others.resolve(present.filter((id) => !allowed.includes(id)), allowed.filter(isMember));
+    // In a breakout room, the main call does this
+    if (!this.main) this.others.resolve(present.filter((id) => !allowed.includes(id)), allowed.filter(isMember));
     // Guests do not know the group, so tell them who is not in it anymore
     const gone = [...this.people.keys()].filter((id) => before.has(id) && !members.has(id));
-    if (gone.length > 0) this.introduce(this.others.guests.map(({ userId }) => userId), [], gone);
+    if (gone.length > 0 && !this.main) this.introduce(this.others.guests.map(({ userId }) => userId), [], gone);
     let hasChanged = false;
     for (const id of [...this.people.keys()]) {
       if (allowed.includes(id)) continue;
@@ -731,6 +790,7 @@ export class GroupCall extends EventEmitter {
     }
     // Not awaited: it can take seconds, and handles changes in the meantime itself
     this.keys.update(allowed).catch((error) => logger.error("Could not change the key of a group call", error));
+    this.breakouts.current?.check(); // Someone could have been removed, or got known
     if (!hasChanged) return;
     this.emit("participants");
     this.checkPin();
@@ -766,8 +826,9 @@ export class GroupCall extends EventEmitter {
     }
   }
 
-  private show(person: Participant, { state, tracks }: RemoteMedia, tell = true): void {
+  private show(person: Participant, { state, tracks: all }: RemoteMedia, tell = true): void {
     person.media = { ...state };
+    const tracks: RemoteMedia["tracks"] = this.isAway ? {} : all;
     const { microphone, camera, screen } = person.streams;
     setTracks(microphone, [tracks.microphone]);
     setTracks(camera, [tracks.camera]);
@@ -815,9 +876,12 @@ export class GroupCall extends EventEmitter {
     clearInterval(this.timer);
     clearInterval(this.repeating);
     this.keys.stop();
-    this.others.stop();
+    if (!this.main) this.others.stop();
+    this.breakouts.end();
     this.captions.end();
-    this.local.stop();
+    // From a breakout room, the devices go back to the main call
+    if (!this.main) this.local.stop();
+    else if (this.sendTrack) void this.local.detach(this.sendTrack).catch(() => {});
     this.screen.end();
     this.people.clear();
     this.present.clear();

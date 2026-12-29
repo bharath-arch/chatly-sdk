@@ -166,6 +166,7 @@ await server.checkGroupCall(groupId);
 - Someone who is not a member gets the same answer as for a group that does not exist.
 - [Hosts](./calls.md#hosts) are asked about with `isCallHost` for every action, so a change counts at once. Whether a call is locked, and who was removed from it, is saved in LiveKit's metadata of the room until the call is over. Everyone in the call can read that.
 - Someone who was removed can come back with a token that they got less than a minute before. They are put out again within 30 seconds.
+- [Breakout rooms](./calls.md#breakout-rooms) are rooms of their own in LiveKit, with random names. Who belongs where is saved in the metadata of the main room. When someone is moved or the time is over, their app leaves by itself; if it does not, the server puts them out within 30 seconds.
 - A user can ask 30 times at once, and then every 2 seconds.
 - LiveKit sees who is in a call and when, how much they send, and their IP addresses. The name of a room contains the group ID.
 

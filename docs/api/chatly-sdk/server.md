@@ -1465,6 +1465,7 @@ type GroupCallControl =
   type: "mute";
   userId?: string;
   source: CallSource;
+  roomId?: string;
 }
   | {
   type: "remove";
@@ -1483,6 +1484,19 @@ type GroupCallControl =
   userId: string;
 }
   | {
+  type: "open-breakouts";
+  rooms: object[];
+}
+  | {
+  type: "move";
+  userId: string;
+  roomId: string | null;
+}
+  | {
+  type: "close-breakouts";
+  delay: number;
+}
+  | {
   type: "end";
 };
 ```
@@ -1498,10 +1512,11 @@ What a host can do.
   type: "mute";
   userId?: string;
   source: CallSource;
+  roomId?: string;
 }
 ```
 
-Without `userId`: everyone who is not a host
+With `roomId`, in a breakout room
 
 ***
 
@@ -1554,6 +1569,46 @@ Whether those who are not hosts may record. Clients obey, but the server cannot 
 ```
 
 Let someone in who asked with a link, or not. Then they cannot ask again in this call
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "open-breakouts";
+  rooms: object[];
+}
+```
+
+Split the call
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "move";
+  userId: string;
+  roomId: string | null;
+}
+```
+
+Into a breakout room, or `null` for none
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "close-breakouts";
+  delay: number;
+}
+```
+
+Everyone comes back after `delay` ms
 
 ***
 
@@ -1648,6 +1703,11 @@ type GroupCallRequest =
   groupId: string;
 }
   | {
+  action: "join-breakout";
+  groupId: string;
+  roomId: string;
+}
+  | {
   action: "control-group-call";
   groupId: string;
   control: GroupCallControl;
@@ -1694,6 +1754,20 @@ type GroupCallRequest =
   groupId: string;
 }
 ```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  action: "join-breakout";
+  groupId: string;
+  roomId: string;
+}
+```
+
+Also for guests
 
 ***
 

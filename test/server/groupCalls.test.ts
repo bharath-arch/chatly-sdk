@@ -59,7 +59,7 @@ describe('the call of a group', () => {
   it('can be joined by its members only', async () => {
     const { connect } = await setUp();
     const [alice, carol] = [await connect('alice'), await connect('carol')];
-    expect(await alice.join('family')).toEqual({ url: 'wss://media.example.com', token: 'alice in chatly:family', isHost: false });
+    expect(await alice.join('family')).toEqual({ url: 'wss://media.example.com', token: 'alice in chatly:family', isHost: false, serverTime: expect.any(Number) });
     const refused = { details: { code: 'forbidden' } };
     await expect(carol.join('family')).rejects.toMatchObject(refused);
     await expect(carol.participants('family')).rejects.toMatchObject(refused);
@@ -198,6 +198,34 @@ describe('a host of a call', () => {
     expect(isForbidden()).toBe(false);
   });
 
+  it('can only split a call in ways that make sense', async () => {
+    const { alice, rooms } = await withHost();
+    const open = (value: unknown) => alice.control('family', { type: 'open-breakouts', rooms: value } as never);
+    const room = { name: 'Red', userIds: ['bob'] };
+    for (const bad of [
+      undefined, [], 'x', [null], [{ name: '', userIds: [] }], [{ name: 'x'.repeat(81), userIds: [] }], [{ name: 'Red' }], [{ name: 'Red', userIds: [5] }],
+      [room, { name: 'Blue', userIds: ['bob'] }], // He cannot be in two
+      Array(51).fill({ name: 'Red', userIds: [] }), [{ name: 'Red', userIds: Array.from({ length: 501 }, (_, i) => `u${i}`) }],
+    ]) await expect(open(bad)).rejects.toMatchObject({ details: { code: 'invalid' } });
+    for (const delay of [-1, 3600_001, '5', undefined]) await expect(alice.control('family', { type: 'close-breakouts', delay } as never)).rejects.toMatchObject({ details: { code: 'invalid' } });
+    expect(rooms.notes.size).toBe(0);
+    await open([room]);
+    const { breakouts } = JSON.parse(rooms.notes.get('chatly:family')!);
+    expect(breakouts).toEqual({ rooms: [{ ...room, id: expect.stringMatching(/^[\w-]{36}$/) }] });
+    await expect(alice.control('family', { type: 'mute', source: 'microphone', roomId: 'other' })).rejects.toThrow('no such room');
+  });
+
+  it('gives access to a breakout room only to those who belong there', async () => {
+    const { alice, bob, connect, rooms } = await withHost();
+    await alice.control('family', { type: 'open-breakouts', rooms: [{ name: 'Red', userIds: ['bob', 'stranger'] }] });
+    const { id } = (JSON.parse(rooms.notes.get('chatly:family')!) as { breakouts: { rooms: [{ id: string }] } }).breakouts.rooms[0];
+    expect(await bob.joinBreakout('family', id)).toEqual({ url: 'wss://media.example.com', token: `bob in chatly-breakout:${id}` });
+    await alice.joinBreakout('family', id);
+    for (const name of ['carol', 'stranger']) await expect((await connect(name)).joinBreakout('family', id)).rejects.toMatchObject(forbidden);
+    await alice.control('family', { type: 'remove', userId: 'bob' });
+    await expect(bob.joinBreakout('family', id)).rejects.toMatchObject(forbidden);
+  });
+
   it('does not undo what another host does at the same time', async () => {
     const { alice, rooms, connect } = await withHost();
     const hannah = await connect('hannah');
@@ -245,7 +273,7 @@ describe('guests', () => {
     await expect(alice.control('family', { type: 'admit', userId: 'stranger' })).rejects.toThrow('not waiting');
     await alice.control('family', { type: 'admit', userId: 'gina' });
     expect(await gina.knock(link.id, 'Gina')).toEqual({
-      status: 'admitted', groupId: 'family', introducerId: 'alice', url: 'wss://media.example.com', token: 'gina in chatly:family',
+      status: 'admitted', groupId: 'family', introducerId: 'alice', url: 'wss://media.example.com', token: 'gina in chatly:family', serverTime: expect.any(Number),
     });
     rooms.enter('chatly:family', 'bob'); // The host left
     expect(await gina.knock(link.id, 'Gina')).toMatchObject({ introducerId: 'bob' });
