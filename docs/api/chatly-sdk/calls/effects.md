@@ -86,7 +86,7 @@ The device was turned off. It can be started again afterwards.
 
 ###### Implementation of
 
-[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-2)
+[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-3)
 
 #### Properties
 
@@ -179,7 +179,7 @@ The device was turned off. It can be started again afterwards.
 
 ###### Implementation of
 
-[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-2)
+[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-3)
 
 #### Properties
 

@@ -69,7 +69,7 @@ What stays visible:
 - **The chat server** sees who exchanges system messages with whom, and when. It can guess from this that they are calling.
 - **A TURN or media server** sees the IP addresses of the participants, when they are in a call, and how much they send. That can reveal who is speaking.
 - **The other person in a 1:1 call** sees the user's IP address, unless all media goes through TURN (`relayOnly`).
-- **Participants** can record a call. Nothing can prevent that.
+- **Participants** can record a call. Nothing can prevent that. Chatly tells everyone when its own recording runs, and a host can forbid it, but changed software or a screen recorder ignores both.
 
 Group calls go through a media server, which gets no keys. What it can still do:
 

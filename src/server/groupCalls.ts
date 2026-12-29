@@ -38,6 +38,8 @@ export type GroupCallControl =
   | { type: "remove"; userId: string }
   /** While it is locked, only hosts can join */
   | { type: "lock"; isLocked: boolean }
+  /** Whether those who are not hosts may record. Clients obey, but the server cannot check it */
+  | { type: "recording"; isAllowed: boolean }
   /** Let someone in who asked with a link, or not. Then they cannot ask again in this call */
   | { type: "admit" | "refuse"; userId: string }
   /** For everyone */
@@ -45,7 +47,7 @@ export type GroupCallControl =
 
 export function parseGroupCallControl(value: unknown, isId: (id: unknown) => id is string): GroupCallControl | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { type, userId, source, isLocked } = value as Record<string, unknown>;
+  const { type, userId, source, isLocked, isAllowed } = value as Record<string, unknown>;
   switch (type) {
     case "mute":
       if (source !== "microphone" && source !== "camera" && source !== "screen") return undefined;
@@ -57,6 +59,8 @@ export function parseGroupCallControl(value: unknown, isId: (id: unknown) => id 
       return isId(userId) ? { type, userId } : undefined;
     case "lock":
       return typeof isLocked === "boolean" ? { type, isLocked } : undefined;
+    case "recording":
+      return typeof isAllowed === "boolean" ? { type, isAllowed } : undefined;
     case "end":
       return { type };
     default:
@@ -67,6 +71,7 @@ export function parseGroupCallControl(value: unknown, isId: (id: unknown) => id 
 /** Kept with the room, so that all servers of a cluster know it, and it ends with the call. */
 interface Note {
   isLocked: boolean;
+  isRecordingForbidden: boolean;
   /** Those whom a host removed, or did not let in */
   removed: string[];
   /** Those who ask to come in */
@@ -87,11 +92,14 @@ export type KnockAnswer =
 
 function parseNote(text: string | undefined): Note {
   try {
-    const { isLocked, removed, waiting, admitted } = JSON.parse(text ?? "{}") as Partial<Note>;
+    const { isLocked, isRecordingForbidden, removed, waiting, admitted } = JSON.parse(text ?? "{}") as Partial<Note>;
     const list = <Item>(items: Item[] | undefined) => (Array.isArray(items) ? items : []);
-    return { isLocked: isLocked === true, removed: list(removed), waiting: list(waiting), admitted: list(admitted) };
+    return {
+      isLocked: isLocked === true, isRecordingForbidden: isRecordingForbidden === true,
+      removed: list(removed), waiting: list(waiting), admitted: list(admitted),
+    };
   } catch {
-    return { isLocked: false, removed: [], waiting: [], admitted: [] };
+    return { isLocked: false, isRecordingForbidden: false, removed: [], waiting: [], admitted: [] };
   }
 }
 
@@ -288,6 +296,8 @@ export class GroupCallService {
       }
       case "lock":
         return this.changeNote(room, (note) => ({ ...note, isLocked: control.isLocked }));
+      case "recording":
+        return this.changeNote(room, (note) => ({ ...note, isRecordingForbidden: !control.isAllowed }));
       case "end":
         return this.rooms.close(room);
     }

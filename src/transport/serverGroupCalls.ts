@@ -7,6 +7,7 @@ export type GroupCallControl =
   | { type: "mute"; userId?: string; source: "microphone" | "camera" | "screen" }
   | { type: "remove"; userId: string }
   | { type: "lock"; isLocked: boolean }
+  | { type: "recording"; isAllowed: boolean }
   | { type: "admit" | "refuse"; userId: string }
   | { type: "end" };
 
@@ -37,7 +38,7 @@ export interface GroupCallDirectory {
   revokeLink(groupId: string, linkId: string): Promise<void>;
   /** Ask to come in. `CallManager.joinWithLink()` does it, and repeats it. */
   knock(linkId: string, name: string): Promise<GroupCallKnock>;
-  /** Mute, remove, lock, admit, refuse or end. Rejects if the user is not a host. */
+  /** Mute, remove, lock, admit, refuse, allow recording or end. Rejects if the user is not a host. */
   control(groupId: string, control: GroupCallControl): Promise<void>;
   /** Who is in the call of a group. Empty if there is none. */
   participants(groupId: string): Promise<string[]>;

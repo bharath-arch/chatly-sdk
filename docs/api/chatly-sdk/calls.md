@@ -396,6 +396,8 @@ Events:
   it on again
 - `waiting` when `waitingGuests` changed
 - `locked` with whether the call is locked now
+- `recording` when someone started or stopped recording, see `recordedBy`
+- `recording-allowed` with whether hosts allow it now
 - `connection` with the user's own `ConnectionQuality`
 - `pin` when `pinned` changed, also because they left or stopped
 - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
@@ -546,6 +548,39 @@ Those who ask to come in, the first one first. Empty if the user is not a host.
 ###### Returns
 
 readonly [`WaitingGuest`](#waitingguest)[]
+
+<a id="mayrecord"></a>
+
+##### mayRecord
+
+###### Get Signature
+
+```ts
+get mayRecord(): boolean;
+```
+
+Whether `startRecording()` works for the user. Hosts always can.
+
+###### Returns
+
+`boolean`
+
+<a id="recordedby"></a>
+
+##### recordedBy
+
+###### Get Signature
+
+```ts
+get recordedBy(): string[];
+```
+
+The user IDs of those who record the call, also the user. **Show it to the user** as long as
+it is not empty. Someone with other software can record without being listed here.
+
+###### Returns
+
+`string`[]
 
 <a id="raisedhands"></a>
 
@@ -728,6 +763,47 @@ Let nobody else in, except hosts. Or open the call again, with `false`.
 ###### Returns
 
 `Promise`\<`void`\>
+
+<a id="allowrecording"></a>
+
+##### allowRecording()
+
+```ts
+allowRecording(isAllowed): Promise<void>;
+```
+
+Whether everyone may record, or only hosts. Recordings of others that run are stopped.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `isAllowed` | `boolean` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="startrecording"></a>
+
+##### startRecording()
+
+```ts
+startRecording(options): Promise<Recording>;
+```
+
+Record the call on this device: everyone's sound, cameras and a shared screen, as one video.
+The others are told before it starts. Call it after a click, or the browser refuses.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | [`RecordingOptions`](#recordingoptions) |
+
+###### Returns
+
+`Promise`\<[`Recording`](#recording)\>
 
 <a id="endforeveryone"></a>
 
@@ -1316,6 +1392,186 @@ take it back. If only hosts should, show the button to them only.
 
 ***
 
+<a id="recording"></a>
+
+### Recording
+
+A recording that runs. Made by `GroupCall.startRecording()`.
+
+#### Accessors
+
+<a id="mimetype"></a>
+
+##### mimeType
+
+###### Get Signature
+
+```ts
+get mimeType(): string;
+```
+
+For the file. A `.webm` file, or `.mp4` in browsers that cannot make one.
+
+###### Returns
+
+`string`
+
+<a id="isrunning"></a>
+
+##### isRunning
+
+###### Get Signature
+
+```ts
+get isRunning(): boolean;
+```
+
+###### Returns
+
+`boolean`
+
+#### Methods
+
+<a id="stop-1"></a>
+
+##### stop()
+
+```ts
+stop(): Promise<RecordingEnd>;
+```
+
+Resolves once everything is written.
+
+###### Returns
+
+`Promise`\<[`RecordingEnd`](#recordingend)\>
+
+#### Properties
+
+| Property | Modifier | Type | Description |
+| ------ | ------ | ------ | ------ |
+| <a id="startedat"></a> `startedAt` | `readonly` | `number` | - |
+| <a id="finished"></a> `finished` | `readonly` | `Promise`\<[`RecordingEnd`](#recordingend)\> | Resolves once everything is written, however it ended. Never rejects |
+
+***
+
+<a id="recordingfile"></a>
+
+### RecordingFile
+
+A file in the private storage that the browser keeps for the page, so that a long recording
+does not fill the memory. **Not encrypted**: whoever can use the browser profile can read it,
+so remove it once it is saved elsewhere.
+
+#### Implements
+
+- [`RecordingTarget`](#recordingtarget)
+
+#### Methods
+
+<a id="create-1"></a>
+
+##### create()
+
+```ts
+static create(): Promise<RecordingFile>;
+```
+
+###### Returns
+
+`Promise`\<[`RecordingFile`](#recordingfile)\>
+
+<a id="removeall"></a>
+
+##### removeAll()
+
+```ts
+static removeAll(): Promise<void>;
+```
+
+Remove what was left over, for example because the page was closed. Not while one runs.
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="write-1"></a>
+
+##### write()
+
+```ts
+write(piece): Promise<void>;
+```
+
+The next piece. The one after it comes when this is done
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `piece` | `Blob` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`RecordingTarget`](#recordingtarget).[`write`](#write)
+
+<a id="close-3"></a>
+
+##### close()
+
+```ts
+close(): Promise<void>;
+```
+
+There is no more. Also called if the recording failed
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`RecordingTarget`](#recordingtarget).[`close`](#close-2)
+
+<a id="file"></a>
+
+##### file()
+
+```ts
+file(name, mimeType): Promise<File>;
+```
+
+The recording, once it is over. It is not loaded into the memory.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `name` | `string` |
+| `mimeType` | `string` |
+
+###### Returns
+
+`Promise`\<`File`\>
+
+<a id="remove-1"></a>
+
+##### remove()
+
+```ts
+remove(): Promise<void>;
+```
+
+###### Returns
+
+`Promise`\<`void`\>
+
+***
+
 <a id="screenshare"></a>
 
 ### ScreenShare
@@ -1424,7 +1680,7 @@ Ask the user what to share. Browsers allow this only right after a click. Throws
 
 `Promise`\<`void`\>
 
-<a id="stop-1"></a>
+<a id="stop-2"></a>
 
 ##### stop()
 
@@ -1589,6 +1845,8 @@ Someone with a link who asks to come in.
 <a id="pin"></a>
 
 ### Pin
+
+Something to show large, whoever speaks.
 
 #### Properties
 
@@ -2104,6 +2362,82 @@ leave(): Promise<void>;
 
 ***
 
+<a id="recordingoptions"></a>
+
+### RecordingOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-to"></a> `to` | [`RecordingTarget`](#recordingtarget) | Where to write it, for example a `RecordingFile` |
+| <a id="property-video-2"></a> `video?` | `boolean` | `false` records only the sound. Default: true |
+| <a id="property-nameof"></a> `nameOf?` | (`userId`) => `string` \| `undefined` | What to write below someone's picture. Default: the name of guests, and nothing for others |
+
+***
+
+<a id="recordingend"></a>
+
+### RecordingEnd
+
+- `stopped`: with `stop()`
+- `forbidden`: a host does not allow it anymore
+- `call-ended`: the call ended, or the user left
+- `failed`: see `error`. What was written until then can usually be played
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-reason"></a> `reason` | `"failed"` \| `"stopped"` \| `"forbidden"` \| `"call-ended"` |
+| <a id="property-error"></a> `error?` | `Error` |
+
+***
+
+<a id="recordingtarget"></a>
+
+### RecordingTarget
+
+Where a recording goes, piece by piece. A `FileSystemWritableFileStream` is one.
+
+#### Methods
+
+<a id="write"></a>
+
+##### write()
+
+```ts
+write(piece): unknown;
+```
+
+The next piece. The one after it comes when this is done
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `piece` | `Blob` |
+
+###### Returns
+
+`unknown`
+
+<a id="close-2"></a>
+
+##### close()?
+
+```ts
+close?(): unknown;
+```
+
+There is no more. Also called if the recording failed
+
+###### Returns
+
+`unknown`
+
+***
+
 <a id="screenshareoptions"></a>
 
 ### ScreenShareOptions
@@ -2150,7 +2484,7 @@ that was returned before is not used anymore. The processor must not stop `track
 
 `Promise`\<`MediaStreamTrack`\>
 
-<a id="stop-2"></a>
+<a id="stop-3"></a>
 
 ##### stop()
 

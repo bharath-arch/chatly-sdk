@@ -4753,7 +4753,7 @@ Ask to come in. `CallManager.joinWithLink()` does it, and repeats it.
 control(groupId, control): Promise<void>;
 ```
 
-Mute, remove, lock, admit, refuse or end. Rejects if the user is not a host.
+Mute, remove, lock, admit, refuse, allow recording or end. Rejects if the user is not a host.
 
 ###### Parameters
 
@@ -4903,6 +4903,10 @@ type GroupCallControl =
   isLocked: boolean;
 }
   | {
+  type: "recording";
+  isAllowed: boolean;
+}
+  | {
   type: "admit" | "refuse";
   userId: string;
 }
@@ -4946,6 +4950,17 @@ Without `userId`: everyone who is not a host
 {
   type: "lock";
   isLocked: boolean;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "recording";
+  isAllowed: boolean;
 }
 ```
 

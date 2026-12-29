@@ -3,7 +3,7 @@ import type { GroupCallControl } from "../index.js";
 import { CallPeople, MAX_PEOPLE_AT_ONCE } from "./callPeople.js";
 import type { CallPerson } from "./callPeople.js";
 import { base64ToBytes, bytesToBase64 } from "../crypto/utils.js";
-import { ValidationError } from "../utils/errors.js";
+import { SessionError, ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
 import type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
@@ -24,6 +24,8 @@ import type {
   VideoQuality,
   VideoSource,
 } from "./mediaServer.js";
+import { Recording } from "./recording.js";
+import type { RecordingOptions } from "./recording.js";
 import { ScreenShare } from "./screenShare.js";
 import type { CallSignal } from "./signals.js";
 
@@ -64,7 +66,6 @@ export interface Reaction {
   emoji: string;
 }
 
-/** Something to show large, whoever speaks. */
 /** Someone with a link who asks to come in. */
 export interface WaitingGuest {
   userId: string;
@@ -72,6 +73,7 @@ export interface WaitingGuest {
   name: string;
 }
 
+/** Something to show large, whoever speaks. */
 export interface Pin {
   userId: string;
   source: VideoSource;
@@ -126,6 +128,8 @@ const MAX_REACTIONS = 20;
  *   it on again
  * - `waiting` when `waitingGuests` changed
  * - `locked` with whether the call is locked now
+ * - `recording` when someone started or stopped recording, see `recordedBy`
+ * - `recording-allowed` with whether hosts allow it now
  * - `connection` with the user's own `ConnectionQuality`
  * - `pin` when `pinned` changed, also because they left or stopped
  * - `unreachable` with a user ID and an error, when someone cannot hear the user. With an
@@ -160,6 +164,11 @@ export class GroupCall extends EventEmitter {
   private timer: ReturnType<typeof setInterval> | undefined;
   /** Whether there is something that the others must know. A lowered hand can get lost too */
   private hasState = false;
+  private hasRecorded = false;
+  /** The user IDs of those who record, also the user */
+  private readonly recorders = new Set<string>();
+  private recording: Recording | undefined;
+  private recordingForbidden = false;
   private repeats = 0;
   private repeating: ReturnType<typeof setInterval> | undefined;
 
@@ -330,6 +339,60 @@ export class GroupCall extends EventEmitter {
     return this.handlers.control({ type: "lock", isLocked });
   }
 
+  /** Whether everyone may record, or only hosts. Recordings of others that run are stopped. */
+  allowRecording(isAllowed: boolean): Promise<void> {
+    return this.handlers.control({ type: "recording", isAllowed });
+  }
+
+  /** Whether `startRecording()` works for the user. Hosts always can. */
+  get mayRecord(): boolean {
+    return this.canHost || !this.recordingForbidden;
+  }
+
+  /**
+   * The user IDs of those who record the call, also the user. **Show it to the user** as long as
+   * it is not empty. Someone with other software can record without being listed here.
+   */
+  get recordedBy(): string[] {
+    return [...this.recorders];
+  }
+
+  /**
+   * Record the call on this device: everyone's sound, cameras and a shared screen, as one video.
+   * The others are told before it starts. Call it after a click, or the browser refuses.
+   */
+  async startRecording(options: RecordingOptions): Promise<Recording> {
+    if (!this.room || this.isOver()) throw new SessionError("Only a call that is connected can be recorded");
+    if (!this.mayRecord) throw new SessionError("A host does not allow recording this call");
+    if (this.recording) throw new SessionError("This call is already recorded");
+    const recording = new Recording(this, this.userId, options);
+    this.recording = recording;
+    void recording.finished.then(() => {
+      this.recording = undefined;
+      this.setRecording(false);
+    });
+    try {
+      this.setRecording(true);
+      // Not only on its way: nothing is recorded if it cannot be sent
+      await this.data.send({ type: "recording", isOn: true });
+      await recording.start();
+    } catch (error) {
+      recording.finish("failed", error as Error);
+      throw error;
+    }
+    if (!recording.isRunning) throw new SessionError("The recording was stopped before it started");
+    return recording;
+  }
+
+  private setRecording(isOn: boolean): void {
+    if (this.isOver() || this.recorders.has(this.userId) === isOn) return;
+    if (isOn) this.recorders.add(this.userId);
+    else this.recorders.delete(this.userId);
+    this.hasRecorded = true;
+    this.emit("recording");
+    this.sendState();
+  }
+
   endForEveryone(): Promise<void> {
     return this.handlers.control({ type: "end" });
   }
@@ -344,15 +407,22 @@ export class GroupCall extends EventEmitter {
 
   private noted(note: string): void {
     let isLocked = false;
+    let isForbidden = false;
     let waiting: unknown;
     try {
-      const parsed = JSON.parse(note) as { isLocked?: unknown; waiting?: unknown } | null;
+      const parsed = JSON.parse(note) as { isLocked?: unknown; waiting?: unknown; isRecordingForbidden?: unknown } | null;
       isLocked = parsed?.isLocked === true;
+      isForbidden = parsed?.isRecordingForbidden === true;
       waiting = parsed?.waiting;
     } catch {
       // Nothing that this version knows
     }
     if (this.canHost) this.guestsWait(waiting);
+    if (isForbidden !== this.recordingForbidden) {
+      this.recordingForbidden = isForbidden;
+      if (!this.mayRecord) this.recording?.finish("forbidden");
+      this.emit("recording-allowed", !isForbidden);
+    }
     if (isLocked === this.locked) return;
     this.locked = isLocked;
     this.emit("locked", isLocked);
@@ -448,6 +518,7 @@ export class GroupCall extends EventEmitter {
   private tellState(): void {
     if (this.isOver()) return;
     if (this.hasState) this.tell({ type: "hand", raisedAt: this.hands.get(this.userId) ?? null });
+    if (this.hasRecorded) this.tell({ type: "recording", isOn: this.recorders.has(this.userId) });
     for (const message of [...this.polls.messages(), ...this.questions.messages()]) this.tell(message);
   }
 
@@ -466,6 +537,12 @@ export class GroupCall extends EventEmitter {
         this.emit("hands");
         return;
       }
+      case "recording":
+        if (this.recorders.has(contactId) === message.isOn) return;
+        if (message.isOn) this.recorders.add(contactId);
+        else this.recorders.delete(contactId);
+        this.emit("recording");
+        return;
       case "reaction": {
         const now = Date.now();
         const recent = (this.reactions.get(contactId) ?? []).filter((at) => now - at < 5_000);
@@ -631,6 +708,7 @@ export class GroupCall extends EventEmitter {
       this.reactions.delete(id);
       this.data.forget(id);
       if (this.hands.delete(id)) this.emit("hands");
+      if (this.recorders.delete(id)) this.emit("recording");
       hasChanged = true;
     }
     for (const id of allowed) {
@@ -726,6 +804,7 @@ export class GroupCall extends EventEmitter {
     if (this.isOver()) return;
     this.current = "ended";
     this.reason = reason;
+    this.recording?.finish("call-ended"); // First, while there is something to record
     clearInterval(this.timer);
     clearInterval(this.repeating);
     this.keys.stop();
