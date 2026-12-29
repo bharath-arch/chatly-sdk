@@ -63,9 +63,8 @@ async function workerFrom(url, keyByte) {
 async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
   const worker = await workerFrom(receiveUrl, 1);
   // Not for LiveKit's worker, which does not know how to block
-  GuardedPeerConnection.worker = worker;
   const Connection = receiveUrl === '/chatly.js' ? GuardedPeerConnection : RTCPeerConnection;
-  const [from, to] = [new RTCPeerConnection(), new Connection()];
+  const [from, to] = [new RTCPeerConnection(), new Connection({ guardWorker: worker })];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const sender = from.addTrack(await tone());
@@ -92,8 +91,7 @@ async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
 /** Sends unencrypted media, while the encryption is connected late. Returns what got through */
 async function early(isGuarded, configuration = {}) {
   const worker = await workerFrom('/chatly.js', 1);
-  GuardedPeerConnection.worker = worker;
-  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)(configuration)];
+  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)({ ...configuration, guardWorker: worker })];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const elements = {};
@@ -321,6 +319,11 @@ async function checkRoom(name, open) {
   await a.evaluate(() => Promise.all([room.setTrack('screen', picture()), room.setTrack('camera', null)]));
   await until(b, 'people.alice.state.screen && !people.alice.state.camera');
   equal(await b.evaluate(() => sees('alice', 'screen', 10)), true, 'the screen is seen');
+  // Off and on again
+  await a.evaluate(async () => { await room.setTrack('microphone', null); await room.setTrack('camera', picture()); await room.setTrack('microphone', mic); });
+  await until(b, 'people.alice.state.camera && people.alice.state.microphone');
+  equal(await b.evaluate(() => sees('alice', 'camera', 10)), true, 'the camera is seen again');
+  equal(await b.evaluate(() => hears('alice', 3)), true, 'heard again');
 
   const again = await open();
   await join(again, 'alice', 1);

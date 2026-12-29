@@ -38,7 +38,7 @@ import type {
   VideoQuality,
   VideoSource,
 } from "../mediaServer.js";
-import { GuardedPeerConnection } from "./guardedPeerConnection.js";
+import type { GuardedConfiguration } from "./guardedPeerConnection.js";
 import workerCode from "./worker.js?inline";
 
 const SOURCES: Record<MediaSource, Track.Source> = {
@@ -114,7 +114,6 @@ class LiveKitRoom implements MediaRoom {
     private readonly options: JoinRoomOptions
   ) {
     const { handlers } = options;
-    GuardedPeerConnection.worker = worker;
     this.room = new Room({
       encryption: { keyProvider: this.keys, worker },
       adaptiveStream: false,
@@ -159,7 +158,8 @@ class LiveKitRoom implements MediaRoom {
         rtcConfig: {
           ...(iceServers.length > 0 && { iceServers }),
           iceTransportPolicy: relayOnly ? "relay" : "all",
-        },
+          guardWorker: this.worker,
+        } as GuardedConfiguration,
       });
     } catch (error) {
       this.isOver = true;
