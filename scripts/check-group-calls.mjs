@@ -178,19 +178,36 @@ Object.assign(window, {
   },
   /** The people of whom a picture and sound arrives */
   async received(seconds) {
+    window.missing = [];
     const arrived = await Promise.all(call.participants.map(async ({ userId, streams }) => {
-      const { mediaStreamTrack, receiver } = call.room.room.remoteParticipants.get(userId).getTrackPublication('microphone').track;
-      const element = play(mediaStreamTrack);
+      const participant = call.room.room.remoteParticipants.get(userId);
+      const [sound, camera] = ['microphone', 'camera'].map((source) => participant.getTrackPublication(source));
+      const element = play(sound.track.mediaStreamTrack);
       const video = play(streams.camera.getVideoTracks()[0]);
-      const before = await energy(receiver);
+      const before = await energy(sound.track.receiver);
       const start = video.currentTime;
+      const frames = async () => [...(await camera.track.receiver.getStats()).values()].filter(({ type }) => type === 'inbound-rtp')
+        .map(({ packetsReceived, framesReceived, framesDecoded, keyFramesDecoded }) => ({ packetsReceived, framesReceived, framesDecoded, keyFramesDecoded }))[0];
+      const framesBefore = await frames();
       await wait(seconds * 1000);
       element.remove();
       video.remove();
-      return (await energy(receiver)) - before > 0.001 && video.videoWidth > 0 && video.currentTime > start ? userId : '';
+      const heardNow = (await energy(sound.track.receiver)) - before;
+      if (heardNow > 0.001 && video.videoWidth > 0 && video.currentTime > start) return userId;
+      window.missing.push({
+        energy: heardNow, width: video.videoWidth, moved: video.currentTime - start, framesBefore, framesAfter: await frames(),
+        camera: { enabled: camera.isEnabled, subscribed: camera.isSubscribed, muted: camera.isMuted, state: camera.track.streamState }, sound: { subscribed: sound.isSubscribed, muted: sound.isMuted },
+      });
+      return '';
     }));
     return arrived.filter(Boolean).sort();
   },
+  /** What this one sends */
+  sending: async () => Promise.all([...call.room.published].map(async ([source, track]) => ({
+    source, state: track.mediaStreamTrack.readyState, enabled: track.mediaStreamTrack.enabled, muted: track.isMuted,
+    encodings: track.sender?.getParameters().encodings?.map(({ active, rid }) => [rid, active]),
+    stats: [...(await track.sender?.getStats() ?? new Map()).values()].filter(({ type }) => type === 'outbound-rtp').map(({ rid, packetsSent, framesEncoded }) => [rid, packetsSent, framesEncoded]),
+  }))),
 });
 window.ready = true;
 `;
@@ -441,6 +458,7 @@ async function checkCall(name, open) {
     }
 
     // Bob goes to a breakout room, where Alice visits him, and both come back
+    for (let trip = 1; trip <= 4; trip++) {
     await a.evaluate((id) => call.breakouts.open([{ name: 'Red', userIds: [id] }]), ids[1]);
     await until(b, 'call.breakouts.ownRoom?.name === "Red"');
     await b.evaluate(() => call.breakouts.enter().then(() => {}));
@@ -456,7 +474,18 @@ async function checkCall(name, open) {
     await a.evaluate(() => { call.breakouts.announce('Time is up'); return call.breakouts.close(3); });
     for (const page of [a, b]) await until(page, '!call.breakouts.current && call.participants[0].media.microphone && call.participants[0].media.camera');
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    for (const [page, other] of [[a, ids[1]], [b, ids[0]]]) equal(await page.evaluate(() => received(4)), [other], 'whom one hears and sees after coming back');
+    for (const [page, other] of [[a, ids[1]], [b, ids[0]]]) {
+      const got = await page.evaluate(() => received(4));
+      if (got.length === 0) {
+        const details = { trip, missing: await page.evaluate(() => missing), sender: await (page === a ? b : a).evaluate(() => sending()), later: await page.evaluate(() => received(8)) };
+        throw new Error(`Not heard or seen after coming back: ${JSON.stringify(details)}`);
+      }
+      equal(got, [other], 'whom one hears and sees after coming back');
+    }
+    await until(b, '!call.breakouts.current');
+    await server.checkGroupCall(group.id);
+    await until(a, 'call.breakouts.rooms.length === 0');
+    }
 
     // Alice is the host
     await a.evaluate(() => call.lock());
