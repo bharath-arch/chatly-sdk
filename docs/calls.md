@@ -333,6 +333,33 @@ await groupCall.refuse(userId); // They cannot ask again until the call is over
 - A guest stays only while a member of the group is there. The messages of the group are not visible to them.
 - Members can use the link too, and join as themselves.
 
+### Captions
+
+Captions are **off by default**. Each person's own device turns what they say into text, and sends only the text to the others, end-to-end encrypted. So nobody is captioned who did not agree.
+
+```typescript
+import { BrowserCaptions } from 'chatly-sdk/calls';
+
+const { captions } = calls.activeGroupCall!;
+
+// Whoever needs captions says so, and the app of the others asks them
+captions.request();
+captions.on('wanted', () => askToTurnOnCaptions(captions.wantedBy));
+
+// The user agreed
+if ((await BrowserCaptions.availability('en-US')) === 'downloadable') await BrowserCaptions.install('en-US');
+await captions.start(new BrowserCaptions('en-US')); // Later: captions.stop()
+
+// Show them. The text of one ID changes until it is final, and can become empty
+captions.on('caption', ({ id, userId, text, isFinal }) => showCaption(id, userId, text, isFinal));
+```
+
+`BrowserCaptions` uses the speech recognition of the browser, **on the device only**. Chrome and Edge on computers have it from version 139, for some languages, each after a download. In other browsers `availability()` is `unavailable`, and `start()` rejects. It never uses the online service of the browser's maker, which would hear what the user says.
+
+You can bring your own `Captioner`, for example with a model in WebAssembly. **If yours sends the sound to a service, that service hears everything the user says in the call.** Then the call is no longer end-to-end encrypted for them; tell the user before they turn it on.
+
+Nobody is captioned while they are muted. Captions are not saved, are not part of a recording, and contain mistakes: do not use them as minutes without checking.
+
 ### Record
 
 A server cannot record a call, because it never has the unencrypted sound and picture. A participant's device can:
@@ -404,4 +431,4 @@ It must come from the same version of the package.
 
 ## Not possible yet
 
-Recording 1:1 calls, captions and breakout rooms are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
+Recording and captions in 1:1 calls, and breakout rooms, are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).

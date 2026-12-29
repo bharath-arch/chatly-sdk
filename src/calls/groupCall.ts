@@ -8,6 +8,7 @@ import { logger } from "../utils/logger.js";
 import { NOTHING } from "./connection.js";
 import type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 import { GroupData } from "./groupData.js";
+import { Captions } from "./captions.js";
 import { Polls } from "./polls.js";
 import { Questions } from "./questions.js";
 import { GroupKeys } from "./groupKeys.js";
@@ -176,6 +177,7 @@ export class GroupCall extends EventEmitter {
   readonly screen = new ScreenShare();
   readonly polls: Polls;
   readonly questions: Questions;
+  readonly captions: Captions;
 
   /** @internal */
   constructor(
@@ -195,6 +197,7 @@ export class GroupCall extends EventEmitter {
     });
     this.polls = new Polls(userId, () => this.sendState());
     this.questions = new Questions(userId, () => this.sendState());
+    this.captions = new Captions({ userId, local, tell: (message) => this.tell(message), sendState: () => this.sendState() });
     this.keys = new GroupKeys({
       userId,
       send: (contactId, index, key) =>
@@ -519,7 +522,7 @@ export class GroupCall extends EventEmitter {
     if (this.isOver()) return;
     if (this.hasState) this.tell({ type: "hand", raisedAt: this.hands.get(this.userId) ?? null });
     if (this.hasRecorded) this.tell({ type: "recording", isOn: this.recorders.has(this.userId) });
-    for (const message of [...this.polls.messages(), ...this.questions.messages()]) this.tell(message);
+    for (const message of [...this.polls.messages(), ...this.questions.messages(), ...this.captions.messages()]) this.tell(message);
   }
 
   private told(contactId: string, message: GroupCallMessage | undefined): void {
@@ -554,6 +557,9 @@ export class GroupCall extends EventEmitter {
       case "poll":
       case "votes":
         return this.polls.told(contactId, message);
+      case "caption":
+      case "captions-wanted":
+        return this.captions.told(contactId, message);
       case "question":
       case "marks":
         return this.questions.told(contactId, message);
@@ -707,6 +713,7 @@ export class GroupCall extends EventEmitter {
       this.people.delete(id);
       this.reactions.delete(id);
       this.data.forget(id);
+      this.captions.forget(id);
       if (this.hands.delete(id)) this.emit("hands");
       if (this.recorders.delete(id)) this.emit("recording");
       hasChanged = true;
@@ -809,6 +816,7 @@ export class GroupCall extends EventEmitter {
     clearInterval(this.repeating);
     this.keys.stop();
     this.others.stop();
+    this.captions.end();
     this.local.stop();
     this.screen.end();
     this.people.clear();
