@@ -42,10 +42,10 @@ async function setUp({ isOn = true } = {}) {
   if (isOn) await microphone.turn(true);
   const told: GroupCallMessage[] = [];
   const seen: Caption[] = [];
-  const bob = new Captions({ userId: 'bob', local: new FakeMicrophone(), tell() {}, sendState() {} });
+  const bob = new Captions({ userId: 'bob', local: new FakeMicrophone(), isAway: () => false, tell() {}, sendState() {} });
   bob.on('caption', (caption: Caption) => seen.push(caption));
   const alice: Captions = new Captions({
-    userId: 'alice', local: microphone,
+    userId: 'alice', local: microphone, isAway: () => false,
     tell: (message) => {
       told.push(message);
       bob.told('alice', parseGroupCallMessage(JSON.parse(JSON.stringify(message))) as never);
