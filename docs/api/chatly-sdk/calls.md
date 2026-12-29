@@ -315,6 +315,32 @@ encrypted, or joining fails: there is no other way to take part.
 
 `Promise`\<[`GroupCall`](#groupcall)\>
 
+<a id="joinwithlink"></a>
+
+##### joinWithLink()
+
+```ts
+joinWithLink(linkId, options): Promise<GroupCall>;
+```
+
+Ask to join a call with a link, as someone who is not in the group. Resolves once a host
+let the user in, and they are in the call. Rejects with the `code` `forbidden` in
+`details` if the link is not valid or a host refused, and `locked` if the call is locked.
+
+The user is shown as a guest, under `name`. Before that, publish their keys with
+`publishKeys()`.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `linkId` | `string` |
+| `options` | [`LinkOptions`](#linkoptions) |
+
+###### Returns
+
+`Promise`\<[`GroupCall`](#groupcall)\>
+
 <a id="call-1"></a>
 
 ##### call()
@@ -368,6 +394,7 @@ Events:
 - `reaction` with a `Reaction`, also for the user's own
 - `muted` with a `MediaSource`, when a host turned off something of the user. They can turn
   it on again
+- `waiting` when `waitingGuests` changed
 - `locked` with whether the call is locked now
 - `connection` with the user's own `ConnectionQuality`
 - `pin` when `pinned` changed, also because they left or stopped
@@ -488,6 +515,38 @@ While a call is locked, only hosts can join.
 
 `boolean`
 
+<a id="isguest"></a>
+
+##### isGuest
+
+###### Get Signature
+
+```ts
+get isGuest(): boolean;
+```
+
+Whether the user joined with a link, and is not in the group.
+
+###### Returns
+
+`boolean`
+
+<a id="waitingguests"></a>
+
+##### waitingGuests
+
+###### Get Signature
+
+```ts
+get waitingGuests(): readonly WaitingGuest[];
+```
+
+Those who ask to come in, the first one first. Empty if the user is not a host.
+
+###### Returns
+
+readonly [`WaitingGuest`](#waitingguest)[]
+
 <a id="raisedhands"></a>
 
 ##### raisedHands
@@ -599,6 +658,46 @@ remove(userId): Promise<void>;
 ```
 
 Put someone out. They cannot come back until the call is over.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="admit"></a>
+
+##### admit()
+
+```ts
+admit(userId): Promise<void>;
+```
+
+Let someone in who is waiting, as a host.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="refuse"></a>
+
+##### refuse()
+
+```ts
+refuse(userId): Promise<void>;
+```
+
+Do not let someone in. They cannot ask again until the call is over.
 
 ###### Parameters
 
@@ -1345,6 +1444,21 @@ Does nothing if nothing is shared.
 
 ***
 
+<a id="linkoptions"></a>
+
+### LinkOptions
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-name"></a> `name` | `string` | What the others see. Up to 80 characters |
+| <a id="property-local-1"></a> `local?` | [`LocalMedia`](#localmedia) | Go on with the microphone and camera of a preview |
+| <a id="property-signal"></a> `signal?` | `AbortSignal` | Stops asking |
+| <a id="property-onstatus"></a> `onStatus?` | (`status`) => `void` | `not-started` while nobody is in the call, then `waiting` until a host decides |
+
+***
+
 <a id="missedcall"></a>
 
 ### MissedCall
@@ -1405,6 +1519,8 @@ Someone else in a group call. The same object for as long as they are in it.
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
 | <a id="property-userid"></a> `userId` | `readonly` | `string` | - |
+| <a id="property-isguest"></a> `isGuest` | `readonly` | `boolean` | Not in the group: a host let them in. Show it, together with the name |
+| <a id="property-name-1"></a> `name` | `readonly` | `string` \| `undefined` | Of guests, and what they call themselves. If the user is a guest, of everyone. |
 | <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
 | <a id="property-media"></a> `media` | `readonly` | `Readonly`\<[`MediaState`](#mediastate)\> | What they have turned on. Said by the media server, which could be wrong |
 | <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
@@ -1429,17 +1545,30 @@ An emoji to show for a moment.
 
 ***
 
+<a id="waitingguest"></a>
+
+### WaitingGuest
+
+Someone with a link who asks to come in.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-userid-2"></a> `userId` | `string` | - |
+| <a id="property-name-2"></a> `name` | `string` | What they call themselves. It can be anything, also the name of someone else |
+
+***
+
 <a id="pin"></a>
 
 ### Pin
-
-Something to show large, whoever speaks.
 
 #### Properties
 
 | Property | Type |
 | ------ | ------ |
-| <a id="property-userid-2"></a> `userId` | `string` |
+| <a id="property-userid-3"></a> `userId` | `string` |
 | <a id="property-source"></a> `source` | [`VideoSource`](#videosource) |
 
 ***
@@ -1556,7 +1685,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid-3"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-4"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -1908,7 +2037,7 @@ leave(): Promise<void>;
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
 | <a id="property-id"></a> `id` | `readonly` | `string` | - |
-| <a id="property-userid-4"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-userid-5"></a> `userId` | `readonly` | `string` | Who asks |
 | <a id="property-question"></a> `question` | `readonly` | `string` | - |
 | <a id="property-options"></a> `options` | `readonly` | readonly `string`[] | - |
 | <a id="property-ismultiple"></a> `isMultiple` | `readonly` | `boolean` | Whether one person can choose several options |
@@ -1941,7 +2070,7 @@ leave(): Promise<void>;
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
 | <a id="property-id-1"></a> `id` | `readonly` | `string` | - |
-| <a id="property-userid-5"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-userid-6"></a> `userId` | `readonly` | `string` | Who asks |
 | <a id="property-text"></a> `text` | `readonly` | `string` | - |
 | <a id="property-upvotes"></a> `upvotes` | `readonly` | `number` | How many people want to know this too |
 | <a id="property-isupvoted"></a> `isUpvoted` | `readonly` | `boolean` | Whether the user is one of them |

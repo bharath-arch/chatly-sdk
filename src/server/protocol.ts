@@ -5,7 +5,7 @@
  * A connection starts with `auth`, and nothing else is accepted before `ready`.
  */
 
-import { parseGroupCallControl } from "./groupCalls.js";
+import { MAX_LINK_LIFETIME, parseGroupCallControl } from "./groupCalls.js";
 import type { GroupCallRequest } from "./groupCalls.js";
 
 /** An encrypted message. The server can read who it is from and to, not what it says. */
@@ -64,6 +64,12 @@ export type KeyRequest =
   | { action: "put-keys"; keys: DeviceKeys }
   | { action: "add-one-time-keys"; identityKey: string; keys: SignedKey[] }
   | { action: "count-one-time-keys" };
+
+const KEY_ACTIONS = ["get-keys", "claim-keys", "put-keys", "add-one-time-keys", "count-one-time-keys"];
+
+export function isKeyRequest(request: ServerRequest): request is KeyRequest {
+  return KEY_ACTIONS.includes(request.action);
+}
 
 export type ClientFrame =
   | { type: "auth"; token: string }
@@ -202,9 +208,30 @@ function parseRequest(id: string, value: unknown): ServerRequest {
       if (!isId(value.groupId) || !control) throw invalid();
       return { action: value.action, groupId: value.groupId, control };
     }
+    case "create-call-link": {
+      const { action, groupId, lifetime } = value;
+      if (!isId(groupId)) throw invalid();
+      if (lifetime === undefined) return { action, groupId };
+      if (typeof lifetime !== "number" || !(lifetime > 0 && lifetime <= MAX_LINK_LIFETIME)) throw invalid();
+      return { action, groupId, lifetime };
+    }
+    case "get-call-links":
+      if (!isId(value.groupId)) throw invalid();
+      return { action: value.action, groupId: value.groupId };
+    case "revoke-call-link":
+      if (!isId(value.groupId) || !isId(value.linkId)) throw invalid();
+      return { action: value.action, groupId: value.groupId, linkId: value.linkId };
+    case "knock":
+      if (!isId(value.linkId) || !isName(value.name)) throw invalid();
+      return { action: value.action, linkId: value.linkId, name: value.name };
     default:
       throw invalid();
   }
+}
+
+/** One line, without the characters that reverse the text after them. */
+function isName(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 80 && !/[\p{Cc}\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(value);
 }
 
 function isKey(value: unknown): value is string {

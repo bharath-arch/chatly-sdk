@@ -1,4 +1,6 @@
 import { base64ToBytes } from "../crypto/utils.js";
+import { MAX_PEOPLE_AT_ONCE } from "./callPeople.js";
+import type { CallPerson } from "./callPeople.js";
 import { KEY_SLOTS } from "./mediaServer.js";
 
 /** An address at which a device may be reached, as in `RTCIceCandidateInit`. */
@@ -30,7 +32,11 @@ export type CallSignal =
    */
   | { action: "group-key"; groupId: string; index: number; key: string }
   /** The sender started the call of a group. It can be over by now, so ask the server */
-  | { action: "group-call"; groupId: string };
+  | { action: "group-call"; groupId: string }
+  /** Asks a participant who the others are, see `CallPeople` */
+  | { action: "group-who"; groupId: string }
+  /** Who takes part, and who does not anymore. Only believed from a member of the group */
+  | { action: "group-people"; groupId: string; people: CallPerson[]; removed: string[] };
 
 const MAX_CALL_ID_LENGTH = 64;
 const MAX_SDP_LENGTH = 200_000;
@@ -38,6 +44,8 @@ const MAX_CANDIDATES = 100;
 const MAX_CANDIDATE_LENGTH = 1000;
 const MAX_GROUP_ID_LENGTH = 256;
 const GROUP_KEY_BYTES = 32;
+const MAX_USER_ID_LENGTH = 255;
+const MAX_NAME_LENGTH = 200;
 
 type Fields = Record<string, unknown>;
 
@@ -94,9 +102,28 @@ export function parseCallSignal(value: unknown): CallSignal | undefined {
       const { groupId } = value;
       return isText(groupId, MAX_GROUP_ID_LENGTH) ? { action, groupId } : undefined;
     }
+    case "group-who": {
+      const { groupId } = value;
+      return isText(groupId, MAX_GROUP_ID_LENGTH) ? { action, groupId } : undefined;
+    }
+    case "group-people": {
+      const { groupId, people, removed } = value;
+      if (!isText(groupId, MAX_GROUP_ID_LENGTH) || !Array.isArray(people) || !Array.isArray(removed)) return undefined;
+      if (people.length > MAX_PEOPLE_AT_ONCE || removed.length > MAX_PEOPLE_AT_ONCE) return undefined;
+      if (!removed.every((id) => isText(id, MAX_USER_ID_LENGTH))) return undefined;
+      const parsed = people.map(parsePerson);
+      return parsed.every((person) => person !== undefined) ? { action, groupId, people: parsed, removed } : undefined;
+    }
     default:
       return undefined;
   }
+}
+
+function parsePerson(value: unknown): CallPerson | undefined {
+  if (!isFields(value)) return undefined;
+  const { userId, name, isGuest, identityKey } = value;
+  if (!isText(userId, MAX_USER_ID_LENGTH) || userId === "" || !isText(name, MAX_NAME_LENGTH)) return undefined;
+  return typeof isGuest === "boolean" && isKey(identityKey) ? { userId, name, isGuest, identityKey } : undefined;
 }
 
 function isKey(value: unknown): value is string {

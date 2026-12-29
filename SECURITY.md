@@ -81,6 +81,14 @@ Everyone in a call has the keys of everyone else in it. So someone in the call w
 
 What a [host](./docs/calls.md#hosts) does is enforced by the chat server and the media server, not by encryption. If the two are dishonest, someone whom a host removed can stay in the call, as long as they are a member of the group. Nobody can turn on someone else's microphone or camera, not even a dishonest server.
 
+[Guests](./docs/calls.md#guests-and-the-waiting-room) join with a link and are not in the group:
+
+- A link only lets someone ask. A host's device decides, and tells the others who the guest is, end-to-end encrypted and with the guest's identity key. The servers cannot bring anyone in, or later put someone else in a guest's place.
+- The name of a guest is not verified. The server also says which keys belong to a guest who is waiting, so a dishonest one could ask to come in under the name of an expected guest. Only comparing safety numbers reveals that.
+- A guest believes the server at first about who let them in. A dishonest server could connect them with a call that is not the one they expect.
+- Any member of the group can bring a guest in with changed software and the help of the server, as they could also pass on what they hear.
+- When a guest is removed, no device gives them keys anymore, even if the servers do not put them out.
+
 Someone who is removed from a group hears the others for up to 30 seconds longer if their devices are not told of it.
 
 As with messages, a server that hands out false keys could take part in a call with a contact who was not verified. Comparing safety numbers reveals it.

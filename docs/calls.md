@@ -245,8 +245,47 @@ groupCall.on('locked', () => showLock(groupCall.isLocked));
 
 - The server checks all of this. For everyone who is not a host, these methods reject.
 - A host can turn off a microphone or camera, but never turn one on. Only the user can, also after a host muted them.
-- When a call is locked, `joinGroupCall()` rejects with a `NetworkError` whose `details.code` is `locked`.
+- When a call is locked, `joinGroupCall()` rejects with a `TransportError` whose `details.code` is `locked`.
 - Someone who was removed from a call is still a member of the group, and gets its messages.
+
+### Guests and the waiting room
+
+A host can make a link for people who are not in the group:
+
+```typescript
+const groupCalls = serverGroupCalls(transport); // The same as for the CallManager
+
+const link = await groupCalls.createLink(groupId, { lifetime: 24 * 3600_000 }); // Default: 7 days
+showLink(`https://app.example.com/meet#${link.id}`); // After the #, so that web servers do not log it
+await groupCalls.revokeLink(groupId, link.id); // links(groupId) lists those that are valid
+```
+
+The guest needs a temporary user of your app, [with a token for the server](./server.md#guests). They wait until a host lets them in:
+
+```typescript
+await sdk.publishKeys();
+const groupCall = await calls.joinWithLink(linkId, {
+  name: 'Gina',
+  onStatus: (status) => showStatus(status), // 'not-started' while nobody is there, then 'waiting'
+  signal: controller.signal, // An AbortController, for when they do not want to wait anymore
+});
+```
+
+The host decides:
+
+```typescript
+const groupCall = calls.activeGroupCall!;
+
+groupCall.on('waiting', () => showWaiting(groupCall.waitingGuests)); // userId and name
+await groupCall.admit(userId);
+await groupCall.refuse(userId); // They cannot ask again until the call is over
+```
+
+- Whoever waits gets no media and no keys, and does not learn who is in the call or which group it is.
+- **Names of guests are not verified.** A guest can call themselves anything, also like someone you know. Always show `participant.isGuest` next to `participant.name`. To be sure who it is, compare `sdk.getSafetyNumber(userId)` with them.
+- Whoever has the link can ask. A guest who was let in hears and sees everything from then on, and can stay when the link is revoked. `groupCall.remove(userId)` puts them out.
+- A guest stays only while a member of the group is there. The messages of the group are not visible to them.
+- Members can use the link too, and join as themselves.
 
 ### Large calls
 

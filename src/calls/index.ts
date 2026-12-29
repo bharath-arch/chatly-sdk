@@ -6,12 +6,12 @@
  * @module chatly-sdk/calls
  */
 export { CallManager } from "./callManager.js";
-export type { CallManagerOptions, CallOptions, MissedCall } from "./callManager.js";
+export type { CallManagerOptions, CallOptions, LinkOptions, MissedCall } from "./callManager.js";
 export { Call } from "./call.js";
 export type { CallEndReason, CallState } from "./call.js";
 export type { MediaSource, MediaState, RemoteStreams } from "./connection.js";
 export { GroupCall } from "./groupCall.js";
-export type { GroupCallEndReason, GroupCallParticipant, GroupCallState, Pin, Reaction } from "./groupCall.js";
+export type { GroupCallEndReason, GroupCallParticipant, GroupCallState, Pin, Reaction, WaitingGuest } from "./groupCall.js";
 export type { GroupCallInfo } from "./groupCallWatcher.js";
 export { LocalMedia } from "./localMedia.js";
 export type { DeviceOptions, LocalSource } from "./localMedia.js";

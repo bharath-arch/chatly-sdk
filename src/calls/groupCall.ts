@@ -1,5 +1,7 @@
 import { EventEmitter } from "events";
 import type { GroupCallControl } from "../index.js";
+import { CallPeople, MAX_PEOPLE_AT_ONCE } from "./callPeople.js";
+import type { CallPerson } from "./callPeople.js";
 import { base64ToBytes, bytesToBase64 } from "../crypto/utils.js";
 import { ValidationError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
@@ -39,6 +41,10 @@ export type GroupCallEndReason = "left" | RoomEndReason;
 /** Someone else in a group call. The same object for as long as they are in it. */
 export interface GroupCallParticipant {
   readonly userId: string;
+  /** Not in the group: a host let them in. Show it, together with the name */
+  readonly isGuest: boolean;
+  /** Of guests, and what they call themselves. If the user is a guest, of everyone. */
+  readonly name: string | undefined;
   /** What they send. The streams stay the same */
   readonly streams: RemoteStreams;
   /** What they have turned on. Said by the media server, which could be wrong */
@@ -59,6 +65,13 @@ export interface Reaction {
 }
 
 /** Something to show large, whoever speaks. */
+/** Someone with a link who asks to come in. */
+export interface WaitingGuest {
+  userId: string;
+  /** What they call themselves. It can be anything, also the name of someone else */
+  name: string;
+}
+
 export interface Pin {
   userId: string;
   source: VideoSource;
@@ -76,7 +89,13 @@ interface Participant extends GroupCallParticipant {
 export interface GroupCallHandlers {
   /** Who may be in the call and get the user's key */
   members(): Promise<string[]>;
-  send(contactId: string, signal: CallSignal): Promise<void>;
+  /** With `identityKey`, only to someone who has it */
+  send(contactId: string, signal: CallSignal, identityKey?: string): Promise<void>;
+  /** Whether someone encrypts with this identity */
+  hasIdentity(contactId: string, identityKey: string): Promise<boolean>;
+  /** Who someone is, for telling others */
+  identityOf(contactId: string): Promise<string | undefined>;
+  names(): Promise<Map<string, string>>;
   control(control: GroupCallControl): Promise<void>;
   ended(call: GroupCall): void;
 }
@@ -105,6 +124,7 @@ const MAX_REACTIONS = 20;
  * - `reaction` with a `Reaction`, also for the user's own
  * - `muted` with a `MediaSource`, when a host turned off something of the user. They can turn
  *   it on again
+ * - `waiting` when `waitingGuests` changed
  * - `locked` with whether the call is locked now
  * - `connection` with the user's own `ConnectionQuality`
  * - `pin` when `pinned` changed, also because they left or stopped
@@ -129,6 +149,10 @@ export class GroupCall extends EventEmitter {
   private readonly qualities = new Map<string, VideoQuality>();
   private lastSpeaker: string | undefined;
   private pinnedNow: Pin | undefined;
+  private readonly others: CallPeople;
+  /** The group, as this device knows it. Empty for a guest */
+  private members: ReadonlySet<string> = new Set();
+  private waiting: WaitingGuest[] = [];
   private canHost = false;
   private locked = false;
   private isChecking = false;
@@ -150,15 +174,22 @@ export class GroupCall extends EventEmitter {
     private readonly userId: string,
     /** The user's own microphone and camera. Off until the app turns them on */
     readonly local: LocalMedia,
-    private readonly handlers: GroupCallHandlers
+    private readonly handlers: GroupCallHandlers,
+    /** If the user is a guest: who tells them who the others are */
+    introducerId?: string
   ) {
     super();
+    this.others = new CallPeople({
+      userId,
+      introducerId,
+      ask: (contactId) => this.signal(contactId, { action: "group-who", groupId }),
+    });
     this.polls = new Polls(userId, () => this.sendState());
     this.questions = new Questions(userId, () => this.sendState());
     this.keys = new GroupKeys({
       userId,
       send: (contactId, index, key) =>
-        handlers.send(contactId, { action: "group-key", groupId, index, key: bytesToBase64(key) }),
+        handlers.send(contactId, { action: "group-key", groupId, index, key: bytesToBase64(key) }, this.others.get(contactId)?.identityKey),
       use: async (id, index, key) => {
         await this.room?.setKey(id, index, key);
         this.data.setKey(id, index, key);
@@ -256,8 +287,42 @@ export class GroupCall extends EventEmitter {
   }
 
   /** Put someone out. They cannot come back until the call is over. */
-  remove(userId: string): Promise<void> {
-    return this.handlers.control({ type: "remove", userId });
+  async remove(userId: string): Promise<void> {
+    await this.handlers.control({ type: "remove", userId });
+    if (!this.others.get(userId)?.isGuest) return;
+    // Then no device gives them a key anymore, whatever the servers do
+    this.others.remove([userId]);
+    this.introduce([...this.people.keys()].filter((id) => id !== userId), [], [userId]);
+    this.check();
+  }
+
+  /** Whether the user joined with a link, and is not in the group. */
+  get isGuest(): boolean {
+    return this.others.isGuest;
+  }
+
+  /** Those who ask to come in, the first one first. Empty if the user is not a host. */
+  get waitingGuests(): readonly WaitingGuest[] {
+    return this.waiting;
+  }
+
+  /** Let someone in who is waiting, as a host. */
+  async admit(userId: string): Promise<void> {
+    const guest = this.waiting.find((one) => one.userId === userId);
+    if (!guest) throw new ValidationError("This user is not waiting");
+    // Chosen here, and told to everyone, so that the server cannot replace the guest later
+    const identityKey = await this.handlers.identityOf(userId);
+    if (identityKey === undefined) throw new ValidationError("This guest published no encryption keys");
+    await this.handlers.control({ type: "admit", userId });
+    const person: CallPerson = { userId, name: guest.name, isGuest: true, identityKey };
+    this.others.add([person], this.members);
+    this.introduce([...this.people.keys()], [person]);
+    this.check();
+  }
+
+  /** Do not let someone in. They cannot ask again until the call is over. */
+  refuse(userId: string): Promise<void> {
+    return this.handlers.control({ type: "refuse", userId });
   }
 
   /** Let nobody else in, except hosts. Or open the call again, with `false`. */
@@ -279,14 +344,62 @@ export class GroupCall extends EventEmitter {
 
   private noted(note: string): void {
     let isLocked = false;
+    let waiting: unknown;
     try {
-      isLocked = (JSON.parse(note) as { isLocked?: unknown } | null)?.isLocked === true;
+      const parsed = JSON.parse(note) as { isLocked?: unknown; waiting?: unknown } | null;
+      isLocked = parsed?.isLocked === true;
+      waiting = parsed?.waiting;
     } catch {
       // Nothing that this version knows
     }
+    if (this.canHost) this.guestsWait(waiting);
     if (isLocked === this.locked) return;
     this.locked = isLocked;
     this.emit("locked", isLocked);
+  }
+
+  private guestsWait(value: unknown): void {
+    const waiting = (Array.isArray(value) ? (value as unknown[]) : [])
+      .filter((one): one is WaitingGuest => {
+        const { userId, name } = (one ?? {}) as Partial<Record<string, unknown>>;
+        return typeof userId === "string" && typeof name === "string";
+      })
+      .map(({ userId, name }) => ({ userId, name }));
+    if (JSON.stringify(waiting) === JSON.stringify(this.waiting)) return;
+    this.waiting = waiting;
+    this.emit("waiting");
+  }
+
+  /** Tell others who takes part, and who does not anymore. */
+  private introduce(contactIds: string[], people: CallPerson[], removed: string[] = []): void {
+    const { groupId } = this;
+    for (const contactId of contactIds) {
+      for (let i = 0; i < Math.max(people.length, 1); i += MAX_PEOPLE_AT_ONCE) {
+        const some = people.slice(i, i + MAX_PEOPLE_AT_ONCE);
+        this.signal(contactId, { action: "group-people", groupId, people: some, removed: i === 0 ? removed : [] });
+      }
+    }
+  }
+
+  private signal(contactId: string, signal: CallSignal): void {
+    // If it gets lost, they ask
+    this.handlers.send(contactId, signal, this.others.get(contactId)?.identityKey).catch(() => {});
+  }
+
+  /** Someone asks who the others are. */
+  private async answer(contactId: string): Promise<void> {
+    const guest = this.others.get(contactId);
+    if (this.isGuest || (!guest && !this.members.has(contactId)) || !this.others.mayAnswer(contactId)) return;
+    const people = this.others.guests.filter(({ userId }) => userId !== contactId);
+    if (guest) {
+      if (!(await this.handlers.hasIdentity(contactId, guest.identityKey))) return;
+      const names = await this.handlers.names();
+      for (const userId of [this.userId, ...this.people.keys()].filter((id) => this.members.has(id))) {
+        const identityKey = await this.handlers.identityOf(userId);
+        if (identityKey) people.push({ userId, name: (names.get(userId) ?? "").slice(0, 200), isGuest: false, identityKey });
+      }
+    }
+    if (people.length > 0 && !this.isOver()) this.introduce([contactId], people);
   }
 
   /** The user IDs of those who want to say something, the first one first. Also the user. */
@@ -447,13 +560,30 @@ export class GroupCall extends EventEmitter {
 
   /** @internal */
   receive(contactId: string, signal: CallSignal): void {
-    if (signal.action !== "group-key" || contactId === this.userId || this.current === "ended") return;
+    if (contactId === this.userId || this.current === "ended") return;
+    if (signal.action === "group-who") {
+      this.answer(contactId).catch((error) => logger.warn("Could not say who is in a group call", error));
+      return;
+    }
+    if (signal.action === "group-people") {
+      void this.introduced(contactId, signal.people, signal.removed);
+      return;
+    }
+    if (signal.action !== "group-key") return;
     const { index, key } = signal;
     const waiting = this.arrivedKeys.get(contactId) ?? [];
     // One per slot, so that nobody can fill the memory
     this.arrivedKeys.set(contactId, [...waiting.filter((one) => one.index !== index), { index, key }]);
     const person = this.people.get(contactId);
     if (person) this.useKeys(person);
+  }
+
+  private async introduced(contactId: string, people: CallPerson[], removed: string[]): Promise<void> {
+    if (!this.others.isTrusted(contactId, this.members)) return;
+    const known = this.others.get(contactId);
+    if (known && !(await this.handlers.hasIdentity(contactId, known.identityKey).catch(() => false))) return;
+    const wasRemoved = this.others.remove(removed);
+    if (this.others.add(people, this.members) || wasRemoved) this.check();
   }
 
   /**
@@ -483,9 +613,17 @@ export class GroupCall extends EventEmitter {
 
   private async checkMembers(): Promise<void> {
     if (!this.room || this.isOver()) return;
+    const before = this.members;
     const members = new Set(await this.handlers.members());
     if (this.isOver()) return;
-    const allowed = [...this.present.keys()].filter((id) => id !== this.userId && members.has(id));
+    this.members = members;
+    const present = [...this.present.keys()].filter((id) => id !== this.userId);
+    const allowed = present.filter((id) => members.has(id) || this.others.get(id));
+    const isMember = (id: string) => (this.isGuest ? this.others.get(id)?.isGuest === false : members.has(id));
+    this.others.resolve(present.filter((id) => !allowed.includes(id)), allowed.filter(isMember));
+    // Guests do not know the group, so tell them who is not in it anymore
+    const gone = [...this.people.keys()].filter((id) => before.has(id) && !members.has(id));
+    if (gone.length > 0) this.introduce(this.others.guests.map(({ userId }) => userId), [], gone);
     let hasChanged = false;
     for (const id of [...this.people.keys()]) {
       if (allowed.includes(id)) continue;
@@ -498,7 +636,8 @@ export class GroupCall extends EventEmitter {
     for (const id of allowed) {
       if (this.people.has(id)) continue;
       const streams = { microphone: new MediaStream(), camera: new MediaStream(), screen: new MediaStream() };
-      const person: Participant = { userId: id, streams, media: { ...NOTHING }, hasKey: false, isSpeaking: this.speaking.has(id), connection: "good", isHandRaised: false };
+      const { isGuest = false, name } = this.others.get(id) ?? {};
+      const person: Participant = { userId: id, isGuest, name, streams, media: { ...NOTHING }, hasKey: false, isSpeaking: this.speaking.has(id), connection: "good", isHandRaised: false };
       this.people.set(id, person);
       const media = this.present.get(id);
       if (media) this.show(person, media, false);
@@ -515,6 +654,19 @@ export class GroupCall extends EventEmitter {
   private useKeys(person: Participant): void {
     const keys = this.arrivedKeys.get(person.userId) ?? [];
     this.arrivedKeys.delete(person.userId);
+    const identityKey = this.others.get(person.userId)?.identityKey;
+    if (identityKey === undefined || keys.length === 0) return this.setKeys(person, keys);
+    // Someone whom others introduced. The server could have connected this device with another person
+    this.handlers.hasIdentity(person.userId, identityKey).then(
+      (isGenuine) => {
+        if (isGenuine) this.setKeys(person, keys);
+        else logger.warn("Ignored a key of someone who is not the person that was let into the call");
+      },
+      (error) => logger.error("Could not check who sent a key of a group call", error)
+    );
+  }
+
+  private setKeys(person: Participant, keys: Array<{ index: number; key: string }>): void {
     for (const { index, key } of keys) {
       const bytes = base64ToBytes(key);
       this.room?.setKey(person.userId, index, bytes).then(
@@ -577,6 +729,7 @@ export class GroupCall extends EventEmitter {
     clearInterval(this.timer);
     clearInterval(this.repeating);
     this.keys.stop();
+    this.others.stop();
     this.local.stop();
     this.screen.end();
     this.people.clear();

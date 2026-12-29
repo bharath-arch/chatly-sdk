@@ -4607,6 +4607,24 @@ Check if transport is connected
 
 ***
 
+<a id="groupcalllink"></a>
+
+### GroupCallLink
+
+Whoever has it can ask to join the call of a group.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-id-5"></a> `id` | `string` | Put it into the address of your page, after the `#`, so that it is not sent to web servers |
+| <a id="property-groupid-3"></a> `groupId` | `string` | - |
+| <a id="property-createdby"></a> `createdBy` | `string` | - |
+| <a id="property-createdat-2"></a> `createdAt` | `number` | - |
+| <a id="property-expiresat"></a> `expiresAt` | `number` | - |
+
+***
+
 <a id="groupcalldirectory"></a>
 
 ### GroupCallDirectory
@@ -4643,6 +4661,90 @@ What is needed to join the call of a group. Rejects if the user is not a member.
   `isHost?`: `boolean`;
 \}\>
 
+<a id="createlink"></a>
+
+##### createLink()
+
+```ts
+createLink(groupId, options?): Promise<GroupCallLink>;
+```
+
+Make a link for guests. For hosts. `lifetime` is in ms. Default: 7 days
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `options?` | \{ `lifetime?`: `number`; \} |
+| `options.lifetime?` | `number` |
+
+###### Returns
+
+`Promise`\<[`GroupCallLink`](#groupcalllink)\>
+
+<a id="links"></a>
+
+##### links()
+
+```ts
+links(groupId): Promise<GroupCallLink[]>;
+```
+
+The links that are still valid. For hosts.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<[`GroupCallLink`](#groupcalllink)[]\>
+
+<a id="revokelink"></a>
+
+##### revokeLink()
+
+```ts
+revokeLink(groupId, linkId): Promise<void>;
+```
+
+Nobody can ask with it anymore. Those who are in the call stay. For hosts.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `linkId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="knock"></a>
+
+##### knock()
+
+```ts
+knock(linkId, name): Promise<GroupCallKnock>;
+```
+
+Ask to come in. `CallManager.joinWithLink()` does it, and repeats it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `linkId` | `string` |
+| `name` | `string` |
+
+###### Returns
+
+`Promise`\<[`GroupCallKnock`](#groupcallknock)\>
+
 <a id="control"></a>
 
 ##### control()
@@ -4651,7 +4753,7 @@ What is needed to join the call of a group. Rejects if the user is not a member.
 control(groupId, control): Promise<void>;
 ```
 
-Mute, remove, lock or end. Rejects if the user is not a host.
+Mute, remove, lock, admit, refuse or end. Rejects if the user is not a host.
 
 ###### Parameters
 
@@ -4801,6 +4903,10 @@ type GroupCallControl =
   isLocked: boolean;
 }
   | {
+  type: "admit" | "refuse";
+  userId: string;
+}
+  | {
   type: "end";
 };
 ```
@@ -4849,8 +4955,43 @@ Without `userId`: everyone who is not a host
 
 ```ts
 {
+  type: "admit" | "refuse";
+  userId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
   type: "end";
 }
+```
+
+***
+
+<a id="groupcallknock"></a>
+
+### GroupCallKnock
+
+```ts
+type GroupCallKnock = 
+  | {
+  status: "not-started" | "waiting";
+}
+  | {
+  status: "member";
+  groupId: string;
+}
+  | {
+  status: "admitted";
+  groupId: string;
+  introducerId: string;
+  url: string;
+  token: string;
+};
 ```
 
 ## Enumerations

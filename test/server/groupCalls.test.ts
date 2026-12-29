@@ -214,6 +214,111 @@ describe('a host of a call', () => {
   });
 });
 
+describe('guests', () => {
+  const withGuest = async (options: Partial<ChatServerOptions> = {}) => {
+    const all = await setUp({ isCallHost: (_, userId) => userId === 'alice', ...options });
+    all.rooms.enter('chatly:family', 'alice', 'bob');
+    const [alice, bob, gina] = [await all.connect('alice'), await all.connect('bob'), await all.connect('gina')];
+    const link = await alice.createLink('family');
+    return { ...all, alice, bob, gina, link };
+  };
+
+  it('get access only after a host let them in, and nobody else in their name', async () => {
+    const { alice, bob, gina, link, rooms } = await withGuest();
+    expect(await gina.knock(link.id, 'Gina')).toEqual({ status: 'waiting' });
+    await expect(gina.join('family')).rejects.toMatchObject({ details: { code: 'forbidden' } });
+    await expect(gina.participants('family')).rejects.toMatchObject({ details: { code: 'forbidden' } });
+    await expect(bob.control('family', { type: 'admit', userId: 'gina' })).rejects.toThrow('Only a host');
+    await expect(alice.control('family', { type: 'admit', userId: 'stranger' })).rejects.toThrow('not waiting');
+    await alice.control('family', { type: 'admit', userId: 'gina' });
+    expect(await gina.knock(link.id, 'Gina')).toEqual({
+      status: 'admitted', groupId: 'family', introducerId: 'alice', url: 'wss://media.example.com', token: 'gina in chatly:family',
+    });
+    rooms.enter('chatly:family', 'bob'); // The host left
+    expect(await gina.knock(link.id, 'Gina')).toMatchObject({ introducerId: 'bob' });
+  });
+
+  it('are put out when they are alone, or were removed', async () => {
+    const { alice, gina, link, rooms, server } = await withGuest();
+    await gina.knock(link.id, 'Gina');
+    await alice.control('family', { type: 'admit', userId: 'gina' });
+    const left = async (...people: string[]) => {
+      rooms.enter('chatly:family', ...people);
+      await server.checkGroupCall('family');
+      return [...rooms.people.get('chatly:family')!];
+    };
+    expect(await left('bob', 'gina', 'stranger')).toEqual(['bob', 'gina']);
+    expect(await left('gina')).toEqual([]);
+    rooms.enter('chatly:family', 'alice', 'gina');
+    await alice.control('family', { type: 'remove', userId: 'gina' });
+    expect(await left('bob', 'gina')).toEqual(['bob']);
+    await expect(gina.knock(link.id, 'Gina')).rejects.toThrow('did not let you in');
+  });
+
+  it('exchange keys with those in the call, and nothing else, if canSend does not allow it', async () => {
+    const { alice, gina, link, server } = await withGuest({ canSend: async (from, to) => from !== 'gina' && to !== 'gina' });
+    const client = async (userId: string) => {
+      const one = new WebSocketClient(`ws://127.0.0.1:${server.port}`, { getToken: (id) => id });
+      await one.connect(userId);
+      cleanUps.push(() => one.disconnect());
+      return one;
+    };
+    const [a, g] = [await client('alice'), await client('gina')];
+    let number = 0;
+    const send = (from: string, to: string, type: 'system' | 'text' = 'system') => (from === 'gina' ? g : a)
+      .send({ id: `m${number++}`, senderId: from, receiverId: to, ciphertext: 'chatly3.x', iv: '', timestamp: 1, type });
+    const refused = { details: { code: 'forbidden' } };
+    await gina.knock(link.id, 'Gina');
+    await alice.join('family');
+    await expect(send('gina', 'alice')).rejects.toMatchObject(refused);
+    await expect(send('alice', 'gina')).rejects.toMatchObject(refused);
+    await alice.control('family', { type: 'admit', userId: 'gina' });
+    await gina.knock(link.id, 'Gina');
+    await send('gina', 'alice');
+    await send('alice', 'gina');
+    await expect(send('gina', 'alice', 'text')).rejects.toMatchObject(refused);
+    await expect(send('gina', 'stranger')).rejects.toMatchObject(refused);
+    await alice.control('family', { type: 'remove', userId: 'gina' });
+    await expect(send('gina', 'alice')).rejects.toMatchObject(refused);
+  });
+
+  it('have a name of one line that does not trick anyone', async () => {
+    const { gina, link } = await withGuest();
+    for (const name of ['', ' ', 'x'.repeat(81), 'a\nb', 'a\u202Eb', 5]) {
+      await expect(gina.knock(link.id, name as string)).rejects.toMatchObject({ details: { code: 'invalid' } });
+    }
+    await gina.knock(link.id, 'Ĝiná 👩‍👧 می‌خواهم');
+  });
+
+  it('cannot fill the waiting room, or make links that never end', async () => {
+    const { alice, gina, link, rooms } = await withGuest();
+    const waiting = Array.from({ length: 50 }, (_, i) => ({ userId: `u${i}`, name: 'x', at: Date.now() }));
+    rooms.notes.set('chatly:family', JSON.stringify({ waiting }));
+    await expect(gina.knock(link.id, 'Gina')).rejects.toMatchObject({ details: { code: 'rate-limited' } });
+    rooms.notes.set('chatly:family', JSON.stringify({ waiting: waiting.map((one) => ({ ...one, at: one.at - 60_000 })) }));
+    await gina.knock(link.id, 'Gina');
+    for (const lifetime of [0, -1, Infinity, 1e12, 'x']) {
+      await expect(alice.createLink('family', { lifetime: lifetime as number })).rejects.toMatchObject({ details: { code: 'invalid' } });
+    }
+  });
+
+  it('cannot use a link of another group, or revoke it', async () => {
+    const { alice, connect, groups, link } = await withGuest();
+    groups.set('work', ['alice', 'carol']);
+    await alice.revokeLink('work', link.id);
+    expect(await alice.links('family')).toHaveLength(1);
+    expect(await alice.links('work')).toEqual([]);
+    groups.delete('family'); // The group is gone, and so is its link
+    await expect((await connect('gina2')).knock(link.id, 'Gina')).rejects.toThrow('not valid');
+  });
+});
+
+it('the client does not accept a nonsensical answer to a guest', async () => {
+  for (const answer of [undefined, {}, { status: 'x' }, { status: 'member' }, { status: 'admitted', groupId: 'g', introducerId: 'a', url: 'http://x', token: 't' }, { status: 'admitted', groupId: 'g', url: 'wss://x', token: 't' }]) {
+    await expect(serverGroupCalls({ request: async () => answer }).knock('id', 'Gina')).rejects.toThrow(NetworkError);
+  }
+});
+
 it('group calls need to know the members, and are off by default', async () => {
   await expect(ChatServer.start({ port: 0, authenticate: () => undefined, groupCalls: new FakeRooms() })).rejects.toThrow('getGroupMembers');
   const { connect } = await setUp({ groupCalls: undefined } as unknown as Partial<ChatServerOptions>);
