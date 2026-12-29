@@ -7,11 +7,13 @@ export const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Waits in real time, also while the timers of the calls are fake */
 export async function until(condition: () => boolean, what = String(condition)) {
-  for (let i = 0; i < 10_000; i++) {
+  // Encryption takes real time, which is not faked in `performance`: more on a busy computer
+  const end = performance.now() + 4_000;
+  for (let i = 0; i < 10_000 || performance.now() < end; i++) {
     if (condition()) return;
     await tick();
     // Such as tabs that wait for each other. Not much longer than 20 seconds in all
-    if (i % 100 === 99) jest.advanceTimersByTime(200);
+    if (i < 10_000 && i % 100 === 99) jest.advanceTimersByTime(200);
   }
   throw new Error(`Never happened: ${what}`);
 }
