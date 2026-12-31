@@ -56,7 +56,8 @@ jobs:
           npm run build:node
           npm test
       - name: Run all tests of the SDK with it
-        run: npx jest --setupFiles ./packages/react-native/test/use-native.cjs
+        # The Redis tests need a server, and encrypt nothing
+        run: npx jest --setupFiles ./packages/react-native/test/use-native.cjs --testPathIgnorePatterns server/redis
 
   phones:
     name: ${{ matrix.platform }}
@@ -86,12 +87,16 @@ jobs:
           npm run build:node
           npm run test:phone:prepare
       - name: Build the Rust code for ${{ matrix.platform }}
+        # The generator uses its own toolchain file, so the targets are added by hand
         run: |
+          rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' node_modules/uniffi-bindgen-react-native/rust-toolchain.toml)
           if [ "$RUNNER_OS" = Linux ]; then
+            rustup target add --toolchain "$rust" aarch64-linux-android x86_64-linux-android
             cargo install cargo-ndk@4.1.2 --locked
             export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
             npx ubrn build jsi2 android --release --config ubrn.config.yaml
           else
+            rustup target add --toolchain "$rust" aarch64-apple-ios aarch64-apple-ios-sim
             npx ubrn build jsi2 ios --release --config ubrn.config.yaml
           fi
       # From packages, not links, so that this also tests what the packages contain
