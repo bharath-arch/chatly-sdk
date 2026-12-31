@@ -1475,6 +1475,10 @@ type GroupCallControl =
   isLocked: boolean;
 }
   | {
+  type: "recording";
+  isAllowed: boolean;
+}
+  | {
   type: "admit" | "refuse";
   userId: string;
 }
@@ -1524,6 +1528,19 @@ Until the call is over, they cannot come back
 ```
 
 While it is locked, only hosts can join
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "recording";
+  isAllowed: boolean;
+}
+```
+
+Whether those who are not hosts may record. Clients obey, but the server cannot check it
 
 ***
 

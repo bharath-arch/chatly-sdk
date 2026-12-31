@@ -333,6 +333,41 @@ await groupCall.refuse(userId); // They cannot ask again until the call is over
 - A guest stays only while a member of the group is there. The messages of the group are not visible to them.
 - Members can use the link too, and join as themselves.
 
+### Record
+
+A server cannot record a call, because it never has the unencrypted sound and picture. A participant's device can:
+
+```typescript
+import { RecordingFile } from 'chatly-sdk/calls';
+
+const groupCall = calls.activeGroupCall!;
+const target = await RecordingFile.create(); // Before the click that starts it
+
+const recording = await groupCall.startRecording({ to: target, nameOf: (userId) => names.get(userId) });
+await recording.stop();
+
+const { reason, error } = await recording.finished; // stopped, forbidden, call-ended or failed
+const file = await target.file('meeting.webm', recording.mimeType); // To save or upload
+await target.remove(); // Once it is saved elsewhere
+```
+
+**Tell the user when they are recorded.** Everyone's app hears of it before a recording starts, also those who join later:
+
+```typescript
+groupCall.on('recording', () => showRecordingNotice(groupCall.recordedBy)); // User IDs. Show it as long as it is not empty
+```
+
+In many places, recording someone without their consent is against the law.
+
+- It is one video of 1280×720 with everyone's sound: a shared screen or what the user pinned, with 5 people next to it, or up to 25 people. `video: false` records only the sound.
+- It contains what this device receives. Cameras with `setQuality(..., 'off')` are missing.
+- `RecordingFile` writes to private storage of the browser while the call goes on, so a long call does not fill the memory. **The file is not encrypted.** If the page is closed, the recording is lost; `RecordingFile.removeAll()` removes what is left of it.
+- Every object with `write(piece)` and `close()` works as `to`, for example what `showSaveFilePicker()` and `createWritable()` give you in Chrome.
+- The file has no length in it, so some players cannot jump to a place. Tools such as `ffmpeg -i meeting.webm -c copy fixed.webm` add it.
+- Firefox can record only on a computer that has a sound output.
+
+A host can allow recording for hosts only, with `groupCall.allowRecording(false)`. That also stops recordings of others that run. `groupCall.mayRecord` and the event `recording-allowed` say how it is. **This is a request, not protection**: a changed app, or a program that records the screen, can still do it, and nobody would be told.
+
 ### Large calls
 
 Tell the call which videos the app shows, and how large. This matters more than anything else for calls with many people:
@@ -369,4 +404,4 @@ It must come from the same version of the package.
 
 ## Not possible yet
 
-Recording, captions and other meeting features are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
+Recording 1:1 calls, captions and breakout rooms are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).

@@ -84,13 +84,14 @@ jobs:
         run: |
           sudo apt-get install -y coturn
           node scripts/check-calls.mjs chromium firefox
-      - name: Remove noise and backgrounds in each browser
+      - name: Remove noise and backgrounds, and record, in each browser
         # Firefox processes no sound without an output, and the runner has none
         run: |
           sudo apt-get update --quiet=2
           sudo apt-get install -y --no-install-recommends pulseaudio
           pulseaudio --start --exit-idle-time=-1 --load="module-null-sink"
           node scripts/check-effects.mjs chromium firefox
+          node scripts/check-recording.mjs chromium firefox
           pulseaudio --kill
       - name: Meet in a group call in each browser
         env:

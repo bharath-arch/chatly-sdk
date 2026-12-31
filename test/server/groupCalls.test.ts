@@ -185,6 +185,19 @@ describe('a host of a call', () => {
     await bob.join('family');
   });
 
+  it('says whether others may record, which is saved for those who come later', async () => {
+    const { alice, bob, rooms } = await withHost();
+    const isForbidden = () => JSON.parse(rooms.notes.get('chatly:family')!).isRecordingForbidden;
+    await alice.control('family', { type: 'recording', isAllowed: false });
+    expect(isForbidden()).toBe(true);
+    await alice.control('family', { type: 'lock', isLocked: true });
+    expect(isForbidden()).toBe(true);
+    await expect(bob.control('family', { type: 'recording', isAllowed: true })).rejects.toMatchObject(forbidden);
+    await expect(alice.control('family', { type: 'recording' } as never)).rejects.toMatchObject({ details: { code: 'invalid' } });
+    await alice.control('family', { type: 'recording', isAllowed: true });
+    expect(isForbidden()).toBe(false);
+  });
+
   it('does not undo what another host does at the same time', async () => {
     const { alice, rooms, connect } = await withHost();
     const hannah = await connect('hannah');

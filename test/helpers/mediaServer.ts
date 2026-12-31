@@ -126,6 +126,7 @@ export class FakeMediaServer implements MediaServer {
         for (const room of all) {
           const { userId: id, handlers } = room.options;
           if (control.type === 'lock') handlers.note(JSON.stringify({ isLocked: control.isLocked, removed: [] }));
+          else if (control.type === 'recording') handlers.note(JSON.stringify({ isRecordingForbidden: !control.isAllowed }));
           else if (control.type === 'end') this.end(room, 'closed');
           else if (control.type === 'remove') { if (id === control.userId) this.end(room, 'removed'); }
           else if (control.type === 'mute' && (control.userId ? control.userId === id : !this.hosts.has(id))) handlers.muted(control.source);

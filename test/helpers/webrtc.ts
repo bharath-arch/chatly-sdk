@@ -13,7 +13,8 @@ export class FakeTrack {
   }
 }
 class FakeStream {
-  tracks: FakeTrack[] = [];
+  constructor(tracks: FakeTrack[] = []) { this.tracks = [...tracks]; }
+  tracks: FakeTrack[];
   addTrack(track: FakeTrack) { this.tracks.push(track); }
   removeTrack(track: FakeTrack) { this.tracks = this.tracks.filter((one) => one !== track); }
   getTracks() { return this.tracks; }

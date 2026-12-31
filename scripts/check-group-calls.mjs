@@ -337,7 +337,7 @@ async function checkRoom(name, open) {
 }
 
 /** Three people in a call, through a chat server that knows who is in the group */
-async function checkCall(open) {
+async function checkCall(name, open) {
   const members = new Map();
   const wereMembers = new Set();
   const server = await ChatServer.start({
@@ -416,6 +416,20 @@ async function checkCall(open) {
     await until(d, () => call.endReason === 'removed');
     for (const page of [a, b]) await until(page, 'call.participants.length === 1');
 
+    // Bob records, everyone hears of it, and Alice stops it. In Chrome: Firefox needs a sound output
+    if (name === 'chromium') {
+      await b.evaluate(async () => {
+        window.recordings = [];
+        const recording = await call.startRecording({ to: { write: (piece) => recordings.push(piece.size) } });
+        recording.finished.then(({ reason }) => recordings.push(reason));
+      });
+      await until(a, (id) => call.recordedBy.join() === id, ids[1]);
+      await until(b, 'recordings.length > 2');
+      await a.evaluate(() => call.allowRecording(false));
+      await until(b, 'recordings.at(-1) === "forbidden"');
+      await until(a, 'call.recordedBy.length === 0');
+    }
+
     // Alice is the host
     await a.evaluate(() => call.lock());
     await until(b, 'call.isLocked');
@@ -458,7 +472,7 @@ async function check(name) {
     await checkWorker(name, await open());
     if (LIVEKIT_URL) {
       await checkRoom(name, open);
-      await checkCall(open);
+      await checkCall(name, open);
     }
     equal(problems, [], 'errors in the page');
     console.log(`OK: encryption of group calls in ${name} ${browser.version()}${LIVEKIT_URL ? ', also through LiveKit' : ''}`);

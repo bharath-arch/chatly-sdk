@@ -3,6 +3,8 @@ export type GroupCallMessage =
   /** When the sender raised their hand, by their clock, or `null` if it is down */
   | { type: "hand"; raisedAt: number | null }
   | { type: "reaction"; emoji: string }
+  /** Whether the sender records the call */
+  | { type: "recording"; isOn: boolean }
   /** The sender's own poll. `result` once it is closed: how many chose each option */
   | { type: "poll"; id: string; question: string; options: readonly string[]; isMultiple: boolean; result: readonly number[] | null }
   /** All votes of the sender in polls that are not closed: the `itemId()` of a poll, and the positions of the options */
@@ -62,6 +64,8 @@ export function parseGroupCallMessage(value: unknown): GroupCallMessage | undefi
       return raisedAt === null || (typeof raisedAt === "number" && Number.isFinite(raisedAt)) ? { type, raisedAt } : undefined;
     case "reaction":
       return isEmoji(emoji) ? { type, emoji } : undefined;
+    case "recording":
+      return typeof message.isOn === "boolean" ? { type, isOn: message.isOn } : undefined;
     case "poll": {
       const { id, question, options, isMultiple, result } = message;
       if (!isOwnId(id) || !isShortText(question, LIMITS.pollQuestion) || typeof isMultiple !== "boolean") return undefined;
