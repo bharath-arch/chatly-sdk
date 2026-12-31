@@ -7,6 +7,12 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 import { Reconciler } from "./cluster.js";
 import type { Cluster } from "./cluster.js";
+import { InMemoryCallLinks } from "./callLinks.js";
+import type { CallLinkStore } from "./callLinks.js";
+import { GroupCallService } from "./groupCalls.js";
+import type { CallRooms } from "./groupCalls.js";
+import { IceService } from "./ice.js";
+import type { IceServer } from "./ice.js";
 import { KeyService, RequestRefused } from "./keys.js";
 import type { KeyDirectory } from "./keys.js";
 import { addressKey, Buckets, isLocalAddress, resolveLimits, TokenBucket } from "./limits.js";
@@ -16,9 +22,10 @@ import {
   CLOSE_TOO_MANY_CONNECTIONS,
   CLOSE_UNAUTHORIZED,
   InvalidFrame,
+  isKeyRequest,
   parseClientFrame,
 } from "./protocol.js";
-import type { ClientFrame, ErrorCode, KeyRequest, RelayMessage, ServerFrame } from "./protocol.js";
+import type { ClientFrame, ErrorCode, RelayMessage, ServerFrame, ServerRequest } from "./protocol.js";
 import { InMemoryQueue, keyOf, QueueFullError, sizeOf } from "./queue.js";
 import type { MessageQueue } from "./queue.js";
 
@@ -55,6 +62,27 @@ export interface ChatServerOptions {
    * Without this, they need another way to exchange keys.
    */
   keyDirectory?: KeyDirectory;
+
+  /**
+   * The STUN and TURN servers that a user should use for calls, such as from
+   * `createTurnServer()`. Without this, calls work only where a direct connection does.
+   */
+  getIceServers?: (userId: string) => IceServer[] | Promise<IceServer[]>;
+
+  /**
+   * The media server for group calls, such as `LiveKitRooms`. Members of a group may join
+   * its call. Needs `getGroupMembers`. Without this, there are no group calls.
+   */
+  groupCalls?: CallRooms;
+
+  /**
+   * Who may mute and remove people in the call of a group, lock it, and end it for everyone.
+   * Several people can be hosts. Default: nobody.
+   */
+  isCallHost?: (groupId: string, userId: string) => boolean | Promise<boolean>;
+
+  /** Where the links are kept with which hosts invite guests. Default: in memory, for one server. */
+  callLinks?: CallLinkStore;
 
   /** Whether someone may write to someone else, for example for block lists. Default: yes. */
   canSend?: (senderId: string, receiverId: string) => Promise<boolean> | boolean;
@@ -125,6 +153,8 @@ export class ChatServer {
   private readonly watchers = new Map<string, Set<Connection>>();
   private readonly queue: MessageQueue;
   private readonly keys: KeyService | undefined;
+  private readonly ice: IceService | undefined;
+  private readonly groupCalls: GroupCallService | undefined;
   private readonly heartbeat: NodeJS.Timeout;
   /** Messages and bytes per user */
   private readonly sending: Buckets<[TokenBucket, TokenBucket]>;
@@ -158,7 +188,11 @@ export class ChatServer {
         this.tellKeysLow(userId);
         this.tellOthers(userId, "keys-low");
       });
-    const { cluster } = options;
+    this.ice = options.getIceServers && new IceService(options.getIceServers);
+    const { cluster, groupCalls, getGroupMembers } = options;
+    if (groupCalls && getGroupMembers) {
+      this.groupCalls = new GroupCallService(groupCalls, getGroupMembers, (error) => this.report(error), options.isCallHost ?? (() => false), options.callLinks ?? new InMemoryCallLinks());
+    }
     this.cluster = cluster;
     // Three missed renewals mean that the server is gone
     this.presenceTtl = 3 * (options.heartbeatInterval ?? 30_000);
@@ -190,12 +224,18 @@ export class ChatServer {
       this.sending.prune();
       this.connects.prune();
       this.keys?.prune();
+      this.ice?.prune();
+      this.groupCalls?.prune();
+      this.groupCalls?.checkAll();
     }, options.heartbeatInterval ?? 30_000);
     this.heartbeat.unref();
   }
 
   /** Start a server. Rejects if it cannot listen. */
   static async start(options: ChatServerOptions): Promise<ChatServer> {
+    if (options.groupCalls && !options.getGroupMembers) {
+      throw new TypeError("groupCalls needs getGroupMembers, to know who may join");
+    }
     const { port, host, server, path } = options;
     if (typeof options.authenticate !== "function") {
       throw new TypeError("ChatServer needs an authenticate function");
@@ -256,6 +296,14 @@ export class ChatServer {
     }
   }
 
+  /**
+   * Put people out of the call of a group who are not members anymore. This happens every 30
+   * seconds by itself; call it after removing a member, to do it at once.
+   */
+  async checkGroupCall(groupId: string): Promise<void> {
+    await this.groupCalls?.check(groupId);
+  }
+
   async close(): Promise<void> {
     clearInterval(this.heartbeat);
     const closed = new Promise<void>((resolve) => this.wss.close(() => resolve()));
@@ -265,6 +313,7 @@ export class ChatServer {
     }, 2000);
     await closed;
     clearTimeout(force);
+    await this.groupCalls?.idle();
     await Promise.all([this.userChannels, this.presenceChannels, this.memberships].map((r) => r.idle()));
   }
 
@@ -449,11 +498,10 @@ export class ChatServer {
     connection: Connection,
     userId: string,
     id: string,
-    request: KeyRequest
+    request: ServerRequest
   ): Promise<void> {
     try {
-      if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
-      const result = await this.keys.handle(userId, request);
+      const result = await this.handleRequest(userId, request);
       this.send(connection, { type: "response", id, result: result ?? null });
     } catch (error) {
       if (!(error instanceof RequestRefused)) this.report(error);
@@ -467,6 +515,17 @@ export class ChatServer {
         error: { code, message, ...(retryAfter !== undefined && { retryAfter }) },
       });
     }
+  }
+
+  private async handleRequest(userId: string, request: ServerRequest): Promise<unknown> {
+    // Not an error: calls also work without, on many networks
+    if (request.action === "get-ice-servers") return this.ice?.handle(userId) ?? [];
+    if (isKeyRequest(request)) {
+      if (!this.keys) throw new RequestRefused("invalid", "This server does not store keys");
+      return this.keys.handle(userId, request);
+    }
+    if (!this.groupCalls) throw new RequestRefused("invalid", "This server has no group calls");
+    return this.groupCalls.handle(userId, request);
   }
 
   private async relay(connection: Connection, userId: string, message: RelayMessage): Promise<void> {
@@ -495,7 +554,7 @@ export class ChatServer {
         }
         recipients = [...new Set(members)].filter((member) => member !== userId);
       } else {
-        if (this.options.canSend && !(await this.options.canSend(userId, receiverId!))) {
+        if (this.options.canSend && !(await this.options.canSend(userId, receiverId!)) && !(await this.isCallSignal(userId, message))) {
           return this.refuse(connection, "forbidden", "You cannot write to this user", id);
         }
         recipients = [receiverId!];
@@ -515,6 +574,11 @@ export class ChatServer {
       this.report(error);
       this.refuse(connection, "internal", "The message could not be relayed", id);
     }
+  }
+
+  /** Guests can exchange keys with those in the call, and nothing that a user would see. */
+  private async isCallSignal(userId: string, { type, receiverId }: RelayMessage): Promise<boolean> {
+    return type === "system" && (await this.groupCalls?.areWithGuest(userId, receiverId!)) === true;
   }
 
   private deliver(connection: Connection, message: RelayMessage): void {

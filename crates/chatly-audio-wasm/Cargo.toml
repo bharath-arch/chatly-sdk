@@ -1,0 +1,24 @@
+[package]
+name = "chatly-audio-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+description = "Removes noise from a microphone for chatly-sdk, as WebAssembly in an audio worklet"
+publish = false
+
+[lib]
+# "rlib" is for the tests
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# RNNoise in pure Rust, with its trained model. Without the features for its command line tool.
+nnnoiseless = { version = "=0.5.2", default-features = false }
+
+[profile.release]
+codegen-units = 1
+lto = true
+# Not "s": this runs 100 times per second
+opt-level = 3
+panic = "abort"
+strip = true

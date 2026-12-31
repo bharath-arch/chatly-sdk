@@ -5,6 +5,9 @@
  * A connection starts with `auth`, and nothing else is accepted before `ready`.
  */
 
+import { MAX_LINK_LIFETIME, parseGroupCallControl } from "./groupCalls.js";
+import type { GroupCallRequest } from "./groupCalls.js";
+
 /** An encrypted message. The server can read who it is from and to, not what it says. */
 export interface RelayMessage {
   id: string;
@@ -47,13 +50,26 @@ export interface ClaimedKeys {
   oneTimeKey?: SignedKey;
 }
 
-/** Requests that get a `response`. The last three are always about the sender's own keys. */
+/** Requests that get a `response`. */
+export type ServerRequest =
+  | KeyRequest
+  /** Which STUN and TURN servers to use for a call */
+  | { action: "get-ice-servers" }
+  | GroupCallRequest;
+
+/** The last three are always about the sender's own keys. */
 export type KeyRequest =
   | { action: "get-keys"; userId: string }
   | { action: "claim-keys"; userId: string }
   | { action: "put-keys"; keys: DeviceKeys }
   | { action: "add-one-time-keys"; identityKey: string; keys: SignedKey[] }
   | { action: "count-one-time-keys" };
+
+const KEY_ACTIONS = ["get-keys", "claim-keys", "put-keys", "add-one-time-keys", "count-one-time-keys"];
+
+export function isKeyRequest(request: ServerRequest): request is KeyRequest {
+  return KEY_ACTIONS.includes(request.action);
+}
 
 export type ClientFrame =
   | { type: "auth"; token: string }
@@ -62,10 +78,10 @@ export type ClientFrame =
   | { type: "received"; id: string; senderId: string }
   /** Replaces the users whose presence this connection follows */
   | { type: "watch"; userIds: string[] }
-  | { type: "request"; id: string; request: KeyRequest }
+  | { type: "request"; id: string; request: ServerRequest }
   | { type: "ping" };
 
-export type ErrorCode = "invalid" | "forbidden" | "rate-limited" | "queue-full" | "internal";
+export type ErrorCode = "invalid" | "forbidden" | "locked" | "rate-limited" | "queue-full" | "internal";
 
 export type ServerFrame =
   | { type: "ready"; userId: string }
@@ -158,7 +174,7 @@ export function parseClientFrame(text: string): ClientFrame {
   }
 }
 
-function parseRequest(id: string, value: unknown): KeyRequest {
+function parseRequest(id: string, value: unknown): ServerRequest {
   const invalid = () => new InvalidFrame("Invalid request", id);
   if (!isFields(value)) throw invalid();
   switch (value.action) {
@@ -181,9 +197,44 @@ function parseRequest(id: string, value: unknown): KeyRequest {
     }
     case "count-one-time-keys":
       return { action: "count-one-time-keys" };
+    case "get-ice-servers":
+      return { action: "get-ice-servers" };
+    case "join-group-call":
+    case "get-group-call":
+      if (!isId(value.groupId)) throw invalid();
+      return { action: value.action, groupId: value.groupId };
+    case "control-group-call": {
+      const control = parseGroupCallControl(value.control, isId);
+      if (!isId(value.groupId) || !control) throw invalid();
+      return { action: value.action, groupId: value.groupId, control };
+    }
+    case "join-breakout":
+      if (!isId(value.groupId) || !isId(value.roomId)) throw invalid();
+      return { action: value.action, groupId: value.groupId, roomId: value.roomId };
+    case "create-call-link": {
+      const { action, groupId, lifetime } = value;
+      if (!isId(groupId)) throw invalid();
+      if (lifetime === undefined) return { action, groupId };
+      if (typeof lifetime !== "number" || !(lifetime > 0 && lifetime <= MAX_LINK_LIFETIME)) throw invalid();
+      return { action, groupId, lifetime };
+    }
+    case "get-call-links":
+      if (!isId(value.groupId)) throw invalid();
+      return { action: value.action, groupId: value.groupId };
+    case "revoke-call-link":
+      if (!isId(value.groupId) || !isId(value.linkId)) throw invalid();
+      return { action: value.action, groupId: value.groupId, linkId: value.linkId };
+    case "knock":
+      if (!isId(value.linkId) || !isName(value.name)) throw invalid();
+      return { action: value.action, linkId: value.linkId, name: value.name };
     default:
       throw invalid();
   }
+}
+
+/** One line, without the characters that reverse the text after them. */
+function isName(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 80 && !/[\p{Cc}\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(value);
 }
 
 function isKey(value: unknown): value is string {

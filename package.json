@@ -1,6 +1,6 @@
 {
   "name": "chatly-sdk",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -56,6 +56,38 @@
         "default": "./dist/server/redis.cjs"
       }
     },
+    "./calls": {
+      "import": {
+        "types": "./dist/calls/index.d.ts",
+        "default": "./dist/calls/index.js"
+      },
+      "require": {
+        "types": "./dist/calls/index.d.cts",
+        "default": "./dist/calls/index.cjs"
+      }
+    },
+    "./calls/livekit": {
+      "import": {
+        "types": "./dist/calls/livekit.d.ts",
+        "default": "./dist/calls/livekit.js"
+      },
+      "require": {
+        "types": "./dist/calls/livekit.d.cts",
+        "default": "./dist/calls/livekit.cjs"
+      }
+    },
+    "./calls/livekit-worker": "./dist/calls/livekit-worker.js",
+    "./calls/effects": {
+      "import": {
+        "types": "./dist/calls/effects.d.ts",
+        "default": "./dist/calls/effects.js"
+      },
+      "require": {
+        "types": "./dist/calls/effects.d.cts",
+        "default": "./dist/calls/effects.cjs"
+      }
+    },
+    "./calls/noise-worklet": "./dist/calls/noise-worklet.js",
     "./browser": {
       "types": "./dist/index.d.ts",
       "default": "./dist/chatly.browser.js"
@@ -68,7 +100,9 @@
     "CHANGELOG.md",
     "SECURITY.md",
     "docs/migration-v2-to-v3.md",
-    "src/crypto/vodozemac/generated/THIRD_PARTY_NOTICES.txt"
+    "src/crypto/vodozemac/generated/THIRD_PARTY_NOTICES.txt",
+    "src/calls/livekit/THIRD_PARTY_NOTICES.txt",
+    "src/calls/effects/generated/THIRD_PARTY_NOTICES.txt"
   ],
   "engines": {
     "node": ">=22"
@@ -131,6 +165,7 @@
     "fake-indexeddb": "^6.2.9",
     "fast-check": "^4.11.1",
     "jest": "^29.5.0",
+    "livekit-client": "2.26.3",
     "mongodb": "^8.0.0",
     "playwright": "^1.66.1",
     "react": "^19.3.1",

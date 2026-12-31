@@ -1,3 +1,4 @@
+import { isCallId } from "../calls/signals.js";
 import type { KeyStore } from "../keystore/adapters.js";
 import type { KeyDirectoryAdapter } from "../stores/adapters.js";
 import { EncryptionError, IdentityChangedError, SessionError, ValidationError } from "../utils/errors.js";
@@ -18,7 +19,7 @@ import {
   systemContent,
   userContent,
 } from "./messagePayload.js";
-import type { DirectEnvelope, MessageContent, Payload, SystemContent } from "./messagePayload.js";
+import type { CallContent, DirectEnvelope, MessageContent, Payload, SystemContent } from "./messagePayload.js";
 import { safetyNumber, sameSafetyNumber } from "./safetyNumber.js";
 import { base64ToBytes, bytesToBase64 } from "./utils.js";
 import { loadVodozemac, OlmSession } from "./vodozemac/index.js";
@@ -49,6 +50,21 @@ interface ArchivedMessage {
   payload: Payload;
 }
 
+/**
+ * Olm sessions that carry only the signals of one call each, the newest first. In the
+ * session of the chat, signals would overtake messages that wait to be sent, and their
+ * keys would be dropped after a few replies.
+ */
+interface CallsRecord {
+  version: number;
+  /** `session` is private, and missing once the call is over */
+  calls: Array<{ callId: string; session?: string }>;
+}
+
+/** Old calls make room for new ones, so that a contact cannot fill the key store. */
+const MAX_CALLS = 8;
+
+const callsSecret = (peerId: string) => JSON.stringify(["olm-calls", peerId]);
 const peerSecret = (peerId: string) => JSON.stringify(["olm-peer", peerId]);
 // The sender is included so that nobody can block another person's message by reusing its ID
 const messageSecret = ({ senderId, id }: DirectEnvelope) => JSON.stringify(["message", senderId, id]);
@@ -93,30 +109,81 @@ export class OlmMessenger {
   }
 
   /** Encrypt something for the other device rather than its user. No copy is kept. */
-  async encryptSystem(envelope: DirectEnvelope, content: SystemContent): Promise<string> {
+  async encryptSystem(
+    envelope: DirectEnvelope,
+    content: Exclude<SystemContent, CallContent>
+  ): Promise<string> {
     return this.seal(envelope, content, async () => {});
   }
 
+  /** Encrypt a call signal. The first one of a call starts a session for it. */
+  async encryptSignal(envelope: DirectEnvelope, content: CallContent): Promise<string> {
+    const { senderId: userId, receiverId: peerId } = envelope;
+    const { callId } = content;
+    await loadVodozemac();
+    return exclusively(this.keyStore, userId, async () => {
+      const saved = (await this.loadCalls(userId, peerId)).find((call) => call.callId === callId);
+      let session: OlmSession;
+      if (saved && saved.session === undefined) throw new SessionError("This call is over", { callId });
+      if (saved?.session !== undefined) {
+        session = OlmSession.fromSecretState(encoder.encode(saved.session));
+      } else {
+        const peer = await this.loadPeer(userId, peerId);
+        const started = await this.startSession(userId, peerId, peer);
+        session = started.session;
+        // Remembers who this is, as the first message would
+        if (!peer) {
+          await this.savePeer(userId, peerId, { version: RECORD_VERSION, ...started.identity, sessions: [] });
+        }
+      }
+      try {
+        const ciphertext = toWire(session.encrypt(encodePayload(createPayload(envelope, content))));
+        await this.saveCall(userId, peerId, callId, session);
+        return ciphertext;
+      } finally {
+        session.free();
+      }
+    });
+  }
+
   /**
-   * Decrypt a system message of the expected kind. This works once, so `keep` must save
+   * Forget the keys of a call that is over. Its ID is kept for a while, so that the server
+   * cannot start it again by sending an old invite once more.
+   */
+  async endCall(userId: string, peerId: string, callId: string): Promise<void> {
+    await exclusively(this.keyStore, userId, async () => {
+      const calls = await this.loadCalls(userId, peerId);
+      if (!calls.some((call) => call.callId === callId)) return;
+      const ended = calls.map((call) => (call.callId === callId ? { callId } : call));
+      await this.saveCalls(userId, peerId, ended);
+    });
+  }
+
+  /**
+   * Decrypt a system message of one of the expected kinds. This works once, so `keep` must save
    * what it needs; it runs before the session moves on.
    */
   async receiveSystem<Kind extends SystemContent["kind"]>(
     envelope: DirectEnvelope,
     ciphertext: string,
-    kind: Kind,
+    kinds: readonly Kind[],
     keep: (content: Extract<SystemContent, { kind: Kind }>) => Promise<void>
   ): Promise<void> {
     await loadVodozemac();
     const userId = envelope.receiverId;
     await exclusively(this.keyStore, userId, () =>
-      this.decryptNew(userId, envelope, ciphertext, async (payload) => keep(systemContent(payload, kind)))
+      this.decryptNew(userId, envelope, ciphertext, async (payload) => keep(systemContent(payload, kinds)))
     );
   }
 
   /** The identity a contact is known by, or `undefined` before first contact. */
   async knownIdentity(userId: string, peerId: string): Promise<PublicIdentity | undefined> {
     return this.loadPeer(userId, peerId);
+  }
+
+  /** The identity that is known of someone, or else the one that they published. */
+  async identityOf(userId: string, peerId: string): Promise<PublicIdentity | undefined> {
+    return (await this.loadPeer(userId, peerId)) ?? (await this.publishedIdentity(peerId));
   }
 
   private async seal(
@@ -273,6 +340,7 @@ export class OlmMessenger {
       }
       const peer = await this.loadPeer(userId, peerId);
       if (peer && sameIdentity(current, peer)) return;
+      await this.saveCalls(userId, peerId, []); // They belong to the old identity
       await this.savePeer(userId, peerId, { version: RECORD_VERSION, ...current, sessions: [] });
     });
   }
@@ -309,12 +377,33 @@ export class OlmMessenger {
           continue; // Not for this session. A failed attempt does not change it.
         }
         const payload = parsePayload(plaintext, envelope);
+        if (callIdOf(payload) !== undefined) throw wrongSession(envelope.id);
         const others = peer!.sessions.filter((_, other) => other !== index);
         await keep(payload);
         await this.savePeer(userId, peerId, {
           ...peer!,
           sessions: [decoder.decode(session.exportSecretState()), ...others],
         });
+        return payload;
+      } finally {
+        session.free();
+      }
+    }
+
+    for (const { callId, session: state } of await this.loadCalls(userId, peerId)) {
+      if (state === undefined) continue;
+      const session = OlmSession.fromSecretState(encoder.encode(state));
+      try {
+        let plaintext;
+        try {
+          plaintext = session.decrypt(message);
+        } catch {
+          continue;
+        }
+        const payload = parsePayload(plaintext, envelope);
+        if (callIdOf(payload) !== callId) throw wrongSession(envelope.id);
+        await keep(payload);
+        await this.saveCall(userId, peerId, callId, session);
         return payload;
       } finally {
         session.free();
@@ -354,6 +443,11 @@ export class OlmMessenger {
       }
       try {
         const payload = parsePayload(accepted.plaintext, envelope);
+        const callId = callIdOf(payload);
+        // Only the server sending an old invite again would start a known call once more
+        if (callId !== undefined && (await this.loadCalls(userId, peerId)).some((call) => call.callId === callId)) {
+          throw wrongSession(envelope.id);
+        }
         // In this order, a crash in between never loses the message
         await keep(payload);
         await this.savePeer(userId, peerId, {
@@ -362,10 +456,11 @@ export class OlmMessenger {
           signingKey: identity.signingKey,
           ...(peer?.verified && { verified: true }),
           sessions: [
-            decoder.decode(accepted.session.exportSecretState()),
+            ...(callId === undefined ? [decoder.decode(accepted.session.exportSecretState())] : []),
             ...(peer?.sessions ?? []),
           ].slice(0, MAX_SESSIONS),
         });
+        if (callId !== undefined) await this.saveCall(userId, peerId, callId, accepted.session);
         await account.save();
         return payload;
       } finally {
@@ -390,6 +485,23 @@ export class OlmMessenger {
     await saveRecord(this.keyStore, userId, messageSecret(envelope), record);
   }
 
+  private async loadCalls(userId: string, peerId: string): Promise<CallsRecord["calls"]> {
+    return (await loadRecord<CallsRecord>(this.keyStore, userId, callsSecret(peerId)))?.calls ?? [];
+  }
+
+  private async saveCalls(userId: string, peerId: string, calls: CallsRecord["calls"]): Promise<void> {
+    if (calls.length === 0) return this.keyStore.deleteSecret(userId, callsSecret(peerId));
+    const record: CallsRecord = { version: RECORD_VERSION, calls };
+    await saveRecord(this.keyStore, userId, callsSecret(peerId), record);
+  }
+
+  /** Save the state of a call's session, and make it the newest. */
+  private async saveCall(userId: string, peerId: string, callId: string, session: OlmSession): Promise<void> {
+    const others = (await this.loadCalls(userId, peerId)).filter((call) => call.callId !== callId);
+    const state = decoder.decode(session.exportSecretState());
+    await this.saveCalls(userId, peerId, [{ callId, session: state }, ...others].slice(0, MAX_CALLS));
+  }
+
   private loadPeer(userId: string, peerId: string): Promise<PeerRecord | undefined> {
     return loadRecord<PeerRecord>(this.keyStore, userId, peerSecret(peerId));
   }
@@ -397,6 +509,19 @@ export class OlmMessenger {
   private savePeer(userId: string, peerId: string, record: PeerRecord): Promise<void> {
     return saveRecord(this.keyStore, userId, peerSecret(peerId), record);
   }
+}
+
+/** The call that a message is a signal of, or `undefined` if it is something else. */
+function callIdOf({ content, envelope }: Payload): string | undefined {
+  if (content.type !== "system" || content.kind !== "call") return undefined;
+  if (!isCallId(content.callId)) {
+    throw new EncryptionError("The content of the message is malformed", { messageId: envelope.id });
+  }
+  return content.callId;
+}
+
+function wrongSession(messageId: string): EncryptionError {
+  return new EncryptionError("The message belongs to another session", { messageId });
 }
 
 function sameIdentity(a: PublicIdentity, b: PublicIdentity): boolean {

@@ -2610,6 +2610,7 @@ Base SDK Error class
 - [`IdentityChangedError`](#identitychangederror)
 - [`TransportError`](#transporterror)
 - [`ConfigError`](#configerror)
+- [`MediaError`](chatly-sdk/calls.md#mediaerror)
 
 #### Constructors
 
@@ -4606,6 +4607,216 @@ Check if transport is connected
 
 ***
 
+<a id="groupcalllink"></a>
+
+### GroupCallLink
+
+Whoever has it can ask to join the call of a group.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-id-5"></a> `id` | `string` | Put it into the address of your page, after the `#`, so that it is not sent to web servers |
+| <a id="property-groupid-3"></a> `groupId` | `string` | - |
+| <a id="property-createdby"></a> `createdBy` | `string` | - |
+| <a id="property-createdat-2"></a> `createdAt` | `number` | - |
+| <a id="property-expiresat"></a> `expiresAt` | `number` | - |
+
+***
+
+<a id="groupcalldirectory"></a>
+
+### GroupCallDirectory
+
+Asks a server about the calls of groups.
+
+#### Methods
+
+<a id="join"></a>
+
+##### join()
+
+```ts
+join(groupId): Promise<{
+  url: string;
+  token: string;
+  isHost?: boolean;
+  serverTime?: number;
+}>;
+```
+
+What is needed to join the call of a group. Rejects if the user is not a member.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<\{
+  `url`: `string`;
+  `token`: `string`;
+  `isHost?`: `boolean`;
+  `serverTime?`: `number`;
+\}\>
+
+<a id="joinbreakout"></a>
+
+##### joinBreakout()
+
+```ts
+joinBreakout(groupId, roomId): Promise<{
+  url: string;
+  token: string;
+}>;
+```
+
+Get access to a breakout room. Rejects if a host did not put the user there.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `roomId` | `string` |
+
+###### Returns
+
+`Promise`\<\{
+  `url`: `string`;
+  `token`: `string`;
+\}\>
+
+<a id="createlink"></a>
+
+##### createLink()
+
+```ts
+createLink(groupId, options?): Promise<GroupCallLink>;
+```
+
+Make a link for guests. For hosts. `lifetime` is in ms. Default: 7 days
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `options?` | \{ `lifetime?`: `number`; \} |
+| `options.lifetime?` | `number` |
+
+###### Returns
+
+`Promise`\<[`GroupCallLink`](#groupcalllink)\>
+
+<a id="links"></a>
+
+##### links()
+
+```ts
+links(groupId): Promise<GroupCallLink[]>;
+```
+
+The links that are still valid. For hosts.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<[`GroupCallLink`](#groupcalllink)[]\>
+
+<a id="revokelink"></a>
+
+##### revokeLink()
+
+```ts
+revokeLink(groupId, linkId): Promise<void>;
+```
+
+Nobody can ask with it anymore. Those who are in the call stay. For hosts.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `linkId` | `string` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="knock"></a>
+
+##### knock()
+
+```ts
+knock(linkId, name): Promise<GroupCallKnock>;
+```
+
+Ask to come in. `CallManager.joinWithLink()` does it, and repeats it.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `linkId` | `string` |
+| `name` | `string` |
+
+###### Returns
+
+`Promise`\<[`GroupCallKnock`](#groupcallknock)\>
+
+<a id="control"></a>
+
+##### control()
+
+```ts
+control(groupId, control): Promise<void>;
+```
+
+Mute, remove, lock, admit, refuse, allow recording or end. Rejects if the user is not a host.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+| `control` | [`GroupCallControl`](#groupcallcontrol) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="participants"></a>
+
+##### participants()
+
+```ts
+participants(groupId): Promise<string[]>;
+```
+
+Who is in the call of a group. Empty if there is none.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `groupId` | `string` |
+
+###### Returns
+
+`Promise`\<`string`[]\>
+
+***
+
 <a id="websocketclientoptions"></a>
 
 ### WebSocketClientOptions
@@ -4698,6 +4909,188 @@ a transport that supports it can deliver it again.
 #### Returns
 
 `void` \| `boolean` \| `Promise`\<`void` \| `boolean`\>
+
+***
+
+<a id="groupcallcontrol"></a>
+
+### GroupCallControl
+
+```ts
+type GroupCallControl = 
+  | {
+  type: "mute";
+  userId?: string;
+  source: "microphone" | "camera" | "screen";
+  roomId?: string;
+}
+  | {
+  type: "open-breakouts";
+  rooms: object[];
+}
+  | {
+  type: "move";
+  userId: string;
+  roomId: string | null;
+}
+  | {
+  type: "close-breakouts";
+  delay: number;
+}
+  | {
+  type: "remove";
+  userId: string;
+}
+  | {
+  type: "lock";
+  isLocked: boolean;
+}
+  | {
+  type: "recording";
+  isAllowed: boolean;
+}
+  | {
+  type: "admit" | "refuse";
+  userId: string;
+}
+  | {
+  type: "end";
+};
+```
+
+What a host can do in the call of a group.
+
+#### Union Members
+
+##### Type Literal
+
+```ts
+{
+  type: "mute";
+  userId?: string;
+  source: "microphone" | "camera" | "screen";
+  roomId?: string;
+}
+```
+
+With `roomId`, in a breakout room
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "open-breakouts";
+  rooms: object[];
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "move";
+  userId: string;
+  roomId: string | null;
+}
+```
+
+`null` for the main call
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "close-breakouts";
+  delay: number;
+}
+```
+
+After `delay` ms
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "remove";
+  userId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "lock";
+  isLocked: boolean;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "recording";
+  isAllowed: boolean;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "admit" | "refuse";
+  userId: string;
+}
+```
+
+***
+
+##### Type Literal
+
+```ts
+{
+  type: "end";
+}
+```
+
+***
+
+<a id="groupcallknock"></a>
+
+### GroupCallKnock
+
+```ts
+type GroupCallKnock = 
+  | {
+  status: "not-started" | "waiting";
+}
+  | {
+  status: "member";
+  groupId: string;
+}
+  | {
+  status: "admitted";
+  groupId: string;
+  introducerId: string;
+  url: string;
+  token: string;
+  serverTime?: number;
+};
+```
 
 ## Enumerations
 
@@ -4799,6 +5192,52 @@ Split a 2.x user into its public profile and its private identity.
 | ------ | ------ |
 | `profile` | [`UserProfile`](#userprofile) |
 | `identity` | [`LocalIdentity`](#localidentity) |
+
+***
+
+<a id="servergroupcalls"></a>
+
+### serverGroupCalls()
+
+```ts
+function serverGroupCalls(client): GroupCallDirectory;
+```
+
+Asks a `chatly-sdk/server` with the option `groupCalls`, over the connection of a
+`WebSocketClient`. Pass the result as `groupCalls` to a `CallManager`.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `client` | `Pick`\<[`WebSocketClient`](#websocketclient), `"request"`\> |
+
+#### Returns
+
+[`GroupCallDirectory`](#groupcalldirectory)
+
+***
+
+<a id="servericeservers"></a>
+
+### serverIceServers()
+
+```ts
+function serverIceServers(client): () => Promise<RTCIceServer[]>;
+```
+
+Asks a `chatly-sdk/server` for STUN and TURN servers, over the connection of a
+`WebSocketClient`. Pass the result as `iceServers` to a `CallManager`.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `client` | `Pick`\<[`WebSocketClient`](#websocketclient), `"request"`\> |
+
+#### Returns
+
+() => `Promise`\<`RTCIceServer`[]\>
 
 ***
 

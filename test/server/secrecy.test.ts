@@ -125,15 +125,17 @@ it('nothing secret reaches the server, the shared stores or the file storage', a
       };
       const device = await newUser(shared, name, options);
       await device.sdk.publishKeys();
-      const read: string[] = [];
+      // In the order in which they arrived. Decrypting a file takes longer than a text
+      const arrived: Array<string | undefined> = [];
       device.sdk.on(EVENTS.MESSAGE_RECEIVED, async (message: Message) => {
+        const place = arrived.push(undefined) - 1;
         const text = message.media
           ? await device.sdk.decryptMediaMessage(message, device.profile).then(({ text, media }) => `${text} ${media.metadata.filename}`)
           : await device.sdk.decryptMessage(message, device.profile);
         device.sdk.markAsRead(message);
-        read.push(text);
+        arrived[place] = text;
       });
-      return { ...device, keyStore, read };
+      return { ...device, keyStore, get read() { return arrived.filter((text) => text !== undefined); } };
     };
     const [alice, bob, carol] = [await user('alice'), await user('bob'), await user('carol')];
     const all = [alice, bob, carol];

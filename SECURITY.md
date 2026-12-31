@@ -55,6 +55,49 @@ This section says what Chatly is meant to protect, from whom, and where it curre
 - Denial of service against the server.
 - Applications built on Chatly that log or store decrypted content themselves.
 
+### Calls (experimental)
+
+Calls are new. Their authors have [reviewed them](docs/security-review-calls.md) against the goals below, and no independent third party has. This is what they are designed to protect, see the [design record](docs/adr/0002-calls.md):
+
+| Asset | Goal |
+|---|---|
+| Audio, video and shared screens | Only the participants can hear and see them, not the chat server, a TURN server or a media server. |
+| Call signals | End-to-end encrypted, like messages. Nobody else can change them or start a call in someone's name. |
+
+What stays visible:
+
+- **The chat server** sees who exchanges system messages with whom, and when. It can guess from this that they are calling.
+- **A TURN or media server** sees the IP addresses of the participants, when they are in a call, and how much they send. That can reveal who is speaking.
+- **The other person in a 1:1 call** sees the user's IP address, unless all media goes through TURN (`relayOnly`).
+- **Participants** can record a call. Nothing can prevent that. Chatly tells everyone when its own recording runs, and a host can forbid it, but changed software or a screen recorder ignores both.
+
+Group calls go through a media server, which gets no keys. What it can still do:
+
+- Leave media out, delay it, or send again what someone said earlier in the same call. LiveKit's encryption does not notice that.
+- Hold back what participants tell each other, such as that a recording runs, or that they are gone.
+- Say wrongly that someone is muted, or that a camera is a screen. It cannot make one person look like another, because everyone has a key of their own.
+- See who is in a call, when, and how much they send.
+
+Everyone in a call has the keys of everyone else in it. So someone in the call who works together with the media server could send something in another participant's name, such as sound, a raised hand or a vote in a poll. Do not use polls for decisions that matter. Messages in the chat do not have this problem.
+
+[Breakout rooms](./docs/calls.md#breakout-rooms) have keys of their own, which only those in the room get. The server decides who goes where. A dishonest one could put someone from the main call into another room, where everyone sees them.
+
+[Captions](./docs/calls.md#captions) are recognised on the device of the one who speaks, if they turned them on. With a service that the app chose instead, that service hears them.
+
+What a [host](./docs/calls.md#hosts) does is enforced by the chat server and the media server, not by encryption. If the two are dishonest, someone whom a host removed can stay in the call, as long as they are a member of the group. Nobody can turn on someone else's microphone or camera, not even a dishonest server.
+
+[Guests](./docs/calls.md#guests-and-the-waiting-room) join with a link and are not in the group:
+
+- A link only lets someone ask. A host's device decides, and tells the others who the guest is, end-to-end encrypted and with the guest's identity key. The servers cannot bring anyone in, or later put someone else in a guest's place.
+- The name of a guest is not verified. The server also says which keys belong to a guest who is waiting, so a dishonest one could ask to come in under the name of an expected guest. Only comparing safety numbers reveals that.
+- A guest believes the server at first about who let them in. A dishonest server could connect them with a call that is not the one they expect.
+- Any member of the group can bring a guest in with changed software and the help of the server, as they could also pass on what they hear.
+- When a guest is removed, no device gives them keys anymore, even if the servers do not put them out. Someone who has the link can ask again as another guest, so revoke the link too, or lock the call.
+
+Someone who is removed from a group hears the others for up to 30 seconds longer if their devices are not told of it.
+
+As with messages, a server that hands out false keys could take part in a call with a contact who was not verified. Comparing safety numbers reveals it.
+
 ### Current state of 2.x
 
 2.x **does not yet meet the goals above.** The known gaps:
@@ -85,7 +128,7 @@ An AI-assisted static source review of `3.0.1` (`323e926`) using Gemini is docum
 - Put rate limits and authorisation on your user and group endpoints.
 - Exchange keys through `chatly-sdk/server`, or let users publish only their own keys to your `KeyDirectoryAdapter`, and rate-limit `claimKeys()`. Signatures stop a server from mixing keys of different users, but not from publishing a whole false identity. Only comparing safety numbers reveals that, so offer it in your app, and show which contacts are verified.
 - The `keyStore` also holds a copy of every 1:1 message, because Olm can decrypt each only once, and the keys of every group message. Forward secrecy protects messages captured on the way, not a device whose key store is opened.
-- Treat what a contact sends as untrusted, even though it is encrypted. The SDK checks its form, not its meaning: never insert text into a page as HTML, and offer files of type `application/octet-stream` as downloads.
+- Treat what a contact sends as untrusted, even though it is encrypted. The SDK checks its form, not its meaning: never insert text into a page as HTML, also not names, captions, polls and questions in calls, and offer files of type `application/octet-stream` as downloads.
 - A custom `StorageProvider` receives keys that the sender of a message chose. Refuse those that lead outside the place for chat files. With `S3StorageProvider`, give the app a bucket, or permissions, that cover only those.
 - Leave `readLegacyMessages` off unless you have 2.x history. Whoever obtained a 2.x private key, or knows a group ID, can forge messages in that format.
 - Set `confirmNewMembers`, or at least show `group:members-changed`, so that users notice when the server adds someone to a group.

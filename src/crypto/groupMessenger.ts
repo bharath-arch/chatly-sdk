@@ -307,7 +307,7 @@ export class GroupMessenger {
       receiverId: userId,
       type: "system",
     };
-    await this.direct.receiveSystem(direct, key, "group-key", async (content) => {
+    await this.direct.receiveSystem(direct, key, ["group-key"], async (content) => {
       if (content.groupId !== groupId || content.sessionId !== wire.sessionId) {
         throw new EncryptionError("The group key belongs to another group or session", { messageId });
       }

@@ -40,8 +40,8 @@ export async function newUser(server: Server, name: string, options: Partial<Cha
 }
 
 /** The user loses their device and sets up a new one with the same account. */
-export async function reinstall(server: Server, profile: UserProfile, old: InMemoryKeyStore) {
-  const device = newDevice(server);
+export async function reinstall(server: Server, profile: UserProfile, old: InMemoryKeyStore, options: Partial<ChatSDKConfig> = {}) {
+  const device = newDevice(server, options);
   await device.keyStore.save((await old.load(profile.id))!);
   await device.sdk.setCurrentUser(profile);
   await device.sdk.publishKeys({ replaceIdentity: true });

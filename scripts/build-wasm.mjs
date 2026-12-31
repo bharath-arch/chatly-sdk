@@ -1,7 +1,10 @@
-// Rebuilds src/crypto/vodozemac/generated/ from crates/chatly-crypto-wasm.
+// Rebuilds the WebAssembly in src/ from the Rust crates:
 //
-// Only needed after changing the Rust crate. Requires Rust with the
-// wasm32-unknown-unknown target and `cargo install wasm-bindgen-cli@0.2.130 --locked`.
+//   node scripts/build-wasm.mjs crypto   crates/chatly-crypto-wasm -> src/crypto/vodozemac/generated/
+//   node scripts/build-wasm.mjs audio    crates/chatly-audio-wasm  -> src/calls/effects/generated/
+//
+// Only needed after changing one of them. Requires Rust with the wasm32-unknown-unknown
+// target, and for `crypto` also `cargo install wasm-bindgen-cli@0.2.130 --locked`.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -9,8 +12,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const crate = join(root, 'crates', 'chatly-crypto-wasm');
-const output = join(root, 'src', 'crypto', 'vodozemac', 'generated');
+const name = process.argv[2] ?? 'crypto';
+if (!['crypto', 'audio'].includes(name)) throw new Error('Say which one to build: crypto or audio');
+const crate = join(root, 'crates', `chatly-${name}-wasm`);
+const output = join(root, 'src', ...(name === 'crypto' ? ['crypto', 'vodozemac'] : ['calls', 'effects']), 'generated');
+const binary = join('wasm32-unknown-unknown', 'release', `chatly_${name}_wasm.wasm`);
 const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
 const target = join(crate, 'target');
 const temporary = mkdtempSync(join(tmpdir(), 'chatly-wasm-'));
@@ -46,7 +52,7 @@ function thirdPartyNotices() {
 
   const readText = (file) => readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trim();
   const vodozemac = packages.find((pkg) => pkg.name === 'vodozemac');
-  const apacheLicense = readText(join(dirname(vodozemac.manifest_path), 'LICENSE'));
+  const apacheLicense = vodozemac && readText(join(dirname(vodozemac.manifest_path), 'LICENSE'));
 
   const byText = new Map();
   for (const id of included) {
@@ -56,7 +62,7 @@ function thirdPartyNotices() {
     const texts = files.map((file) => readText(join(directory, file)));
     if (texts.length === 0) {
       // matrix-pickle declares Apache-2.0 but does not include the text
-      if (pkg.license !== 'Apache-2.0') throw new Error(`No license file found for ${pkg.name}`);
+      if (pkg.license !== 'Apache-2.0' || !apacheLicense) throw new Error(`No license file found for ${pkg.name}`);
       texts.push(apacheLicense);
     }
     for (const text of texts) {
@@ -78,21 +84,22 @@ try {
     // Keep local paths out of the binary, so the build does not depend on them.
     { RUSTFLAGS: `--remap-path-prefix=${cargoHome}=/cargo --remap-path-prefix=${crate}=/crate` }
   );
-  run('wasm-bindgen', [
-    join(target, 'wasm32-unknown-unknown', 'release', 'chatly_crypto_wasm.wasm'),
-    '--target', 'web',
-    '--omit-default-module-path', // No import.meta.url: the binary is embedded below
-    '--remove-name-section',
-    '--remove-producers-section',
-    '--out-dir', temporary,
-    '--out-name', 'bindings',
-  ]);
+  if (name === 'crypto') {
+    run('wasm-bindgen', [
+      join(target, binary),
+      '--target', 'web',
+      '--omit-default-module-path', // No import.meta.url: the binary is embedded below
+      '--remove-name-section',
+      '--remove-producers-section',
+      '--out-dir', temporary,
+      '--out-name', 'bindings',
+    ]);
+  }
 
   mkdirSync(output, { recursive: true });
-  copyFileSync(join(temporary, 'bindings.js'), join(output, 'bindings.js'));
-  copyFileSync(join(temporary, 'bindings.d.ts'), join(output, 'bindings.d.ts'));
+  if (name === 'crypto') for (const file of ['bindings.js', 'bindings.d.ts']) copyFileSync(join(temporary, file), join(output, file));
   writeFileSync(join(output, 'THIRD_PARTY_NOTICES.txt'), thirdPartyNotices());
-  const wasm = readFileSync(join(temporary, 'bindings_bg.wasm'));
+  const wasm = readFileSync(name === 'crypto' ? join(temporary, 'bindings_bg.wasm') : join(target, binary));
   // Embedded as base64 so that no bundler or server has to locate a .wasm file.
   writeFileSync(
     join(output, 'wasm.ts'),

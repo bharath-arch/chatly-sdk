@@ -20,6 +20,7 @@ import type { StorageProvider } from "./storage/adapters.js";
 import { ChatSession } from "./chat/ChatSession.js";
 import { GroupSession } from "./chat/GroupSession.js";
 import type { KeyStore } from "./keystore/adapters.js";
+import type { CallSignal } from "./calls/signals.js";
 import { generateIdentityKeyPair, isMatchingKeyPair } from "./crypto/keys.js";
 import { DeviceKeyManager } from "./crypto/deviceKeyManager.js";
 import type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";
@@ -29,9 +30,9 @@ import { logger, LogLevel } from "./utils/logger.js";
 import { validateUsername, validateReceivedMessage, validateMessage, validateGroupName, validateGroupMembers } from "./utils/validation.js";
 import { GroupMembers } from "./chat/groupMembers.js";
 import type { GroupMembersChange } from "./chat/groupMembers.js";
-import { ConfigError, IdentityChangedError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
+import { ConfigError, IdentityChangedError, NetworkError, SDKError, SessionError, StorageError, TransportError, ValidationError } from "./utils/errors.js";
 import { Outbox } from "./chat/outbox.js";
-import { openReceipt, ReceiptSender } from "./chat/receipts.js";
+import { readReceipt, ReceiptSender } from "./chat/receipts.js";
 import { GroupMessenger } from "./crypto/groupMessenger.js";
 import { EVENTS, ConnectionState } from "./constants.js";
 
@@ -45,6 +46,14 @@ const receivedKey = ({ senderId, id }: Message) => JSON.stringify([senderId, id]
 function remember(set: Set<string>, key: string): void {
   set.add(key);
   if (set.size > MAX_REMEMBERED) set.delete(set.values().next().value!);
+}
+
+/** @internal */
+export interface ReceivedCallSignal {
+  callId: string;
+  /** Who sent it. Proven by the encryption, not by the server */
+  contactId: string;
+  signal: CallSignal;
 }
 
 export interface ChatSDKConfig {
@@ -104,6 +113,7 @@ export class ChatSDK extends EventEmitter {
   /** Set while there is a user and a transport */
   private outbox: Outbox | undefined;
   private receipts: ReceiptSender | undefined;
+  private callHandler: ((received: ReceivedCallSignal) => void) | undefined;
   /** Who the transport is connected as */
   private connectedAs: string | undefined;
   private readonly turns = new Map<string, Promise<void>>();
@@ -226,22 +236,173 @@ export class ChatSDK extends EventEmitter {
     const { currentUser } = this;
     if (!currentUser || message.receiverId !== currentUser.id) return true;
     const { messageStore, groupStore } = this.config;
+    const { id, senderId, timestamp, ciphertext } = message;
+    /** Runs once the message is used up, so that a handler cannot make it arrive again */
+    let report = () => {};
     try {
-      const { status, receipts } = await openReceipt(
-        message,
-        currentUser.id,
-        this.contacts().messenger,
-        messageStore,
-        groupStore
+      await this.contacts().messenger.receiveSystem(
+        { id, senderId, receiverId: currentUser.id, timestamp, type: 'system' },
+        ciphertext,
+        ['receipt', 'call'],
+        async (content) => {
+          if (content.kind === 'call') {
+            const { callId, signal } = content;
+            report = () => this.callHandler?.({ callId, contactId: senderId, signal });
+            return;
+          }
+          const receipts = await readReceipt(content, message, currentUser.id, messageStore, groupStore);
+          const event = content.status === 'read' ? EVENTS.MESSAGE_READ : EVENTS.MESSAGE_DELIVERED;
+          report = () => receipts.forEach((receipt) => this.emit(event, receipt));
+        }
       );
-      const event = status === 'read' ? EVENTS.MESSAGE_READ : EVENTS.MESSAGE_DELIVERED;
-      for (const receipt of receipts) this.emit(event, receipt);
-      return true;
     } catch (error) {
-      logger.warn('Could not read a receipt', error);
+      logger.warn('Could not read a system message', error);
       // Trying again only helps if a store or the server failed
       return error instanceof SDKError && !error.retryable;
     }
+    try {
+      report();
+    } catch (error) {
+      logger.error('A handler of a system message failed', error);
+    }
+    return true;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. `lockName` is set if several tabs share the key store.
+   *
+   * @internal
+   */
+  callContext(): { userId: string; lockName: string | undefined } {
+    return { userId: this.requireUser(), lockName: this.config.keyStore.lockName };
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. The members of a group who may get keys. Someone new is
+   * left out if `confirmNewMembers` refuses them, and added to `refused`, so that the app is
+   * not asked again. Rejects if the user is not a member.
+   *
+   * @internal
+   */
+  async callMembers(userId: string, groupId: string, refused: Set<string>): Promise<string[]> {
+    if (this.requireUser() !== userId) throw new SessionError('Another user is signed in now', { userId });
+    const group = await this.config.groupStore.findById(groupId);
+    const memberIds = group?.members.map(({ id }) => id) ?? [];
+    if (!memberIds.includes(userId)) throw new SessionError('You are not a member of this group', { groupId });
+    const { keyStore, confirmNewMembers } = this.config;
+    const members = new GroupMembers(keyStore, userId, groupId);
+    const accepted = () => memberIds.filter((id) => !refused.has(id));
+    try {
+      await members.check(accepted(), {
+        confirmNewMembers: confirmNewMembers && (async (change) => {
+          const isConfirmed = (await confirmNewMembers(change)) === true;
+          if (!isConfirmed) for (const id of change.added) refused.add(id);
+          return isConfirmed;
+        }),
+        onMembersChanged: (change) => void this.emit(EVENTS.GROUP_MEMBERS_CHANGED, change),
+      });
+    } catch (error) {
+      // Refused. Everyone else can still take part
+      if (!(error instanceof SessionError)) throw error;
+    }
+    return accepted();
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`.
+   *
+   * @internal
+   */
+  async isGroupMember(groupId: string, contactId: string): Promise<boolean> {
+    const group = await this.config.groupStore.findById(groupId);
+    return group?.members.some(({ id }) => id === contactId) ?? false;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. Replaces the handler. It gets signals of any contact that
+   * the server lets through, in the order they arrive.
+   *
+   * @internal
+   */
+  onCallSignal(handler: ((received: ReceivedCallSignal) => void) | undefined): void {
+    this.callHandler = handler;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. Sends a signal now or rejects. It does not go through the
+   * outbox: it must not wait for messages, and is worthless after a restart. With
+   * `identityKey`, it is not sent to anyone who has another one.
+   *
+   * @internal
+   */
+  async sendCallSignal(userId: string, contactId: string, callId: string, signal: CallSignal, identityKey?: string): Promise<void> {
+    if (this.requireUser() !== userId) {
+      throw new SessionError('Another user is signed in now', { userId });
+    }
+    if (contactId === userId) throw new ValidationError('You cannot call yourself', { userId });
+    const { transport } = this.config;
+    // While switching users, the transport can still be connected as the previous one
+    const isConnected = () => this.connectedAs === userId && transport?.isConnected() === true;
+    if (!isConnected()) throw new NetworkError('Not connected, so calls are not possible');
+    const envelope = {
+      id: generateUUID(),
+      senderId: userId,
+      receiverId: contactId,
+      timestamp: Date.now(),
+      type: 'system' as const,
+    };
+    const ciphertext = await this.contacts().messenger.encryptSignal(envelope, {
+      type: 'system',
+      kind: 'call',
+      callId,
+      signal,
+    });
+    // After encrypting, because it is certain only now which identity can read it
+    if (identityKey !== undefined && !(await this.hasCallIdentity(userId, contactId, identityKey))) {
+      throw new SessionError('This is not the person who was let into the call', { contactId });
+    }
+    if (!isConnected()) throw new NetworkError('The connection closed before the signal was sent');
+    await transport!.send({ ...envelope, ciphertext, iv: '' });
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. Whether signals of a contact are encrypted with this
+   * identity, once at least one was exchanged.
+   *
+   * @internal
+   */
+  async hasCallIdentity(userId: string, contactId: string, identityKey: string): Promise<boolean> {
+    return (await this.contacts().messenger.knownIdentity(userId, contactId))?.identityKey === identityKey;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. The identity key of a contact, also if the user never wrote
+   * to them.
+   *
+   * @internal
+   */
+  async callIdentity(userId: string, contactId: string): Promise<string | undefined> {
+    return (await this.contacts().messenger.identityOf(userId, contactId))?.identityKey;
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. The names in a group, by user ID.
+   *
+   * @internal
+   */
+  async callNames(groupId: string): Promise<Map<string, string>> {
+    const group = await this.config.groupStore.findById(groupId);
+    return new Map(group?.members.map(({ id, username }) => [id, username]));
+  }
+
+  /**
+   * Used by `chatly-sdk/calls`. Forgets the keys of a call that is over.
+   *
+   * @internal
+   */
+  async endCallSession(userId: string, contactId: string, callId: string): Promise<void> {
+    const { keyStore, keyDirectory } = this.config;
+    await new OlmMessenger(keyStore, keyDirectory).endCall(userId, contactId, callId);
   }
 
   /**
@@ -1051,6 +1212,8 @@ export * from "./transport/adapters.js";
 export * from "./transport/memoryTransport.js";
 export * from "./transport/websocketClient.js";
 export * from "./transport/serverKeyDirectory.js";
+export * from "./transport/serverIceServers.js";
+export * from "./transport/serverGroupCalls.js";
 export * from "./models/user.js";
 export * from "./models/deviceKeys.js";
 export type { PublishKeysOptions } from "./crypto/deviceKeyManager.js";

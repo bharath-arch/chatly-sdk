@@ -111,7 +111,7 @@ A user's waiting messages, oldest first.
 
 ###### Implementation of
 
-[`MessageQueue`](../server.md#messagequeue).[`list`](../server.md#list)
+[`MessageQueue`](../server.md#messagequeue).[`list`](../server.md#list-2)
 
 <a id="remove"></a>
 
@@ -139,7 +139,7 @@ remove(
 
 ###### Implementation of
 
-[`MessageQueue`](../server.md#messagequeue).[`remove`](../server.md#remove)
+[`MessageQueue`](../server.md#messagequeue).[`remove`](../server.md#remove-4)
 
 ***
 

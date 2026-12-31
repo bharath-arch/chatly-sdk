@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { ConnectionState, InMemoryKeyDirectory, InMemoryKeyStore, SDKError } from '../src/index.js';
 import type { Message, MessageHandler, TransportAdapter } from '../src/index.js';
+import { parseCallSignal } from '../src/calls/signals.js';
 import { DeviceKeyManager } from '../src/crypto/deviceKeyManager.js';
 import {
   loadVodozemac, MegolmInboundSession, MegolmOutboundSession, OlmAccount, OlmSession,
@@ -262,5 +263,37 @@ describe('frames that a client sends to the server', () => {
       }),
       settings(1000)
     );
+  });
+});
+
+describe('call signals', () => {
+  const action = fc.constantFrom('invite', 'received', 'ring', 'accept', 'decline', 'end', 'description', 'candidates');
+  const candidate = fc.oneof(junk, fc.record(
+    { candidate: junk, sdpMid: junk, sdpMLineIndex: fc.oneof(fc.double(), junk), usernameFragment: junk },
+    { requiredKeys: [] }
+  ));
+  const signal = fc.oneof(junk, fc.record(
+    {
+      action: fc.oneof(action, junk), video: fc.oneof(fc.boolean(), junk),
+      reason: fc.oneof(fc.constantFrom('declined', 'busy'), junk),
+      type: fc.oneof(fc.constantFrom('offer', 'answer'), junk), sdp: junk,
+      candidates: fc.oneof(fc.array(candidate, { maxLength: 5 }), junk),
+    },
+    { requiredKeys: [] }
+  ));
+
+  it('are refused without an error, or accepted in a form that is stable', () => {
+    let accepted = 0;
+    fc.assert(
+      fc.property(signal, (value) => {
+        const parsed = parseCallSignal(value);
+        if (parsed === undefined) return;
+        accepted++;
+        // What was accepted survives being sent, and is accepted again as it is
+        expect(parseCallSignal(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+      }),
+      settings(2000)
+    );
+    expect(accepted).toBeGreaterThan(0);
   });
 });

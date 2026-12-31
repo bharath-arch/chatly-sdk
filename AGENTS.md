@@ -29,6 +29,7 @@ chatly-sdk/
 │   ├── index.ts              # ChatSDK class: the public entry point
 │   ├── node.ts, s3.ts        # Entry points for Node-only and AWS code
 │   ├── constants.ts          # Enums and defaults
+│   ├── calls/                # Audio and video calls, in development (docs/adr/0002-calls.md)
 │   ├── chat/                 # ChatSession (1:1), GroupSession, outbox, receipts, group members
 │   ├── crypto/               # Messengers, keys, safety numbers, media; legacy.ts reads 2.x messages
 │   │   └── vodozemac/        # Internal boundary around Olm/Megolm (index.ts); generated/ is build output
@@ -46,6 +47,7 @@ chatly-sdk/
 │   ├── adr/                  # Architecture Decision Records
 │   └── agents/               # Guides for AI agents (see section 7)
 ├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
+├── crates/chatly-audio-wasm/  # Noise removal in Rust, for an audio worklet
 ├── scripts/                  # build-wasm.mjs, check-packages.mjs, check-browsers.mjs, check-release.mjs
 ├── dist/                     # Build output (not committed)
 ├── AGENTS.md                 # This file
@@ -71,9 +73,9 @@ Run from the repo root.
 | `npm run docs` | Regenerate [`docs/api`](docs/api/README.md) after changing anything public |
 | `npm run docs:check` | Check that examples in the docs compile, links work and `docs/api` is current. Build first. |
 | `npm run build` | Build `dist/` with tsup |
-| `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README) |
+| `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README). `npm run build:wasm audio` does the same for [`crates/chatly-audio-wasm`](crates/chatly-audio-wasm/), whose tests run with `cargo test --release` |
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats in Chrome and Firefox (`node scripts/check-browsers.mjs`), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats and calls in Chrome and Firefox (`node scripts/check-browsers.mjs`, `node scripts/check-calls.mjs`, `node scripts/check-effects.mjs`, `node scripts/check-recording.mjs`, `node scripts/check-group-calls.mjs` with a LiveKit server), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
 
 ---
 
@@ -150,7 +152,7 @@ These protect what the SDK promises. Do not weaken them to make a change pass:
 ## 6. Git workflow
 
 - **Default branch**: `main` (the branch PRs target). Until December 2026 it was called `2.0.0`.
-- **Issues**: work is tracked in [GitHub issues](https://github.com/bharath-arch/chatly-sdk/issues); the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24).
+- **Issues**: work is tracked in [GitHub issues](https://github.com/bharath-arch/chatly-sdk/issues); the roadmap is [#24](https://github.com/bharath-arch/chatly-sdk/issues/24), and [#78](https://github.com/bharath-arch/chatly-sdk/issues/78) for calls.
 - **Branch naming**: `<type>/<issue-number>-<short-kebab-description>`, e.g. `fix/4-random-group-keys`, `docs/2-security-policy`.
 - **Commits**: [Conventional Commits](https://www.conventionalcommits.org/), `<type>(<scope>): <imperative summary>`, e.g. `fix(crypto): derive 1:1 keys with HKDF`. Scopes: `crypto`, `chat`, `transport`, `stores`, `storage`, `models`, `server`, `sdk`, `examples`, `docs`. Use `Closes #<n>` in the body when a commit finishes an issue.
 - **PR size**: keep PRs under about 25 changed files and focused on one issue.
@@ -162,6 +164,7 @@ These protect what the SDK promises. Do not weaken them to make a change pass:
 ## 7. Key documentation
 
 - **Crypto foundation ADR (`vodozemac`)**: [`docs/adr/0001-crypto-foundation.md`](docs/adr/0001-crypto-foundation.md)
+- **Calls ADR**: [`docs/adr/0002-calls.md`](docs/adr/0002-calls.md)
 - **Crypto and security guide for agents**: [`docs/agents/crypto-security-guide.md`](docs/agents/crypto-security-guide.md)
 - **Pre-push review checklist**: [`docs/agents/review-checklist.md`](docs/agents/review-checklist.md)
 - **PR body standard**: [`docs/agents/pr-body-guide.md`](docs/agents/pr-body-guide.md)
