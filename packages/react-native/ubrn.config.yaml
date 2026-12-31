@@ -5,6 +5,7 @@ bindings:
   ts: src/generated
   uniffiToml: ../../crates/chatly-crypto-native/uniffi.toml
 android:
+  packageName: com.chatlysdk.reactnative
   targets: [arm64-v8a, x86_64]
   apiLevel: 24
 jsi2:

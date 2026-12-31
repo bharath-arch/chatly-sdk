@@ -13,14 +13,6 @@
   "main": "./src/index.ts",
   "react-native": "./src/index.ts",
   "types": "./src/index.ts",
-  "codegenConfig": {
-    "name": "ChatlySdkReactNativeSpec",
-    "type": "modules",
-    "jsSrcsDir": "src",
-    "android": {
-      "javaPackageName": "com.chatlysdk.reactnative"
-    }
-  },
   "peerDependencies": {
     "@ubjs/react-native": "0.31.0-8",
     "chatly-sdk": ">=3.2.0",
