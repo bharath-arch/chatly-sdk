@@ -68,7 +68,7 @@ that was returned before is not used anymore. The processor must not stop `track
 
 ###### Implementation of
 
-[`TrackProcessor`](../calls.md#trackprocessor).[`start`](../calls.md#start-1)
+[`TrackProcessor`](../calls.md#trackprocessor).[`start`](../calls.md#start-4)
 
 <a id="stop"></a>
 
@@ -86,7 +86,7 @@ The device was turned off. It can be started again afterwards.
 
 ###### Implementation of
 
-[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-3)
+[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-6)
 
 #### Properties
 
@@ -161,7 +161,7 @@ that was returned before is not used anymore. The processor must not stop `track
 
 ###### Implementation of
 
-[`TrackProcessor`](../calls.md#trackprocessor).[`start`](../calls.md#start-1)
+[`TrackProcessor`](../calls.md#trackprocessor).[`start`](../calls.md#start-4)
 
 <a id="stop-1"></a>
 
@@ -179,7 +179,7 @@ The device was turned off. It can be started again afterwards.
 
 ###### Implementation of
 
-[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-3)
+[`TrackProcessor`](../calls.md#trackprocessor).[`stop`](../calls.md#stop-6)
 
 #### Properties
 

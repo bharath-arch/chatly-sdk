@@ -6,6 +6,126 @@ audited. Start with [CallManager](#callmanager), and read the
 
 ## Classes
 
+<a id="browsercaptions"></a>
+
+### BrowserCaptions
+
+Recognises speech with the browser, **on the device only**. Chrome and Edge on computers can,
+after downloading a language once. Never uses the service of the browser's maker, which
+would hear what the user says; where only that is possible, it is `unavailable`.
+
+#### Implements
+
+- [`Captioner`](#captioner)
+
+#### Constructors
+
+<a id="constructor"></a>
+
+##### Constructor
+
+```ts
+new BrowserCaptions(language): BrowserCaptions;
+```
+
+`language` is a tag such as `en-US`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `language` | `string` |
+
+###### Returns
+
+[`BrowserCaptions`](#browsercaptions)
+
+#### Methods
+
+<a id="availability"></a>
+
+##### availability()
+
+```ts
+static availability(language): Promise<CaptionsAvailability>;
+```
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `language` | `string` |
+
+###### Returns
+
+`Promise`\<[`CaptionsAvailability`](#captionsavailability)\>
+
+<a id="install"></a>
+
+##### install()
+
+```ts
+static install(language): Promise<boolean>;
+```
+
+Download a language. Can take minutes. Returns whether it worked.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `language` | `string` |
+
+###### Returns
+
+`Promise`\<`boolean`\>
+
+<a id="start"></a>
+
+##### start()
+
+```ts
+start(track, handlers): Promise<void>;
+```
+
+Listen to `track`, until `stop()`. Call `caption` with the text of the current sentence as
+often as it changes, and once with `isFinal`. Call `failed` if it does not work anymore.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `track` | `MediaStreamTrack` |
+| `handlers` | \{ `caption`(`text`, `isFinal`): `void`; `failed`(`error`): `void`; \} |
+| `handlers.caption` | (`text`, `isFinal`) => `void` |
+| `handlers.failed` | (`error`) => `void` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+###### Implementation of
+
+[`Captioner`](#captioner).[`start`](#start-1)
+
+<a id="stop"></a>
+
+##### stop()
+
+```ts
+stop(): void;
+```
+
+###### Returns
+
+`void`
+
+###### Implementation of
+
+[`Captioner`](#captioner).[`stop`](#stop-1)
+
+***
+
 <a id="call"></a>
 
 ### Call
@@ -246,7 +366,7 @@ The group call that the user is in, or is joining.
 
 #### Constructors
 
-<a id="constructor"></a>
+<a id="constructor-1"></a>
 
 ##### Constructor
 
@@ -375,6 +495,115 @@ End all calls and stop listening, for example before the user signs out.
 ###### Returns
 
 `Promise`\<`void`\>
+
+***
+
+<a id="captions"></a>
+
+### Captions
+
+Live captions of a group call. Everyone's own device recognises what they say, and sends the
+text to the others, end-to-end encrypted. Off until the app calls `start()`.
+
+Emits `caption` with a `Caption`, `wanted` when `wantedBy` changed, and `failed` with an
+error when the user's own captions stopped working.
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="ison"></a>
+
+##### isOn
+
+###### Get Signature
+
+```ts
+get isOn(): boolean;
+```
+
+Whether the user's own speech is captioned.
+
+###### Returns
+
+`boolean`
+
+<a id="wantedby"></a>
+
+##### wantedBy
+
+###### Get Signature
+
+```ts
+get wantedBy(): string[];
+```
+
+The user IDs of those who want captions, also the user. An app can then ask the user to
+turn on theirs. Do not do it without asking.
+
+###### Returns
+
+`string`[]
+
+#### Methods
+
+<a id="request"></a>
+
+##### request()
+
+```ts
+request(isWanted?): void;
+```
+
+Let the others know that the user needs captions, or does not anymore.
+
+###### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `isWanted?` | `boolean` | `true` |
+
+###### Returns
+
+`void`
+
+<a id="start-2"></a>
+
+##### start()
+
+```ts
+start(captioner): Promise<void>;
+```
+
+Caption what the user says, for everyone in the call. Only while their microphone is on.
+Rejects if the captioner does not start; with the microphone off, that shows only later,
+as `failed`.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `captioner` | [`Captioner`](#captioner) |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="stop-2"></a>
+
+##### stop()
+
+```ts
+stop(): void;
+```
+
+Does nothing if they are off.
+
+###### Returns
+
+`void`
 
 ***
 
@@ -880,6 +1109,7 @@ leave(): void;
 | <a id="screen-1"></a> `screen` | `readonly` | [`ScreenShare`](#screenshare) | Shares the user's screen, once connected. |
 | <a id="polls"></a> `polls` | `readonly` | [`Polls`](#polls-1) | - |
 | <a id="questions"></a> `questions` | `readonly` | [`Questions`](#questions-1) | - |
+| <a id="captions-1"></a> `captions` | `readonly` | [`Captions`](#captions) | - |
 | <a id="groupid"></a> `groupId` | `readonly` | `string` | - |
 | <a id="local-1"></a> `local` | `readonly` | [`LocalMedia`](#localmedia) | The user's own microphone and camera. Off until the app turns them on |
 
@@ -967,7 +1197,7 @@ get microphoneTrack(): MediaStreamTrack | undefined;
 
 #### Constructors
 
-<a id="constructor-1"></a>
+<a id="constructor-2"></a>
 
 ##### Constructor
 
@@ -1113,7 +1343,7 @@ Turn the camera off, and its light too.
 
 `Promise`\<`void`\>
 
-<a id="stop"></a>
+<a id="stop-3"></a>
 
 ##### stop()
 
@@ -1141,7 +1371,7 @@ The camera, microphone or screen cannot be used. `reason` says what to tell the 
 
 #### Constructors
 
-<a id="constructor-2"></a>
+<a id="constructor-3"></a>
 
 ##### Constructor
 
@@ -1432,7 +1662,7 @@ get isRunning(): boolean;
 
 #### Methods
 
-<a id="stop-1"></a>
+<a id="stop-4"></a>
 
 ##### stop()
 
@@ -1587,7 +1817,7 @@ the browser.
 
 #### Accessors
 
-<a id="ison"></a>
+<a id="ison-1"></a>
 
 ##### isOn
 
@@ -1635,7 +1865,7 @@ What is shared, for a preview. Mute it, or it echoes.
 
 #### Constructors
 
-<a id="constructor-3"></a>
+<a id="constructor-4"></a>
 
 ##### Constructor
 
@@ -1659,7 +1889,7 @@ new ScreenShare(options?): ScreenShare;
 
 #### Methods
 
-<a id="start"></a>
+<a id="start-3"></a>
 
 ##### start()
 
@@ -1680,7 +1910,7 @@ Ask the user what to share. Browsers allow this only right after a click. Throws
 
 `Promise`\<`void`\>
 
-<a id="stop-2"></a>
+<a id="stop-5"></a>
 
 ##### stop()
 
@@ -1757,6 +1987,70 @@ A call that came while the user could not answer it.
 
 ***
 
+<a id="caption"></a>
+
+### Caption
+
+What someone says, as text.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-id"></a> `id` | `string` | The same while the text of one sentence grows and changes. Replace what you showed for it |
+| <a id="property-userid"></a> `userId` | `string` | Also the user themselves |
+| <a id="property-text"></a> `text` | `string` | - |
+| <a id="property-isfinal"></a> `isFinal` | `boolean` | Whether this text stays as it is |
+
+***
+
+<a id="captioner"></a>
+
+### Captioner
+
+Turns the speech of the user into text. `BrowserCaptions` does it on the device, and an app
+can bring its own. A service on the internet hears everything that the user says.
+
+#### Methods
+
+<a id="start-1"></a>
+
+##### start()
+
+```ts
+start(track, handlers): void | Promise<void>;
+```
+
+Listen to `track`, until `stop()`. Call `caption` with the text of the current sentence as
+often as it changes, and once with `isFinal`. Call `failed` if it does not work anymore.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `track` | `MediaStreamTrack` |
+| `handlers` | \{ `caption`(`text`, `isFinal`): `void`; `failed`(`error`): `void`; \} |
+| `handlers.caption` | (`text`, `isFinal`) => `void` |
+| `handlers.failed` | (`error`) => `void` |
+
+###### Returns
+
+`void` \| `Promise`\<`void`\>
+
+<a id="stop-1"></a>
+
+##### stop()
+
+```ts
+stop(): void;
+```
+
+###### Returns
+
+`void`
+
+***
+
 <a id="mediastate"></a>
 
 ### MediaState
@@ -1800,7 +2094,7 @@ Someone else in a group call. The same object for as long as they are in it.
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-userid"></a> `userId` | `readonly` | `string` | - |
+| <a id="property-userid-1"></a> `userId` | `readonly` | `string` | - |
 | <a id="property-isguest"></a> `isGuest` | `readonly` | `boolean` | Not in the group: a host let them in. Show it, together with the name |
 | <a id="property-name-1"></a> `name` | `readonly` | `string` \| `undefined` | Of guests, and what they call themselves. If the user is a guest, of everyone. |
 | <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
@@ -1822,7 +2116,7 @@ An emoji to show for a moment.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-userid-1"></a> `userId` | `string` | Also the user themselves |
+| <a id="property-userid-2"></a> `userId` | `string` | Also the user themselves |
 | <a id="property-emoji"></a> `emoji` | `string` | - |
 
 ***
@@ -1837,7 +2131,7 @@ Someone with a link who asks to come in.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-userid-2"></a> `userId` | `string` | - |
+| <a id="property-userid-3"></a> `userId` | `string` | - |
 | <a id="property-name-2"></a> `name` | `string` | What they call themselves. It can be anything, also the name of someone else |
 
 ***
@@ -1852,7 +2146,7 @@ Something to show large, whoever speaks.
 
 | Property | Type |
 | ------ | ------ |
-| <a id="property-userid-3"></a> `userId` | `string` |
+| <a id="property-userid-4"></a> `userId` | `string` |
 | <a id="property-source"></a> `source` | [`VideoSource`](#videosource) |
 
 ***
@@ -1969,7 +2263,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid-4"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-5"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -2320,8 +2614,8 @@ leave(): Promise<void>;
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-id"></a> `id` | `readonly` | `string` | - |
-| <a id="property-userid-5"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-id-1"></a> `id` | `readonly` | `string` | - |
+| <a id="property-userid-6"></a> `userId` | `readonly` | `string` | Who asks |
 | <a id="property-question"></a> `question` | `readonly` | `string` | - |
 | <a id="property-options"></a> `options` | `readonly` | readonly `string`[] | - |
 | <a id="property-ismultiple"></a> `isMultiple` | `readonly` | `boolean` | Whether one person can choose several options |
@@ -2353,9 +2647,9 @@ leave(): Promise<void>;
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-id-1"></a> `id` | `readonly` | `string` | - |
-| <a id="property-userid-6"></a> `userId` | `readonly` | `string` | Who asks |
-| <a id="property-text"></a> `text` | `readonly` | `string` | - |
+| <a id="property-id-2"></a> `id` | `readonly` | `string` | - |
+| <a id="property-userid-7"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-text-1"></a> `text` | `readonly` | `string` | - |
 | <a id="property-upvotes"></a> `upvotes` | `readonly` | `number` | How many people want to know this too |
 | <a id="property-isupvoted"></a> `isUpvoted` | `readonly` | `boolean` | Whether the user is one of them |
 | <a id="property-answeredby"></a> `answeredBy` | `readonly` | `string` \| `undefined` | Who said that it was answered |
@@ -2461,7 +2755,7 @@ in `chatly-sdk/calls/effects`, and an app can bring its own. One instance is for
 
 #### Methods
 
-<a id="start-1"></a>
+<a id="start-4"></a>
 
 ##### start()
 
@@ -2484,7 +2778,7 @@ that was returned before is not used anymore. The processor must not stop `track
 
 `Promise`\<`MediaStreamTrack`\>
 
-<a id="stop-3"></a>
+<a id="stop-6"></a>
 
 ##### stop()
 
@@ -2505,6 +2799,21 @@ The device was turned off. It can be started again afterwards.
 | <a id="property-whenfailed"></a> `whenFailed` | `readonly` | `"continue"` \| `"turn-off"` | What happens if it cannot start, or fails later: - `continue`: the sound or picture is sent as it is - `turn-off`: nothing is sent anymore. For processors that hide something |
 
 ## Type Aliases
+
+<a id="captionsavailability"></a>
+
+### CaptionsAvailability
+
+```ts
+type CaptionsAvailability = "available" | "downloadable" | "downloading" | "unavailable";
+```
+
+- `available`: works
+- `downloadable`: after `install()`
+- `downloading`: soon
+- `unavailable`: this browser cannot do it on the device, or not in this language
+
+***
 
 <a id="callstate"></a>
 

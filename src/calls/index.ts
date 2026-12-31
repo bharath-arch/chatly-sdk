@@ -31,6 +31,10 @@ export type {
   VideoQuality,
   VideoSource,
 } from "./mediaServer.js";
+export { BrowserCaptions } from "./browserCaptions.js";
+export type { CaptionsAvailability } from "./browserCaptions.js";
+export { Captions } from "./captions.js";
+export type { Caption, Captioner } from "./captions.js";
 export { Polls } from "./polls.js";
 export type { NewPoll, Poll } from "./polls.js";
 export { Questions } from "./questions.js";

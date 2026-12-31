@@ -1,3 +1,5 @@
+import { MAX_CAPTION_LENGTH } from "./captions.js";
+
 /** What people in a group call tell each other, besides their media. */
 export type GroupCallMessage =
   /** When the sender raised their hand, by their clock, or `null` if it is down */
@@ -5,6 +7,10 @@ export type GroupCallMessage =
   | { type: "reaction"; emoji: string }
   /** Whether the sender records the call */
   | { type: "recording"; isOn: boolean }
+  /** What the sender says. With the same `number` until it is final, and each replaces the one before */
+  | { type: "caption"; number: number; text: string; isFinal: boolean }
+  /** Whether the sender needs captions */
+  | { type: "captions-wanted"; isWanted: boolean }
   /** The sender's own poll. `result` once it is closed: how many chose each option */
   | { type: "poll"; id: string; question: string; options: readonly string[]; isMultiple: boolean; result: readonly number[] | null }
   /** All votes of the sender in polls that are not closed: the `itemId()` of a poll, and the positions of the options */
@@ -66,6 +72,13 @@ export function parseGroupCallMessage(value: unknown): GroupCallMessage | undefi
       return isEmoji(emoji) ? { type, emoji } : undefined;
     case "recording":
       return typeof message.isOn === "boolean" ? { type, isOn: message.isOn } : undefined;
+    case "caption": {
+      const { number, text, isFinal } = message;
+      if (!Number.isSafeInteger(number) || (number as number) < 0 || typeof isFinal !== "boolean") return undefined;
+      return typeof text === "string" && text.length <= MAX_CAPTION_LENGTH ? { type, number: number as number, text, isFinal } : undefined;
+    }
+    case "captions-wanted":
+      return typeof message.isWanted === "boolean" ? { type, isWanted: message.isWanted } : undefined;
     case "poll": {
       const { id, question, options, isMultiple, result } = message;
       if (!isOwnId(id) || !isShortText(question, LIMITS.pollQuestion) || typeof isMultiple !== "boolean") return undefined;

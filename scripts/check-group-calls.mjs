@@ -416,6 +416,13 @@ async function checkCall(name, open) {
     await until(d, () => call.endReason === 'removed');
     for (const page of [a, b]) await until(page, 'call.participants.length === 1');
 
+    // Bob is captioned, by something that knows what he says
+    await a.evaluate(() => { window.captions = []; call.captions.on('caption', ({ userId, text, isFinal }) => captions.push([userId, text, isFinal])); });
+    await b.evaluate(() => call.captions.start({ start: (_, { caption }) => { caption('Hello', false); caption('Hello Alice', true); }, stop() {} }));
+    await until(a, (id) => JSON.stringify(captions) === JSON.stringify([[id, 'Hello', false], [id, 'Hello Alice', true]]), ids[1]);
+    // Not the browser's own: the Chromium for tests has no speech recognition, and crashes when asked
+    await b.evaluate(() => call.captions.stop());
+
     // Bob records, everyone hears of it, and Alice stops it. In Chrome: Firefox needs a sound output
     if (name === 'chromium') {
       await b.evaluate(async () => {
