@@ -79,24 +79,26 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # The generator starts Cargo outside the crate, where it would use another version
+      - name: Install Rust
+        working-directory: crates/chatly-crypto-native
+        run: |
+          rustup toolchain install
+          rustup target list --installed
+          echo "RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_ENV"
       - name: Build the SDK, and write messages from the web version
         run: |
-          (cd ../../crates/chatly-crypto-native && rustup toolchain install)
           (cd ../.. && npm ci && npm run build)
           npm ci
           npm run build:node
           npm run test:phone:prepare
       - name: Build the Rust code for ${{ matrix.platform }}
-        # The generator uses its own toolchain file, so the targets are added by hand
         run: |
-          rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' node_modules/uniffi-bindgen-react-native/rust-toolchain.toml)
           if [ "$RUNNER_OS" = Linux ]; then
-            rustup target add --toolchain "$rust" aarch64-linux-android x86_64-linux-android
             cargo install cargo-ndk@4.1.2 --locked
             export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
             npx ubrn build jsi2 android --release --config ubrn.config.yaml
           else
-            rustup target add --toolchain "$rust" aarch64-apple-ios aarch64-apple-ios-sim
             npx ubrn build jsi2 ios --release --config ubrn.config.yaml
           fi
       # From packages, not links, so that this also tests what the packages contain
