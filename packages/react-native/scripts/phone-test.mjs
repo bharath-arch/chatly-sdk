@@ -1,7 +1,7 @@
 // Tests messages between a phone and the web version.
 //   prepare         writes messages from the web version into the app in example/
 //   complete <log>  succeeds once the app has logged its whole result
-//   verify <log>    reads what the app logged, and answers it with the web version
+//   verify <log> <start>  reads what the app logged, and answers it with the web version
 // Run scripts/node-bindings.mjs first.
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -30,7 +30,7 @@ function readResult() {
   return JSON.parse(decodeURIComponent(Buffer.from(joined, 'base64').toString()));
 }
 
-const [command, log] = process.argv.slice(2);
+const [command, log, start] = process.argv.slice(2);
 if (command === 'complete') process.exit(readResult() ? 0 : 1);
 
 // Imported here, because "complete" runs often
@@ -69,8 +69,10 @@ if (command === 'prepare') {
   const receiver = web.MegolmInboundSession.fromSessionKey(group.sessionKey);
   assert.equal(receiver.firstKnownIndex, 0);
   assert.equal(text(receiver.decrypt(bytes(group.message)).plaintext), 'hello from the phone, group');
-  console.log(`OK: the phone and the web version read each other's messages (1 MB on the phone: ${largeMessageMs} ms)`);
+  assert.equal(result.keyStore.start, Number(start), 'The app did not find what it had saved, or found too much');
+  if (result.keyStore.writeMs) console.log(`One write to the key store: ${result.keyStore.writeMs} ms`);
+  console.log(`OK, start ${start}: the phone and the web version read each other's messages (1 MB on the phone: ${largeMessageMs} ms)`);
 } else {
-  console.error('Use "prepare" or "verify <log>"');
+  console.error('Use "prepare", "complete <log>" or "verify <log> <start>"');
   process.exit(1);
 }

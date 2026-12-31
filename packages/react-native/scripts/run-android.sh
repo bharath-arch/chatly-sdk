@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the app in example/, runs it on an emulator, and saves what it logs in build/phone.log.
+# Builds the app in example/, starts it twice on an emulator, and saves what it logs in
+# build/phone-1.log and build/phone-2.log.
 # For GitHub's Linux runners.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,11 +25,20 @@ if ! timeout 400 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_compl
 fi
 
 "$adb" install -r "$apk"
-"$adb" logcat -c
-"$adb" shell am start -W -n com.chatlysdk.phonetest/.MainActivity
-for _ in $(seq 60); do
-  sleep 2
-  "$adb" logcat -d -s ReactNativeJS:V AndroidRuntime:E >build/phone.log
-  node scripts/phone-test.mjs complete build/phone.log && break
+for start in 1 2; do
+  log=build/phone-$start.log
+  "$adb" logcat -c
+  "$adb" shell am start -W -n com.chatlysdk.phonetest/.MainActivity
+  for _ in $(seq 60); do
+    sleep 2
+    "$adb" logcat -d -s ReactNativeJS:V AndroidRuntime:E >"$log"
+    node scripts/phone-test.mjs complete "$log" && break
+  done
+  node scripts/phone-test.mjs complete "$log" || { "$adb" logcat -d | grep -iE 'chatly|ubjs|ReactNative|AndroidRuntime|FATAL' | tail -80; exit 1; }
+  "$adb" shell am force-stop com.chatlysdk.phonetest
 done
-node scripts/phone-test.mjs complete build/phone.log || { "$adb" logcat -d | grep -iE 'chatly|ubjs|ReactNative|AndroidRuntime|FATAL' | tail -80; exit 1; }
+
+# The files must be where backups leave them out
+"$adb" root && "$adb" wait-for-device
+"$adb" shell find /data/data/com.chatlysdk.phonetest/no_backup/chatly-sdk -type f | tee build/files.txt
+[ "$(wc -l <build/files.txt)" -ge 4 ]

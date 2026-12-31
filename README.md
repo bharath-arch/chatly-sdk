@@ -121,7 +121,7 @@ ES modules and CommonJS (`require`) both work. In browsers:
 - The page must be served over HTTPS, or from `localhost`, because browsers offer their cryptography only there.
 - A Content Security Policy must allow `script-src 'wasm-unsafe-eval'`, because the encryption is compiled to WebAssembly. This does not allow `eval()`.
 
-**React Native is not supported yet.** The SDK needs WebAssembly, `crypto.subtle` and `crypto.getRandomValues`, which it does not have. A [package with the encryption as native code](./packages/react-native/README.md) is in progress. See [#11](https://github.com/bharath-arch/chatly-sdk/issues/11).
+**React Native is not supported yet.** The SDK needs WebAssembly, `crypto.subtle` and `crypto.getRandomValues`, which it does not have. A [package with the encryption and key storage as native code](./packages/react-native/README.md) is in progress. See [#11](https://github.com/bharath-arch/chatly-sdk/issues/11).
 
 ---
 

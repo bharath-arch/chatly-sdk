@@ -13,10 +13,15 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => min_ios_version_supported }
   s.source       = { :git => "https://github.com/bharath-arch/chatly-sdk.git", :tag => "#{s.version}" }
 
+  s.source_files = "ios/*.{h,mm}"
+  s.frameworks = "Security"
+
   # The Rust library as a dynamic framework: CocoaPods embeds it in the app
-  # and signs it with the app's identity. Nothing here is compiled.
+  # and signs it with the app's identity.
   s.vendored_frameworks = "ios/chatly_crypto.xcframework"
-  # The player compiles the only native code. A missing pod here is the
+  # Opens the Rust library. A missing pod here is the
   # earliest sign that @ubjs/react-native is not a direct dependency of the app.
   s.dependency "UbjsReactNative"
+
+  install_modules_dependencies(s)
 end

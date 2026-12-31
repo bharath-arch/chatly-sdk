@@ -1,9 +1,12 @@
-//! Minimal iOS and Android bindings to `vodozemac`, covering only what Chatly uses.
+//! Minimal iOS and Android bindings to `vodozemac`, covering only what Chatly uses, and an
+//! encrypted store for keys in `store.rs`.
 //!
 //! The same as `chatly-crypto-wasm`, for apps that cannot run WebAssembly. No
 //! cryptography is implemented here. Every type is a thin handle around the
 //! `vodozemac` type of the same purpose. Use it through `chatly-sdk-react-native`,
 //! not directly.
+
+mod store;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 

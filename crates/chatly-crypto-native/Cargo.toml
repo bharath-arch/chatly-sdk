@@ -12,8 +12,11 @@ name = "chatly_crypto"
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+futures-channel = { version = "0.3", default-features = false, features = ["alloc"] }
 serde = "1"
 serde_json = "1"
+sha2 = "0.11"
 thiserror = "2"
 # Must match the version that uniffi-bindgen-react-native uses
 uniffi = "=0.31.0"

@@ -1,4 +1,5 @@
 import type { NativeCrypto } from 'chatly-sdk/native';
+import { ReactNativeKeyStore } from 'chatly-sdk-react-native';
 import fixture from './fixture.json';
 
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -62,9 +63,37 @@ function encryption() {
   };
 }
 
+/** The first start of the app saves, and the second one has to find it. */
+async function keyStore() {
+  const store = new ReactNativeKeyStore();
+  const identity = { userId: 'alice', publicKey: 'public', privateKey: 'private' };
+  const crypto = (globalThis as Record<symbol, NativeCrypto>)[Symbol.for('chatly-sdk.native-crypto')]!;
+  const saved = await store.load('alice');
+  if (saved) {
+    equal(JSON.stringify(saved), JSON.stringify(identity), 'Saved identity');
+    const state = (await store.loadSecret('alice', 'account'))!;
+    const account = crypto.Account.fromSecretState(state);
+    equal(account.identityKey, text((await store.loadSecret('alice', 'account-key'))!), 'Saved account');
+    equal(await store.loadSecret('bob', 'x'), undefined, 'Deleted user');
+    return { start: 2 };
+  }
+  const account = new crypto.Account();
+  await store.save(identity);
+  await store.saveSecret('alice', 'account', account.exportSecretState());
+  await store.saveSecret('alice', 'account-key', ascii(account.identityKey));
+  await store.saveSecret('bob', 'x', ascii('x'));
+  await store.delete('bob');
+
+  const started = Date.now();
+  for (let i = 0; i < 50; i++) await store.saveSecret('alice', 'often', new Uint8Array(2000).fill(i));
+  const writeMs = (Date.now() - started) / 50;
+  equal((await store.loadSecret('alice', 'often'))![0], 49, 'Last of many writes');
+  return { start: 1, writeMs };
+}
+
 export async function runAll() {
   try {
-    return { encryption: encryption() };
+    return { encryption: encryption(), keyStore: await keyStore() };
   } catch (error) {
     return { error: error instanceof Error ? `${error.message}\n${error.stack}` : String(error) };
   }

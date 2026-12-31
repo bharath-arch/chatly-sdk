@@ -2,6 +2,8 @@
 import '@ubjs/react-native';
 import { setNativeCrypto } from 'chatly-sdk/native';
 import * as bindings from './generated/chatly_crypto';
+import { createKeyStoreClass } from './keyStore';
+import NativeChatlyKeys from './NativeChatlyKeys';
 import { createNativeCrypto } from './nativeCrypto';
 
 if (!('uniffi' in globalThis)) {
@@ -12,3 +14,6 @@ if (!('uniffi' in globalThis)) {
 // Fails here, not at the first message, if the native library is not from this version
 bindings.default.initialize();
 setNativeCrypto(createNativeCrypto(bindings));
+
+export const ReactNativeKeyStore = createKeyStoreClass(bindings, NativeChatlyKeys);
+export type ReactNativeKeyStore = InstanceType<typeof ReactNativeKeyStore>;

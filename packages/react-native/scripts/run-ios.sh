@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the app in example/, runs it in a simulator, and saves what it logs in build/phone.log.
+# Builds the app in example/, starts it twice in a simulator, and saves what it logs in
+# build/phone-1.log and build/phone-2.log.
 # For GitHub's macOS runners.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,12 +19,22 @@ fi
 
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" example/ios/build/Build/Products/Release-iphonesimulator/ChatlyPhoneTest.app
-xcrun simctl spawn "$device" log stream --style compact --level debug --predicate 'process == "ChatlyPhoneTest"' >build/phone.log &
-sleep 5
-xcrun simctl launch "$device" com.chatlysdk.phonetest
-for _ in $(seq 60); do
-  sleep 2
-  node scripts/phone-test.mjs complete build/phone.log && exit 0
+for start in 1 2; do
+  log=build/phone-$start.log
+  xcrun simctl spawn "$device" log stream --style compact --level debug --predicate 'process == "ChatlyPhoneTest"' >"$log" &
+  logger=$!
+  sleep 5
+  xcrun simctl launch "$device" com.chatlysdk.phonetest
+  for _ in $(seq 60); do
+    sleep 2
+    node scripts/phone-test.mjs complete "$log" && break
+  done
+  node scripts/phone-test.mjs complete "$log" || { grep -vE 'com.apple|CFNetwork' "$log" | tail -60; exit 1; }
+  xcrun simctl terminate "$device" com.chatlysdk.phonetest
+  kill "$logger" || true
 done
-grep -vE 'com.apple|CFNetwork' build/phone.log | tail -60
-exit 1
+
+# Backups must leave the files out
+folder="$(xcrun simctl get_app_container "$device" com.chatlysdk.phonetest data)/Library/Application Support/chatly-sdk/default"
+find "$folder" -type f
+xattr "$folder" | grep com.apple.metadata:com_apple_backup_excludeItem

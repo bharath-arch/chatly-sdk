@@ -6,7 +6,7 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ### Added
 
-- `setNativeCrypto()` in `chatly-sdk/native`: encryption as native code instead of WebAssembly, for platforms such as React Native. The package for React Native is in progress ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)). Nothing changes for browsers and Node.js.
+- `setNativeCrypto()` in `chatly-sdk/native`: encryption as native code instead of WebAssembly, for platforms such as React Native. The package for React Native, which also stores keys in the iOS Keychain and with Android Keystore, is in progress ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)). Nothing changes for browsers and Node.js.
 
 ## chatly-sdk 3.1.0
 

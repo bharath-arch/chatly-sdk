@@ -6,7 +6,7 @@
 import nativeModule from "./chatly_crypto-ffi";
 import { type UniffiRustFutureContinuationCallback, type UniffiForeignFutureDroppedCallback, type UniffiForeignFutureDroppedCallbackStruct, uniffiFinalizationRegistry,
 } from "./chatly_crypto-ffi";
-import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterObject, FfiConverterOptional, FfiConverterUInt32, FfiConverterUInt8, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiError, UniffiInternalError, UniffiRustCaller, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiTypeNameSymbol, variantOrdinalSymbol,
+import { type Cursor as UniffiCursor, type FfiConverter, type UniffiByteArray, type UniffiGcObject, type UniffiHandle, type UniffiObjectFactory, AbstractFfiConverterByteArray, FfiConverterArray, FfiConverterBool, FfiConverterObject, FfiConverterOptional, FfiConverterUInt32, FfiConverterUInt8, FfiConverterUint8Array, RustBuffer, UniffiAbstractObject, UniffiError, UniffiInternalError, UniffiRustCaller, destructorGuardSymbol, pointerLiteralSymbol, uniffiCreateFfiConverterString, uniffiCreateRecord, uniffiRustCallAsync, uniffiTypeNameSymbol, variantOrdinalSymbol,
 } from "@ubjs/core";
 const uniffiCaller = new UniffiRustCaller(() => ({ code: 0 }));
 
@@ -18,6 +18,36 @@ const uniffiIsDebug =
   false;
 
 // Public interface members begin here.
+
+/**
+ * Whether anything is stored in a directory. If so, a missing key means that it was
+ * lost, and a new one must not take its place.
+ */
+export function hasRecords(directory: string): boolean /*throws*/ {
+    return FfiConverterBool.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_chatly_crypto_fn_func_has_records(
+        FfiConverterString.lower(directory, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+
+/**
+ * Deletes the records of an owner without the key, for when it was lost.
+ */
+export function removeOwnerWithoutKey(directory: string, owner: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_chatly_crypto_fn_func_remove_owner_without_key(
+        FfiConverterString.lower(directory, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(owner, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
 
 /**
  * Verify an Ed25519 signature. Errors if it is not valid.
@@ -481,6 +511,109 @@ const FfiConverterTypeNativeInboundSession = (() => {
         }
     };
     return new FFIConverter();
+})();
+
+
+// Flat error type: StoreError
+export enum StoreError_Tags {
+    Unreadable = "Unreadable",
+    Storage = "Storage"
+}
+export const StoreError = (() => {
+    /**
+     * The key is wrong, or someone changed the file.
+     */
+    class Unreadable extends UniffiError {
+        /**
+         * @private
+         * This field is private and should not be used.
+         */
+        readonly [uniffiTypeNameSymbol]: string = "StoreError";
+        /**
+         * @private
+         * This field is private and should not be used.
+         */
+        readonly [variantOrdinalSymbol] = 1;
+
+        readonly tag = StoreError_Tags.Unreadable;
+
+        constructor(message: string) {
+            super("StoreError", "Unreadable", message);
+        }
+
+        static instanceOf(e: any): e is Unreadable {
+            return (
+                instanceOf(e) && (e as any)[variantOrdinalSymbol] === 1
+            );
+        }
+    }
+    class Storage extends UniffiError {
+        /**
+         * @private
+         * This field is private and should not be used.
+         */
+        readonly [uniffiTypeNameSymbol]: string = "StoreError";
+        /**
+         * @private
+         * This field is private and should not be used.
+         */
+        readonly [variantOrdinalSymbol] = 2;
+
+        readonly tag = StoreError_Tags.Storage;
+
+        constructor(message: string) {
+            super("StoreError", "Storage", message);
+        }
+
+        static instanceOf(e: any): e is Storage {
+            return (
+                instanceOf(e) && (e as any)[variantOrdinalSymbol] === 2
+            );
+        }
+    }
+
+    // Utility function which does not rely on instanceof.
+    function instanceOf(e: any): e is StoreError {
+        return (e as any)[uniffiTypeNameSymbol] === "StoreError";
+    }
+    return {
+        Unreadable,
+        Storage,
+        instanceOf,
+    };
+})();
+
+// Union type for StoreError error type.
+export type StoreError = InstanceType<
+    typeof StoreError['Unreadable' | 'Storage']
+>;
+
+const FfiConverterTypeStoreError = (() => {
+    type TypeName = StoreError;
+    class FfiConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            switch (c.readI32()) {
+                case 1: return new StoreError.Unreadable(
+                    FfiConverterString.readFromCursor(c)
+                );
+
+                case 2: return new StoreError.Storage(
+                    FfiConverterString.readFromCursor(c)
+                );
+
+                default: throw new UniffiInternalError.UnexpectedEnumCase();
+            }
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            const obj = value as any;
+            const index = obj[variantOrdinalSymbol] as number;
+            c.writeI32(index);
+        }
+        allocationSize(value: TypeName): number {
+            return 4;
+        }
+    }
+    return new FfiConverter();
 })();
 
 export type NativeAccountLike = NativeAccount;
@@ -1156,11 +1289,249 @@ const uniffiTypeNativeOutboundGroupSessionObjectFactory: UniffiObjectFactory<Nat
 }})();
 const FfiConverterTypeNativeOutboundGroupSession = new FfiConverterObject(uniffiTypeNativeOutboundGroupSessionObjectFactory);
 
+export type NativeRecordStoreLike = NativeRecordStore;
+
+
+/**
+ * Works on a thread of its own, one job after the other in the order of the calls, so
+ * that waiting for the disk does not stop the app.
+ */
+export class NativeRecordStore extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "NativeRecordStore";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeNativeRecordStoreObjectFactory.bless(pointer);
+}
+
+
+    static open(directory: string, key: Uint8Array): NativeRecordStoreLike /*throws*/ {
+    return FfiConverterTypeNativeRecordStore.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_chatly_crypto_fn_constructor_nativerecordstore_open(
+        FfiConverterString.lower(directory, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(key, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+
+
+
+    async read(owner: string, name: string, asyncOpts_?: { signal: AbortSignal }): Promise<Uint8Array | undefined> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().uniffi_chatly_crypto_fn_method_nativerecordstore_read(
+                    uniffiTypeNativeRecordStoreObjectFactory.clonePointer(this),FfiConverterString.lower(owner, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_poll_rust_buffer,
+            /*cancelFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_cancel_rust_buffer,
+            /*completeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_complete_rust_buffer,
+            /*freeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_free_rust_buffer,
+            // Async returns always go through the JS-side converter: the
+            // completed future's value is deserialized here by the
+            // per-callable return-type converter.
+            // Borrowed view over foreign memory: the call site owns the free,
+            // as on the sync paths. Unconditional — a no-op where buffers are
+            // already JS-owned.
+            /*liftFunc:*/ (__rb) => {
+                try {
+                    return FfiConverterOptionalBytes.lift(__rb);
+                } finally {
+                    nativeModule().rustbuffer_free(__rb);
+                }
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+    async remove(owner: string, name: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().uniffi_chatly_crypto_fn_method_nativerecordstore_remove(
+                    uniffiTypeNativeRecordStoreObjectFactory.clonePointer(this),FfiConverterString.lower(owner, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+    async removeOwner(owner: string, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().uniffi_chatly_crypto_fn_method_nativerecordstore_remove_owner(
+                    uniffiTypeNativeRecordStoreObjectFactory.clonePointer(this),FfiConverterString.lower(owner, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+    async write(owner: string, name: string, plaintext: Uint8Array, asyncOpts_?: { signal: AbortSignal }): Promise<void> /*throws*/ {
+    const __stack = uniffiIsDebug ? new Error().stack : undefined;
+    try {
+        return await uniffiRustCallAsync(
+            /*rustCaller:*/ uniffiCaller,
+            /*rustFutureFunc:*/ () => {
+                return nativeModule().uniffi_chatly_crypto_fn_method_nativerecordstore_write(
+                    uniffiTypeNativeRecordStoreObjectFactory.clonePointer(this),FfiConverterString.lower(owner, nativeModule().rustbuffer_alloc),FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),FfiConverterUint8Array.lower(plaintext, nativeModule().rustbuffer_alloc)
+                );
+            },
+            /*pollFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_poll_void,
+            /*cancelFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_cancel_void,
+            /*completeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_complete_void,
+            /*freeFunc:*/ nativeModule().ffi_chatly_crypto_rust_future_free_void,
+            /*liftFunc:*/ (_v) => {},
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+            /*asyncOpts:*/ asyncOpts_,
+            /*errorHandler:*/ FfiConverterTypeStoreError.lift.bind(FfiConverterTypeStoreError)
+        );
+    } catch (__error: any) {
+        if (uniffiIsDebug && __error instanceof Error) {
+            __error.stack = __stack;
+        }
+        throw __error;
+    }
+    }
+
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeNativeRecordStoreObjectFactory.pointer(this);
+            uniffiTypeNativeRecordStoreObjectFactory.freePointer(pointer);
+            uniffiTypeNativeRecordStoreObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is NativeRecordStore {
+        return uniffiTypeNativeRecordStoreObjectFactory.isConcreteType(obj_);
+    }
+
+
+}
+
+const uniffiTypeNativeRecordStoreObjectFactory: UniffiObjectFactory<NativeRecordStoreLike> = (() => {
+
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeNativeRecordStoreObjectFactory.freePointer(heldValue);
+    });
+
+    return {
+    create(pointer: UniffiHandle): NativeRecordStoreLike {
+        const instance = Object.create(NativeRecordStore.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "NativeRecordStore";
+        return instance;
+    },
+
+
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: NativeRecordStoreLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: NativeRecordStoreLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_chatly_crypto_fn_clone_nativerecordstore(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_chatly_crypto_fn_free_nativerecordstore(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is NativeRecordStoreLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "NativeRecordStore";
+    },
+}})();
+const FfiConverterTypeNativeRecordStore = new FfiConverterObject(uniffiTypeNativeRecordStoreObjectFactory);
+
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
 // FfiConverter for Array<string>
 const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
+
+// FfiConverter for Uint8Array | undefined
+const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
 
 
 /**
@@ -1180,6 +1551,12 @@ function uniffiEnsureInitialized() {
     const scaffoldingContractVersion = nativeModule().ffi_chatly_crypto_uniffi_contract_version();
     if (bindingsContractVersion !== scaffoldingContractVersion) {
         throw new UniffiInternalError.ContractVersionMismatch(scaffoldingContractVersion, bindingsContractVersion);
+    }
+    if (nativeModule().uniffi_chatly_crypto_checksum_func_has_records() !== 9870) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_func_has_records");
+    }
+    if (nativeModule().uniffi_chatly_crypto_checksum_func_remove_owner_without_key() !== 41480) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_func_remove_owner_without_key");
     }
     if (nativeModule().uniffi_chatly_crypto_checksum_func_verify_signature() !== 6653) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_func_verify_signature");
@@ -1262,6 +1639,21 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_chatly_crypto_checksum_method_nativeoutboundgroupsession_session_key() !== 18632) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_method_nativeoutboundgroupsession_session_key");
     }
+    if (nativeModule().uniffi_chatly_crypto_checksum_constructor_nativerecordstore_open() !== 38409) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_constructor_nativerecordstore_open");
+    }
+    if (nativeModule().uniffi_chatly_crypto_checksum_method_nativerecordstore_read() !== 7749) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_method_nativerecordstore_read");
+    }
+    if (nativeModule().uniffi_chatly_crypto_checksum_method_nativerecordstore_remove() !== 34754) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_method_nativerecordstore_remove");
+    }
+    if (nativeModule().uniffi_chatly_crypto_checksum_method_nativerecordstore_remove_owner() !== 45609) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_method_nativerecordstore_remove_owner");
+    }
+    if (nativeModule().uniffi_chatly_crypto_checksum_method_nativerecordstore_write() !== 56478) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_method_nativerecordstore_write");
+    }
     if (nativeModule().uniffi_chatly_crypto_checksum_constructor_nativesession_from_secret_state() !== 19022) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_chatly_crypto_checksum_constructor_nativesession_from_secret_state");
     }
@@ -1290,6 +1682,8 @@ export default Object.freeze({
     FfiConverterTypeNativeInboundSession,
     FfiConverterTypeNativeOlmMessage,
     FfiConverterTypeNativeOutboundGroupSession,
+    FfiConverterTypeNativeRecordStore,
     FfiConverterTypeNativeSession,
+    FfiConverterTypeStoreError,
   }
 });

@@ -540,3 +540,43 @@ cannot run WebAssembly. Call it before anything else in the SDK. In React Native
 #### Returns
 
 `void`
+
+## References
+
+<a id="configerror"></a>
+
+### ConfigError
+
+Re-exports [ConfigError](chatly-sdk.md#configerror)
+
+***
+
+<a id="encryptionerror"></a>
+
+### EncryptionError
+
+Re-exports [EncryptionError](chatly-sdk.md#encryptionerror)
+
+***
+
+<a id="storageerror"></a>
+
+### StorageError
+
+Re-exports [StorageError](chatly-sdk.md#storageerror)
+
+***
+
+<a id="keystore"></a>
+
+### KeyStore
+
+Re-exports [KeyStore](chatly-sdk.md#keystore)
+
+***
+
+<a id="localidentity"></a>
+
+### LocalIdentity
+
+Re-exports [LocalIdentity](chatly-sdk.md#localidentity)

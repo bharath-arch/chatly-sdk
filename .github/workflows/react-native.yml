@@ -117,4 +117,6 @@ jobs:
         if: matrix.platform == 'iOS'
         run: bash scripts/run-ios.sh
       - name: Read the phone's messages with the web version
-        run: npm run test:phone:verify -- build/phone.log
+        run: |
+          npm run test:phone:verify -- build/phone-1.log 1
+          npm run test:phone:verify -- build/phone-2.log 2

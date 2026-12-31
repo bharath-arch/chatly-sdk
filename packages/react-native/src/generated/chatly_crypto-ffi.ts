@@ -292,6 +292,16 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_chatly_crypto_fn_clone_nativerecordstore": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_chatly_crypto_fn_free_nativerecordstore": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_chatly_crypto_fn_clone_nativesession": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
@@ -299,6 +309,16 @@ const DEFINITIONS = {
     },
     "uniffi_chatly_crypto_fn_free_nativesession": {
       args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_chatly_crypto_fn_func_has_records": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.Int8,
+      hasRustCallStatus: true,
+    },
+    "uniffi_chatly_crypto_fn_func_remove_owner_without_key": {
+      args: [FfiType.RustBuffer, FfiType.RustBuffer],
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
@@ -437,6 +457,31 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_chatly_crypto_fn_constructor_nativerecordstore_open": {
+      args: [FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_chatly_crypto_fn_method_nativerecordstore_read": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_fn_method_nativerecordstore_remove": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_fn_method_nativerecordstore_remove_owner": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_fn_method_nativerecordstore_write": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: false,
+    },
     "uniffi_chatly_crypto_fn_constructor_nativesession_from_secret_state": {
       args: [FfiType.RustBuffer],
       ret: FfiType.Handle,
@@ -465,6 +510,16 @@ const DEFINITIONS = {
     "ffi_chatly_crypto_uniffi_contract_version": {
       args: [],
       ret: FfiType.UInt32,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_checksum_func_has_records": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_checksum_func_remove_owner_without_key": {
+      args: [],
+      ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
     "uniffi_chatly_crypto_checksum_func_verify_signature": {
@@ -602,6 +657,31 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_chatly_crypto_checksum_constructor_nativerecordstore_open": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_checksum_method_nativerecordstore_read": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_checksum_method_nativerecordstore_remove": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_checksum_method_nativerecordstore_remove_owner": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_chatly_crypto_checksum_method_nativerecordstore_write": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_chatly_crypto_checksum_constructor_nativesession_from_secret_state": {
       args: [],
       ret: FfiType.UInt16,
@@ -707,8 +787,12 @@ interface NativeModuleInterface {
     uniffi_chatly_crypto_fn_free_nativeinboundgroupsession(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_chatly_crypto_fn_clone_nativeoutboundgroupsession(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_chatly_crypto_fn_free_nativeoutboundgroupsession(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_chatly_crypto_fn_clone_nativerecordstore(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_chatly_crypto_fn_free_nativerecordstore(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_chatly_crypto_fn_clone_nativesession(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_chatly_crypto_fn_free_nativesession(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_chatly_crypto_fn_func_has_records(directory: Uint8Array, uniffi_out_err: UniffiRustCallStatus): number;
+    uniffi_chatly_crypto_fn_func_remove_owner_without_key(directory: Uint8Array, owner: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_chatly_crypto_fn_func_verify_signature(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_chatly_crypto_fn_constructor_nativeaccount_from_secret_state(state: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_chatly_crypto_fn_constructor_nativeaccount_new(uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -736,12 +820,19 @@ interface NativeModuleInterface {
     uniffi_chatly_crypto_fn_method_nativeoutboundgroupsession_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_chatly_crypto_fn_method_nativeoutboundgroupsession_message_index(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): number;
     uniffi_chatly_crypto_fn_method_nativeoutboundgroupsession_session_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_chatly_crypto_fn_constructor_nativerecordstore_open(directory: Uint8Array, key: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_chatly_crypto_fn_method_nativerecordstore_read(uniffiSelf: bigint, owner: Uint8Array, name: Uint8Array): bigint;
+    uniffi_chatly_crypto_fn_method_nativerecordstore_remove(uniffiSelf: bigint, owner: Uint8Array, name: Uint8Array): bigint;
+    uniffi_chatly_crypto_fn_method_nativerecordstore_remove_owner(uniffiSelf: bigint, owner: Uint8Array): bigint;
+    uniffi_chatly_crypto_fn_method_nativerecordstore_write(uniffiSelf: bigint, owner: Uint8Array, name: Uint8Array, plaintext: Uint8Array): bigint;
     uniffi_chatly_crypto_fn_constructor_nativesession_from_secret_state(state: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_chatly_crypto_fn_method_nativesession_decrypt(uniffiSelf: bigint, messageType: number, ciphertext: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_chatly_crypto_fn_method_nativesession_encrypt(uniffiSelf: bigint, plaintext: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_chatly_crypto_fn_method_nativesession_export_secret_state(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_chatly_crypto_fn_method_nativesession_id(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     ffi_chatly_crypto_uniffi_contract_version(): number;
+    uniffi_chatly_crypto_checksum_func_has_records(): number;
+    uniffi_chatly_crypto_checksum_func_remove_owner_without_key(): number;
     uniffi_chatly_crypto_checksum_func_verify_signature(): number;
     uniffi_chatly_crypto_checksum_constructor_nativeaccount_from_secret_state(): number;
     uniffi_chatly_crypto_checksum_constructor_nativeaccount_new(): number;
@@ -769,6 +860,11 @@ interface NativeModuleInterface {
     uniffi_chatly_crypto_checksum_method_nativeoutboundgroupsession_id(): number;
     uniffi_chatly_crypto_checksum_method_nativeoutboundgroupsession_message_index(): number;
     uniffi_chatly_crypto_checksum_method_nativeoutboundgroupsession_session_key(): number;
+    uniffi_chatly_crypto_checksum_constructor_nativerecordstore_open(): number;
+    uniffi_chatly_crypto_checksum_method_nativerecordstore_read(): number;
+    uniffi_chatly_crypto_checksum_method_nativerecordstore_remove(): number;
+    uniffi_chatly_crypto_checksum_method_nativerecordstore_remove_owner(): number;
+    uniffi_chatly_crypto_checksum_method_nativerecordstore_write(): number;
     uniffi_chatly_crypto_checksum_constructor_nativesession_from_secret_state(): number;
     uniffi_chatly_crypto_checksum_method_nativesession_decrypt(): number;
     uniffi_chatly_crypto_checksum_method_nativesession_encrypt(): number;

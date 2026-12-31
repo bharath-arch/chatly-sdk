@@ -23,12 +23,16 @@ run(join(here, 'node_modules/.bin/ubrn'), ['generate', 'napi', 'bindings', '--li
 const options = { bundle: true, platform: 'node', target: 'node22', logLevel: 'error', nodePaths: [join(here, 'node_modules')] };
 await build({
   ...options, format: 'cjs', outfile: join(out, 'native.cjs'), external: ['@ubjs/node'],
+  alias: { 'chatly-sdk/native': join(sdk, 'src/native.ts') },
   stdin: {
     resolveDir: out, loader: 'ts',
     contents: `import * as bindings from './ts/chatly_crypto';
 import { createNativeCrypto } from '../../src/nativeCrypto';
+import { createKeyStoreClass } from '../../src/keyStore';
 bindings.default.initialize();
-export const crypto = createNativeCrypto(bindings as any);`,
+export const crypto = createNativeCrypto(bindings as any);
+export const keyStoreClass = (keys: any) => createKeyStoreClass(bindings as any, keys);
+export { ConfigError, EncryptionError, StorageError } from 'chatly-sdk/native';`,
   },
 });
 // The SDK twice: each copy decides on its own whether it uses native code
