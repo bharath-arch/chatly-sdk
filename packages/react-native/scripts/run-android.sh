@@ -15,6 +15,9 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 
 yes | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null || true
+# avdmanager and the emulator look in different folders if this is not set
+export ANDROID_AVD_HOME="$PWD/build/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd --force --name phone --package "$image"
 "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >build/emulator.log 2>&1 &
 adb="$ANDROID_HOME/platform-tools/adb"
