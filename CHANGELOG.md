@@ -4,6 +4,10 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ## Unreleased
 
+## chatly-sdk 3.1.0
+
+Audio and video calls, for two people and for groups. **Calls are experimental**, and no independent third party has audited them ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Nothing changes for apps that do not use them.
+
 ### Added
 
 - **1:1 audio and video calls with screen sharing, as `chatly-sdk/calls`.** Experimental: the API can change in a minor version, and no independent third party has audited it. Runs in Chrome and Firefox. Setting up a call is end-to-end encrypted, and the media goes directly between the two browsers, or through a TURN server that cannot read it. See the [guide](docs/calls.md).
