@@ -233,7 +233,7 @@ export class CallManager extends EventEmitter {
   private async joinAsGuest(
     mediaServer: MediaServer,
     groupCalls: GroupCallDirectory,
-    { groupId, introducerId, url, token }: Extract<GroupCallKnock, { status: "admitted" }>,
+    { groupId, introducerId, ...access }: Extract<GroupCallKnock, { status: "admitted" }>,
     local: LocalMedia
   ): Promise<GroupCall> {
     this.checkFree(); // Perhaps the user took another call while waiting
@@ -241,7 +241,7 @@ export class CallManager extends EventEmitter {
     const call = this.createGroupCall(groupId, local, groupCalls, async () => [], introducerId);
     try {
       const configuration = await this.configuration(call);
-      if (call.state !== "ended") await call.start(mediaServer, { url, token }, configuration);
+      if (call.state !== "ended") await call.start(mediaServer, access, configuration);
     } catch (error) {
       call.finish("failed");
       throw error;
@@ -264,7 +264,8 @@ export class CallManager extends EventEmitter {
     local: LocalMedia,
     groupCalls: GroupCallDirectory,
     members: () => Promise<string[]>,
-    introducerId?: string
+    introducerId?: string,
+    main?: GroupCall
   ): GroupCall {
     const { userId } = this;
     const callId = generateUUID(); // Names the encryption sessions in which this user sends keys
@@ -278,13 +279,33 @@ export class CallManager extends EventEmitter {
       hasIdentity: (contactId, identityKey) => this.sdk.hasCallIdentity(userId, contactId, identityKey),
       identityOf: (contactId) => this.sdk.callIdentity(userId, contactId),
       names: () => this.sdk.callNames(groupId),
-      control: (control) => groupCalls.control(groupId, control),
+      control: async (control) => {
+        if (!main) return groupCalls.control(groupId, control);
+        if (control.type === "mute") return groupCalls.control(main.groupId, { ...control, roomId: groupId });
+        if (control.type === "remove") return main.remove(control.userId);
+        throw new ValidationError("Do this in the main call, not in a breakout room");
+      },
+      joinBreakout: (from, roomId, created) => this.joinBreakout(from, roomId, created),
       ended: () => {
-        this.groupCall = undefined;
+        if (!main) this.groupCall = undefined;
         for (const contactId of contacts) this.forget(contactId, callId);
       },
-    }, introducerId);
-    this.groupCall = call;
+    }, introducerId, main);
+    if (!main) this.groupCall = call;
+    return call;
+  }
+
+  private async joinBreakout(main: GroupCall, roomId: string, created: (call: GroupCall) => void): Promise<GroupCall> {
+    const { mediaServer, groupCalls } = this.groupOptions();
+    const call = this.createGroupCall(roomId, main.local, groupCalls, async () => main.membersNow, undefined, main);
+    created(call);
+    try {
+      const [access, configuration] = await Promise.all([groupCalls.joinBreakout(main.groupId, roomId), this.configuration(call)]);
+      if (call.state !== "ended") await call.start(mediaServer, { ...access, isHost: main.isHost }, configuration);
+    } catch (error) {
+      call.finish("failed");
+      throw error;
+    }
     return call;
   }
 
@@ -378,7 +399,8 @@ export class CallManager extends EventEmitter {
   private receive({ callId, contactId, signal }: ReceivedCallSignal, isFirst: boolean): void {
     if (this.closed || this.finished.has(callId)) return;
     if (signal.action === "group-key" || signal.action === "group-who" || signal.action === "group-people") {
-      if (this.groupCall?.groupId === signal.groupId) this.groupCall.receive(contactId, signal);
+      const calls = [this.groupCall, this.groupCall?.breakouts.current];
+      calls.find((call) => call?.groupId === signal.groupId)?.receive(contactId, signal);
       return;
     }
     if (signal.action === "invite") {

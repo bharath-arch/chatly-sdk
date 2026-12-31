@@ -6,6 +6,208 @@ audited. Start with [CallManager](#callmanager), and read the
 
 ## Classes
 
+<a id="breakouts"></a>
+
+### Breakouts
+
+Splits a group call into rooms. Everyone stays in the main call while they are in a room, but
+hears and sends nothing there, so that they get messages of the hosts and can come back at once.
+
+Events:
+- `changed` when rooms were opened, closed, or someone was moved, and when the user came back
+- `announcement` with an `Announcement`, also for the user's own
+
+#### Extends
+
+- `EventEmitter`
+
+#### Accessors
+
+<a id="rooms"></a>
+
+##### rooms
+
+###### Get Signature
+
+```ts
+get rooms(): readonly BreakoutRoom[];
+```
+
+Empty if the call is not split.
+
+###### Returns
+
+readonly [`BreakoutRoom`](#breakoutroom)[]
+
+<a id="endsat"></a>
+
+##### endsAt
+
+###### Get Signature
+
+```ts
+get endsAt(): number | undefined;
+```
+
+When everyone goes back, by the clock of this device. `undefined` if it is not decided.
+
+###### Returns
+
+`number` \| `undefined`
+
+<a id="ownroom"></a>
+
+##### ownRoom
+
+###### Get Signature
+
+```ts
+get ownRoom(): BreakoutRoom | undefined;
+```
+
+Where the user belongs.
+
+###### Returns
+
+[`BreakoutRoom`](#breakoutroom) \| `undefined`
+
+<a id="current"></a>
+
+##### current
+
+###### Get Signature
+
+```ts
+get current(): GroupCall | undefined;
+```
+
+The call of the room where the user is, or is going. It is a `GroupCall` with keys, hands,
+polls and so on of its own, and with the same `local`. `undefined` in the main call.
+
+###### Returns
+
+[`GroupCall`](#groupcall) \| `undefined`
+
+#### Methods
+
+<a id="open"></a>
+
+##### open()
+
+```ts
+open(rooms): Promise<void>;
+```
+
+Split the call, as a host. Not everyone needs a room. People do not go there by themselves.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `rooms` | `object`[] |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="move"></a>
+
+##### move()
+
+```ts
+move(userId, roomId): Promise<void>;
+```
+
+Put someone into another room, or into none, as a host.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `userId` | `string` |
+| `roomId` | `string` \| `undefined` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="close"></a>
+
+##### close()
+
+```ts
+close(seconds?): Promise<void>;
+```
+
+Bring everyone back after some seconds, as a host. Call it again to change the time.
+
+###### Parameters
+
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `seconds?` | `number` | `60` |
+
+###### Returns
+
+`Promise`\<`void`\>
+
+<a id="announce"></a>
+
+##### announce()
+
+```ts
+announce(text): void;
+```
+
+Say something to everyone in all rooms, as a host. End-to-end encrypted.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `text` | `string` |
+
+###### Returns
+
+`void`
+
+<a id="enter"></a>
+
+##### enter()
+
+```ts
+enter(roomId?): Promise<GroupCall>;
+```
+
+Go to a room, by default the user's own. Hosts can go to every room. The microphone and
+camera go with the user. Their recording, captions and shared screen in the main call end.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `roomId?` | `string` |
+
+###### Returns
+
+`Promise`\<[`GroupCall`](#groupcall)\>
+
+<a id="leave"></a>
+
+##### leave()
+
+```ts
+leave(): void;
+```
+
+Go back to the main call. Does nothing if the user is there.
+
+###### Returns
+
+`void`
+
+***
+
 <a id="browsercaptions"></a>
 
 ### BrowserCaptions
@@ -482,7 +684,7 @@ Call a contact. Resolves once the invite was sent, not when they answer.
 
 `Promise`\<[`Call`](#call)\>
 
-<a id="close"></a>
+<a id="close-1"></a>
 
 ##### close()
 
@@ -1090,7 +1292,7 @@ Show an emoji to everyone for a moment. Returns false if it came too soon after 
 
 `boolean`
 
-<a id="leave"></a>
+<a id="leave-1"></a>
 
 ##### leave()
 
@@ -1110,6 +1312,7 @@ leave(): void;
 | <a id="polls"></a> `polls` | `readonly` | [`Polls`](#polls-1) | - |
 | <a id="questions"></a> `questions` | `readonly` | [`Questions`](#questions-1) | - |
 | <a id="captions-1"></a> `captions` | `readonly` | [`Captions`](#captions) | - |
+| <a id="breakouts-1"></a> `breakouts` | `readonly` | [`Breakouts`](#breakouts) | Of the main call. In a breakout room there are none |
 | <a id="groupid"></a> `groupId` | `readonly` | `string` | - |
 | <a id="local-1"></a> `local` | `readonly` | [`LocalMedia`](#localmedia) | The user's own microphone and camera. Off until the app turns them on |
 
@@ -1504,7 +1707,7 @@ list takes it back.
 
 `void`
 
-<a id="close-1"></a>
+<a id="close-2"></a>
 
 ##### close()
 
@@ -1749,7 +1952,7 @@ The next piece. The one after it comes when this is done
 
 [`RecordingTarget`](#recordingtarget).[`write`](#write)
 
-<a id="close-3"></a>
+<a id="close-4"></a>
 
 ##### close()
 
@@ -1765,7 +1968,7 @@ There is no more. Also called if the recording failed
 
 ###### Implementation of
 
-[`RecordingTarget`](#recordingtarget).[`close`](#close-2)
+[`RecordingTarget`](#recordingtarget).[`close`](#close-3)
 
 <a id="file"></a>
 
@@ -1926,6 +2129,35 @@ Does nothing if nothing is shared.
 
 ## Interfaces
 
+<a id="breakoutroom"></a>
+
+### BreakoutRoom
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-id"></a> `id` | `string` | - |
+| <a id="property-name"></a> `name` | `string` | - |
+| <a id="property-userids"></a> `userIds` | `string`[] | Who belongs there. They may not have gone there yet |
+
+***
+
+<a id="announcement"></a>
+
+### Announcement
+
+What a host says to everyone, in all rooms.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-userid"></a> `userId` | `string` | Who sent it. Show their name: devices do not know who the other hosts are |
+| <a id="property-text"></a> `text` | `string` | - |
+
+***
+
 <a id="callmanageroptions"></a>
 
 ### CallManagerOptions
@@ -1964,7 +2196,7 @@ Does nothing if nothing is shared.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-name"></a> `name` | `string` | What the others see. Up to 80 characters |
+| <a id="property-name-1"></a> `name` | `string` | What the others see. Up to 80 characters |
 | <a id="property-local-1"></a> `local?` | [`LocalMedia`](#localmedia) | Go on with the microphone and camera of a preview |
 | <a id="property-signal"></a> `signal?` | `AbortSignal` | Stops asking |
 | <a id="property-onstatus"></a> `onStatus?` | (`status`) => `void` | `not-started` while nobody is in the call, then `waiting` until a host decides |
@@ -1997,9 +2229,9 @@ What someone says, as text.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-id"></a> `id` | `string` | The same while the text of one sentence grows and changes. Replace what you showed for it |
-| <a id="property-userid"></a> `userId` | `string` | Also the user themselves |
-| <a id="property-text"></a> `text` | `string` | - |
+| <a id="property-id-1"></a> `id` | `string` | The same while the text of one sentence grows and changes. Replace what you showed for it |
+| <a id="property-userid-1"></a> `userId` | `string` | Also the user themselves |
+| <a id="property-text-1"></a> `text` | `string` | - |
 | <a id="property-isfinal"></a> `isFinal` | `boolean` | Whether this text stays as it is |
 
 ***
@@ -2094,9 +2326,9 @@ Someone else in a group call. The same object for as long as they are in it.
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-userid-1"></a> `userId` | `readonly` | `string` | - |
+| <a id="property-userid-2"></a> `userId` | `readonly` | `string` | - |
 | <a id="property-isguest"></a> `isGuest` | `readonly` | `boolean` | Not in the group: a host let them in. Show it, together with the name |
-| <a id="property-name-1"></a> `name` | `readonly` | `string` \| `undefined` | Of guests, and what they call themselves. If the user is a guest, of everyone. |
+| <a id="property-name-2"></a> `name` | `readonly` | `string` \| `undefined` | Of guests, and what they call themselves. If the user is a guest, of everyone. |
 | <a id="property-streams"></a> `streams` | `readonly` | [`RemoteStreams`](#remotestreams-1) | What they send. The streams stay the same |
 | <a id="property-media"></a> `media` | `readonly` | `Readonly`\<[`MediaState`](#mediastate)\> | What they have turned on. Said by the media server, which could be wrong |
 | <a id="property-haskey"></a> `hasKey` | `readonly` | `boolean` | Whether their key arrived. Until then they are silent and black |
@@ -2116,7 +2348,7 @@ An emoji to show for a moment.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-userid-2"></a> `userId` | `string` | Also the user themselves |
+| <a id="property-userid-3"></a> `userId` | `string` | Also the user themselves |
 | <a id="property-emoji"></a> `emoji` | `string` | - |
 
 ***
@@ -2131,8 +2363,8 @@ Someone with a link who asks to come in.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-userid-3"></a> `userId` | `string` | - |
-| <a id="property-name-2"></a> `name` | `string` | What they call themselves. It can be anything, also the name of someone else |
+| <a id="property-userid-4"></a> `userId` | `string` | - |
+| <a id="property-name-3"></a> `name` | `string` | What they call themselves. It can be anything, also the name of someone else |
 
 ***
 
@@ -2146,7 +2378,7 @@ Something to show large, whoever speaks.
 
 | Property | Type |
 | ------ | ------ |
-| <a id="property-userid-4"></a> `userId` | `string` |
+| <a id="property-userid-5"></a> `userId` | `string` |
 | <a id="property-source"></a> `source` | [`VideoSource`](#videosource) |
 
 ***
@@ -2263,7 +2495,7 @@ What the chat server gives a member who wants to join.
 | ------ | ------ | ------ | ------ |
 | <a id="property-url-1"></a> `url` | `string` | - | [`RoomAccess`](#roomaccess).[`url`](#property-url) |
 | <a id="property-token-1"></a> `token` | `string` | - | [`RoomAccess`](#roomaccess).[`token`](#property-token) |
-| <a id="property-userid-5"></a> `userId` | `string` | The user who joins | - |
+| <a id="property-userid-6"></a> `userId` | `string` | The user who joins | - |
 | <a id="property-iceservers-1"></a> `iceServers` | `RTCIceServer`[] | - | - |
 | <a id="property-relayonly-1"></a> `relayOnly` | `boolean` | - | - |
 | <a id="property-handlers"></a> `handlers` | [`MediaRoomHandlers`](#mediaroomhandlers) | - | - |
@@ -2592,7 +2824,7 @@ Send something small to everyone in the room, reliably. It is encrypted already
 
 `Promise`\<`void`\>
 
-<a id="leave-1"></a>
+<a id="leave-2"></a>
 
 ##### leave()
 
@@ -2614,8 +2846,8 @@ leave(): Promise<void>;
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-id-1"></a> `id` | `readonly` | `string` | - |
-| <a id="property-userid-6"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-id-2"></a> `id` | `readonly` | `string` | - |
+| <a id="property-userid-7"></a> `userId` | `readonly` | `string` | Who asks |
 | <a id="property-question"></a> `question` | `readonly` | `string` | - |
 | <a id="property-options"></a> `options` | `readonly` | readonly `string`[] | - |
 | <a id="property-ismultiple"></a> `isMultiple` | `readonly` | `boolean` | Whether one person can choose several options |
@@ -2647,9 +2879,9 @@ leave(): Promise<void>;
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-id-2"></a> `id` | `readonly` | `string` | - |
-| <a id="property-userid-7"></a> `userId` | `readonly` | `string` | Who asks |
-| <a id="property-text-1"></a> `text` | `readonly` | `string` | - |
+| <a id="property-id-3"></a> `id` | `readonly` | `string` | - |
+| <a id="property-userid-8"></a> `userId` | `readonly` | `string` | Who asks |
+| <a id="property-text-2"></a> `text` | `readonly` | `string` | - |
 | <a id="property-upvotes"></a> `upvotes` | `readonly` | `number` | How many people want to know this too |
 | <a id="property-isupvoted"></a> `isUpvoted` | `readonly` | `boolean` | Whether the user is one of them |
 | <a id="property-answeredby"></a> `answeredBy` | `readonly` | `string` \| `undefined` | Who said that it was answered |
@@ -2716,7 +2948,7 @@ The next piece. The one after it comes when this is done
 
 `unknown`
 
-<a id="close-2"></a>
+<a id="close-3"></a>
 
 ##### close()?
 

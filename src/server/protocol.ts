@@ -208,6 +208,9 @@ function parseRequest(id: string, value: unknown): ServerRequest {
       if (!isId(value.groupId) || !control) throw invalid();
       return { action: value.action, groupId: value.groupId, control };
     }
+    case "join-breakout":
+      if (!isId(value.groupId) || !isId(value.roomId)) throw invalid();
+      return { action: value.action, groupId: value.groupId, roomId: value.roomId };
     case "create-call-link": {
       const { action, groupId, lifetime } = value;
       if (!isId(groupId)) throw invalid();

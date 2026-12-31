@@ -5,6 +5,12 @@ interface Transformable {
 }
 declare const RTCRtpScriptTransform: (new (worker: Worker, options: unknown) => unknown) | undefined;
 
+export interface GuardedConfiguration extends RTCConfiguration {
+  encodedInsertableStreams?: boolean;
+  /** Blocks media until LiveKit takes over. LiveKit passes it on with the rest */
+  guardWorker?: Worker;
+}
+
 /**
  * Lets no media in or out that does not go through the encryption.
  *
@@ -18,13 +24,13 @@ declare const RTCRtpScriptTransform: (new (worker: Worker, options: unknown) => 
  * `tsup.config.ts` makes LiveKit's client use this instead of `RTCPeerConnection`.
  */
 export class GuardedPeerConnection extends RTCPeerConnection {
-  /** Must be set before a connection is made. If it has ended, media stays blocked */
-  static worker: Worker | undefined;
-
+  /** Of this room. Not shared: a user can be in two rooms at once, and one can end first */
+  private readonly worker: Worker | undefined;
   private readonly mustBlock: boolean;
 
-  constructor(configuration: RTCConfiguration & { encodedInsertableStreams?: boolean } = {}) {
+  constructor({ guardWorker, ...configuration }: GuardedConfiguration = {}) {
     super(configuration);
+    this.worker = guardWorker;
     this.mustBlock = configuration.encodedInsertableStreams !== true;
     // Runs before other listeners, and before the browser lets the first frame through
     this.addEventListener("track", ({ receiver }) => this.block(receiver));
@@ -44,7 +50,7 @@ export class GuardedPeerConnection extends RTCPeerConnection {
 
   private block(end: Transformable): void {
     if (!this.mustBlock || end.transform) return;
-    const { worker } = GuardedPeerConnection;
+    const { worker } = this;
     if (!worker || typeof RTCRtpScriptTransform === "undefined") throw new Error("Media cannot be encrypted here");
     end.transform = new RTCRtpScriptTransform(worker, { kind: BLOCK });
   }

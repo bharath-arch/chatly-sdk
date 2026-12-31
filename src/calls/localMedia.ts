@@ -198,6 +198,20 @@ export class LocalMedia extends EventEmitter {
     await Promise.all([...this.tracks.keys()].map((source) => send(source, this.output(source)!)));
   }
 
+  /**
+   * Send nothing to this call anymore. The devices stay on, for another call. Does nothing if
+   * they are used by another one already.
+   *
+   * @internal
+   */
+  async detach(send: SendTrack): Promise<void> {
+    if (this.send === send) this.send = undefined;
+    else return;
+    // After what is being changed now, which could still send something
+    const sources = [...this.tracks.keys()];
+    await Promise.all(sources.map((source) => this.inTurn(source, () => send(source, null))));
+  }
+
   private async choose(source: LocalSource, options: DeviceOptions): Promise<void> {
     if (this.tracks.has(source)) await this.open(source, options);
     this.options[source] = options;

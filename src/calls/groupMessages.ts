@@ -1,3 +1,4 @@
+import { MAX_ANNOUNCEMENT_LENGTH } from "./breakouts.js";
 import { MAX_CAPTION_LENGTH } from "./captions.js";
 
 /** What people in a group call tell each other, besides their media. */
@@ -11,6 +12,8 @@ export type GroupCallMessage =
   | { type: "caption"; number: number; text: string; isFinal: boolean }
   /** Whether the sender needs captions */
   | { type: "captions-wanted"; isWanted: boolean }
+  /** For everyone in all breakout rooms. Repeated with the same `id` */
+  | { type: "announcement"; id: string; text: string }
   /** The sender's own poll. `result` once it is closed: how many chose each option */
   | { type: "poll"; id: string; question: string; options: readonly string[]; isMultiple: boolean; result: readonly number[] | null }
   /** All votes of the sender in polls that are not closed: the `itemId()` of a poll, and the positions of the options */
@@ -77,6 +80,10 @@ export function parseGroupCallMessage(value: unknown): GroupCallMessage | undefi
       if (!Number.isSafeInteger(number) || (number as number) < 0 || typeof isFinal !== "boolean") return undefined;
       return typeof text === "string" && text.length <= MAX_CAPTION_LENGTH ? { type, number: number as number, text, isFinal } : undefined;
     }
+    case "announcement":
+      return isOwnId(message.id) && isShortText(message.text, MAX_ANNOUNCEMENT_LENGTH)
+        ? { type, id: message.id, text: message.text }
+        : undefined;
     case "captions-wanted":
       return typeof message.isWanted === "boolean" ? { type, isWanted: message.isWanted } : undefined;
     case "poll": {

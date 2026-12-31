@@ -294,6 +294,44 @@ groupCall.on('locked', () => showLock(groupCall.isLocked));
 - When a call is locked, `joinGroupCall()` rejects with a `TransportError` whose `details.code` is `locked`.
 - Someone who was removed from a call is still a member of the group, and gets its messages.
 
+### Breakout rooms
+
+A host can split a call into rooms, and bring everyone back:
+
+```typescript
+const { breakouts } = calls.activeGroupCall!;
+
+await breakouts.open([
+  { name: 'Design', userIds: [anna, ben] },
+  { name: 'Launch', userIds: [carla, david] },
+]);
+await breakouts.move(ben, breakouts.rooms[1].id); // `undefined` instead of an ID: into no room
+breakouts.announce('5 minutes left'); // To everyone, in all rooms
+await breakouts.enter(breakouts.rooms[0].id); // Hosts can visit every room
+await breakouts.close(60); // Everyone goes back in 60 seconds
+```
+
+Everyone's app shows the rooms, and goes there:
+
+```typescript
+breakouts.on('changed', async () => {
+  showCountdown(breakouts.endsAt);
+  if (breakouts.ownRoom && breakouts.ownRoom.id !== breakouts.current?.groupId) {
+    const room = await breakouts.enter(); // A GroupCall, with its own participants, hands, polls and so on
+    showCall(room);
+  } else if (!breakouts.current) {
+    showCall(calls.activeGroupCall!); // Back in the main call
+  }
+});
+breakouts.on('announcement', ({ userId, text }) => showAnnouncement(userId, text));
+```
+
+- **Every room has keys of its own**, so people in other rooms cannot decrypt it. The server decides who gets into which room, but only people from the main call get keys, and everyone sees who is there.
+- The microphone and camera go with the user: `room.local` is the same as in the main call. While someone is in a room, they send nothing to the main call and hear nothing of it. Their recording, captions and shared screen in the main call end; they can start new ones in the room.
+- The SDK brings people back by itself when the time is over, when they are moved, or when the main call ends. `breakouts.leave()` does it before.
+- In a room, hosts can `mute()`, `muteEveryone()` and `remove()`. Everything else they do with the main call. Whether recording is allowed there applies to all rooms.
+- Up to 50 rooms and 500 people in them.
+
 ### Guests and the waiting room
 
 A host can make a link for people who are not in the group:
@@ -431,4 +469,4 @@ It must come from the same version of the package.
 
 ## Not possible yet
 
-Recording and captions in 1:1 calls, and breakout rooms, are on the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
+Recording and captions in 1:1 calls are not possible yet, see the [roadmap](https://github.com/bharath-arch/chatly-sdk/issues/78). Safari is not tested. In React Native, calls do not work ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)).
