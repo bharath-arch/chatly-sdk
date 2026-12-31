@@ -1,0 +1,113 @@
+name: React Native
+
+on:
+  pull_request:
+    paths: &paths
+      - '.github/workflows/react-native.yml'
+      - 'crates/**'
+      - 'packages/react-native/**'
+      - 'src/crypto/**'
+      - 'src/keystore/**'
+      - 'src/native.ts'
+      - 'package-lock.json'
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-native-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CI: '1'
+
+jobs:
+  node:
+    name: Native code in Node.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Test the Rust code
+        working-directory: crates/chatly-crypto-native
+        run: |
+          rustup toolchain install
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - run: npm ci
+      - run: npm ci
+        working-directory: packages/react-native
+      - name: Check that the generated code matches
+        working-directory: packages/react-native
+        run: npm run generate -- --check
+      - name: Test it with the WebAssembly version
+        working-directory: packages/react-native
+        run: |
+          npm run typecheck
+          npm run build:node
+          npm test
+      - name: Run all tests of the SDK with it
+        run: npx jest --setupFiles ./packages/react-native/test/use-native.cjs
+
+  phones:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: Android, runner: ubuntu-latest }
+          - { platform: iOS, runner: macos-latest }
+    defaults:
+      run:
+        working-directory: packages/react-native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build the SDK, and write messages from the web version
+        run: |
+          (cd ../../crates/chatly-crypto-native && rustup toolchain install)
+          (cd ../.. && npm ci && npm run build)
+          npm ci
+          npm run build:node
+          npm run test:phone:prepare
+      - name: Build the Rust code for ${{ matrix.platform }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            cargo install cargo-ndk@4.1.2 --locked
+            export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+            npx ubrn build jsi2 android --release --config ubrn.config.yaml
+          else
+            npx ubrn build jsi2 ios --release --config ubrn.config.yaml
+          fi
+      # From packages, not links, so that this also tests what the packages contain
+      - name: Install both packages in the app
+        run: |
+          mkdir -p example/packed
+          npm pack ../.. --pack-destination example/packed
+          npm pack --pack-destination example/packed
+          cd example
+          npm install --no-audit --no-fund --legacy-peer-deps ./packed/*.tgz
+          npx expo prebuild --no-install --platform "$(echo '${{ matrix.platform }}' | tr '[:upper:]' '[:lower:]')"
+      - name: Run it on Android
+        if: matrix.platform == 'Android'
+        run: bash scripts/run-android.sh
+      - name: Run it on iOS
+        if: matrix.platform == 'iOS'
+        run: bash scripts/run-ios.sh
+      - name: Read the phone's messages with the web version
+        run: npm run test:phone:verify -- build/phone.log

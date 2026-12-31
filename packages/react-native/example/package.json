@@ -1,0 +1,12 @@
+{
+  "name": "chatly-phone-test",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.ts",
+  "dependencies": {
+    "@ubjs/react-native": "0.31.0-8",
+    "expo": "~58.1.5",
+    "react": "19.3.0",
+    "react-native": "0.88.2"
+  }
+}

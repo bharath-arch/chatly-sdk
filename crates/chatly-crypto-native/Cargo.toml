@@ -1,0 +1,29 @@
+[package]
+name = "chatly-crypto-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT"
+description = "Minimal iOS and Android bindings to vodozemac for chatly-sdk"
+publish = false
+
+[lib]
+name = "chatly_crypto"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+serde = "1"
+serde_json = "1"
+thiserror = "2"
+# Must match the version that uniffi-bindgen-react-native uses
+uniffi = "=0.31.0"
+# Must be the same version as in chatly-crypto-wasm: both read each other's saved state
+vodozemac = { version = "=0.12.0", default-features = false, features = ["precomputed-tables"] }
+zeroize = "1"
+
+# "strip" would remove what the generator reads. App builds strip it.
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = "none"

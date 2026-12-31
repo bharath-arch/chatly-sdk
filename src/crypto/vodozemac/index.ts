@@ -9,12 +9,22 @@
  *   reuse message keys.
  * - These classes authenticate the message, not its envelope. Callers must put the
  *   sender, recipient or group, and message ID inside the plaintext and check them.
- * - Objects live in WebAssembly memory. Call `free()` to wipe one as soon as it is no
+ * - Where an app has set native code with `setNativeCrypto()`, that is used instead of
+ *   WebAssembly. Both have the same formats.
+ * - Objects live outside JavaScript's memory. Call `free()` to wipe one as soon as it is no
  *   longer needed; otherwise that happens at some point after garbage collection.
  */
 import { ConfigError, EncryptionError } from "../../utils/errors.js";
 import init, * as wasm from "./generated/bindings.js";
 import { WASM_BASE64 } from "./generated/wasm.js";
+import { nativeCrypto } from "./nativeCrypto.js";
+import type {
+  NativeAccount,
+  NativeCrypto,
+  NativeInboundGroupSession,
+  NativeOutboundGroupSession,
+  NativeSession,
+} from "./nativeCrypto.js";
 
 type Bytes = Uint8Array;
 
@@ -31,17 +41,28 @@ export interface OlmMessage {
 }
 
 let loading: Promise<void> | undefined;
-let loaded = false;
+let backend: NativeCrypto | undefined;
+
+const webAssembly: NativeCrypto = {
+  version: 1,
+  verifySignature: (key, message, signature) => wasm.verifySignature(key, message, signature),
+  Account: wasm.WasmAccount,
+  Session: wasm.WasmSession,
+  OutboundGroupSession: wasm.WasmOutboundGroupSession,
+  InboundGroupSession: wasm.WasmInboundGroupSession,
+};
 
 /**
- * Compile the WebAssembly module. Safe to call repeatedly. In browsers, a Content
- * Security Policy must allow 'wasm-unsafe-eval'.
+ * Compile the WebAssembly module, unless there is native code. Safe to call repeatedly.
+ * In browsers, a Content Security Policy must allow 'wasm-unsafe-eval'.
  */
 export function loadVodozemac(): Promise<void> {
   loading ??= (async () => {
+    backend = nativeCrypto();
+    if (backend) return;
     const bytes = Uint8Array.from(atob(WASM_BASE64), (char) => char.charCodeAt(0));
     await init({ module_or_path: bytes });
-    loaded = true;
+    backend = webAssembly;
   })().catch((error: unknown) => {
     loading = undefined; // Allow a retry
     throw new ConfigError("Could not load the vodozemac WebAssembly module", {
@@ -51,13 +72,13 @@ export function loadVodozemac(): Promise<void> {
   return loading;
 }
 
-/** Run a call into WebAssembly, turning any failure into a typed error. */
-function call<T>(action: string, run: () => T): T {
-  if (!loaded) {
+/** Run a call into WebAssembly or native code, turning any failure into a typed error. */
+function call<T>(action: string, run: (crypto: NativeCrypto) => T): T {
+  if (!backend) {
     throw new ConfigError("Call loadVodozemac() before using vodozemac");
   }
   try {
-    return run();
+    return run(backend);
   } catch (error) {
     throw new EncryptionError(`Could not ${action}`, {
       reason: error instanceof Error ? error.message : String(error),
@@ -67,19 +88,19 @@ function call<T>(action: string, run: () => T): T {
 
 /** Throws unless `signature` is a valid Ed25519 signature of `message`. */
 export function verifySignature(signingKey: string, message: Bytes, signature: string): void {
-  call("verify signature", () => wasm.verifySignature(signingKey, message, signature));
+  call("verify signature", (crypto) => crypto.verifySignature(signingKey, message, signature));
 }
 
 /** A user's identity keys and one-time keys. */
 export class OlmAccount {
-  private constructor(private readonly inner: wasm.WasmAccount) {}
+  private constructor(private readonly inner: NativeAccount) {}
 
   static create(): OlmAccount {
-    return call("create account", () => new OlmAccount(new wasm.WasmAccount()));
+    return call("create account", (crypto) => new OlmAccount(new crypto.Account()));
   }
 
   static fromSecretState(state: SecretState): OlmAccount {
-    return call("restore account", () => new OlmAccount(wasm.WasmAccount.fromSecretState(state)));
+    return call("restore account", (crypto) => new OlmAccount(crypto.Account.fromSecretState(state)));
   }
 
   /** Public Curve25519 key, used to start sessions */
@@ -172,15 +193,15 @@ export class OlmAccount {
 
 /** A 1:1 session. Every message has its own key. */
 export class OlmSession {
-  private constructor(private readonly inner: wasm.WasmSession) {}
+  private constructor(private readonly inner: NativeSession) {}
 
   /** @internal */
-  static wrap(inner: wasm.WasmSession): OlmSession {
+  static wrap(inner: NativeSession): OlmSession {
     return new OlmSession(inner);
   }
 
   static fromSecretState(state: SecretState): OlmSession {
-    return call("restore session", () => new OlmSession(wasm.WasmSession.fromSecretState(state)));
+    return call("restore session", (crypto) => new OlmSession(crypto.Session.fromSecretState(state)));
   }
 
   get id(): string {
@@ -218,19 +239,19 @@ export class OlmSession {
  * after a limited number of messages or time.
  */
 export class MegolmOutboundSession {
-  private constructor(private readonly inner: wasm.WasmOutboundGroupSession) {}
+  private constructor(private readonly inner: NativeOutboundGroupSession) {}
 
   static create(): MegolmOutboundSession {
     return call(
       "create group session",
-      () => new MegolmOutboundSession(new wasm.WasmOutboundGroupSession())
+      (crypto) => new MegolmOutboundSession(new crypto.OutboundGroupSession())
     );
   }
 
   static fromSecretState(state: SecretState): MegolmOutboundSession {
     return call(
       "restore group session",
-      () => new MegolmOutboundSession(wasm.WasmOutboundGroupSession.fromSecretState(state))
+      (crypto) => new MegolmOutboundSession(crypto.OutboundGroupSession.fromSecretState(state))
     );
   }
 
@@ -266,20 +287,20 @@ export class MegolmOutboundSession {
 
 /** The receiving side of one sender's group session. */
 export class MegolmInboundSession {
-  private constructor(private readonly inner: wasm.WasmInboundGroupSession) {}
+  private constructor(private readonly inner: NativeInboundGroupSession) {}
 
   /** `sessionKey` must have arrived over an Olm session with the sender. */
   static fromSessionKey(sessionKey: string): MegolmInboundSession {
     return call(
       "import group session key",
-      () => new MegolmInboundSession(new wasm.WasmInboundGroupSession(sessionKey))
+      (crypto) => new MegolmInboundSession(new crypto.InboundGroupSession(sessionKey))
     );
   }
 
   static fromSecretState(state: SecretState): MegolmInboundSession {
     return call(
       "restore group session",
-      () => new MegolmInboundSession(wasm.WasmInboundGroupSession.fromSecretState(state))
+      (crypto) => new MegolmInboundSession(crypto.InboundGroupSession.fromSecretState(state))
     );
   }
 

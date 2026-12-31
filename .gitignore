@@ -5,3 +5,15 @@ coverage
 
 # Rust
 crates/*/target/
+
+# React Native: built from the Rust code, or from example/app.json
+packages/react-native/build/
+packages/react-native/android/build/
+packages/react-native/android/src/main/jniLibs/
+packages/react-native/ios/*.xcframework/
+packages/react-native/example/android/
+packages/react-native/example/ios/
+packages/react-native/example/.expo/
+packages/react-native/example/fixture.json
+packages/react-native/example/package-lock.json
+packages/react-native/example/packed/

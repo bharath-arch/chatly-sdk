@@ -48,6 +48,8 @@ chatly-sdk/
 │   └── agents/               # Guides for AI agents (see section 7)
 ├── crates/chatly-crypto-wasm/ # Rust bindings to vodozemac, compiled to WebAssembly
 ├── crates/chatly-audio-wasm/  # Noise removal in Rust, for an audio worklet
+├── crates/chatly-crypto-native/ # The same bindings for iOS and Android
+├── packages/react-native/    # chatly-sdk-react-native, in progress; has its own tests and CI
 ├── scripts/                  # build-wasm.mjs, check-packages.mjs, check-browsers.mjs, check-release.mjs
 ├── dist/                     # Build output (not committed)
 ├── AGENTS.md                 # This file
@@ -75,7 +77,7 @@ Run from the repo root.
 | `npm run build` | Build `dist/` with tsup |
 | `npm run build:wasm` | Rebuild the vodozemac bindings. Only after changing [`crates/chatly-crypto-wasm`](crates/chatly-crypto-wasm/); needs Rust (see its README). `npm run build:wasm audio` does the same for [`crates/chatly-audio-wasm`](crates/chatly-audio-wasm/), whose tests run with `cargo test --release` |
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats and calls in Chrome and Firefox (`node scripts/check-browsers.mjs`, `node scripts/check-calls.mjs`, `node scripts/check-effects.mjs`, `node scripts/check-recording.mjs`, `node scripts/check-group-calls.mjs` with a LiveKit server), and checks for known vulnerabilities. Actions are pinned to commits; keep it that way.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs these on every pull request (except `build:wasm`), installs the packed package (`node scripts/check-packages.mjs`, after building), chats and calls in Chrome and Firefox (`node scripts/check-browsers.mjs`, `node scripts/check-calls.mjs`, `node scripts/check-effects.mjs`, `node scripts/check-recording.mjs`, `node scripts/check-group-calls.mjs` with a LiveKit server), and checks for known vulnerabilities. [`react-native.yml`](.github/workflows/react-native.yml) runs all tests on the native encryption, and tests it on an Android emulator and an iOS simulator. Actions are pinned to commits; keep it that way.
 
 ---
 

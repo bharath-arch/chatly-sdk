@@ -1,0 +1,14 @@
+rust:
+  directory: ../../crates/chatly-crypto-native
+  manifestPath: Cargo.toml
+bindings:
+  ts: src/generated
+  uniffiToml: ../../crates/chatly-crypto-native/uniffi.toml
+android:
+  targets: [arm64-v8a, x86_64]
+  apiLevel: 24
+jsi2:
+  ts: src/generated
+  androidTargets: [arm64-v8a, x86_64]
+  minIosVersion: "15.1"
+  bundleIdPrefix: com.chatlysdk

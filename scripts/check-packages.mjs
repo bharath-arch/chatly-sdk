@@ -47,6 +47,7 @@ const COMMON_JS = `
 const sdk = require('chatly-sdk');
 const { EncryptedFileKeyStore, LocalStorageProvider } = require('chatly-sdk/node');
 if (typeof require('chatly-sdk/server').ChatServer.start !== 'function') throw new Error('No ChatServer');
+if (typeof require('chatly-sdk/native').setNativeCrypto !== 'function') throw new Error('No setNativeCrypto');
 if (typeof LocalStorageProvider !== 'function') throw new Error('No LocalStorageProvider');
 try {
   new EncryptedFileKeyStore({ directory: '', passphrase: 'x' });
@@ -72,12 +73,14 @@ const TYPES = `
 import { ChatSDK, IndexedDBKeyStore } from 'chatly-sdk';
 import type { Message, StorageProvider } from 'chatly-sdk';
 import { EncryptedFileKeyStore, LocalStorageProvider } from 'chatly-sdk/node';
+import { setNativeCrypto } from 'chatly-sdk/native';
 import { ChatServer } from 'chatly-sdk/server';
 import { CallManager } from 'chatly-sdk/calls';
 import type { MediaServer } from 'chatly-sdk/calls';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
 import { NoiseRemoval } from 'chatly-sdk/calls/effects';
 import { RedisQueue } from 'chatly-sdk/server/redis';
+export const setNative = setNativeCrypto;
 export const mediaServer: MediaServer = new LiveKitMediaServer();
 export const callsOf = (sdk: ChatSDK): CallManager => new CallManager(sdk);
 export const start = () => ChatServer.start({ port: 1, authenticate: () => undefined, queue: new RedisQueue({ sendCommand: async () => 1 }) });

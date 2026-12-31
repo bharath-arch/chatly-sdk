@@ -4,6 +4,10 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ## Unreleased
 
+### Added
+
+- `setNativeCrypto()` in `chatly-sdk/native`: encryption as native code instead of WebAssembly, for platforms such as React Native. The package for React Native is in progress ([#11](https://github.com/bharath-arch/chatly-sdk/issues/11)). Nothing changes for browsers and Node.js.
+
 ## chatly-sdk 3.1.0
 
 Audio and video calls, for two people and for groups. **Calls are experimental**, and no independent third party has audited them ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Nothing changes for apps that do not use them.
