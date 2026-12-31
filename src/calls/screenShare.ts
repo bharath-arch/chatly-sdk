@@ -72,7 +72,8 @@ export class ScreenShare extends EventEmitter {
       this.isStarting = false;
     }
     const [picture] = stream.getVideoTracks();
-    if (this.isEnded || !picture) {
+    // Or the user went to a breakout room while choosing, and does not mean this call anymore
+    if (this.isEnded || !this.send || !picture) {
       this.release(stream);
       throw new SessionError("The call ended");
     }
@@ -96,6 +97,22 @@ export class ScreenShare extends EventEmitter {
   /** @internal */
   attach(send: SendTrack): void {
     this.send = send;
+  }
+
+  /**
+   * Stop, and share nothing until `attach()` is called again.
+   *
+   * @internal
+   */
+  async detach(): Promise<void> {
+    const { send, stream } = this;
+    // At once, because the user can be choosing a screen now
+    this.send = this.stream = undefined;
+    if (!stream) return;
+    this.release(stream);
+    await send?.("screen", null);
+    await send?.("screenAudio", null);
+    this.emit("change");
   }
 
   /** @internal */

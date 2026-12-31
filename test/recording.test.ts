@@ -99,6 +99,18 @@ describe('a recording', () => {
     await until(() => a.recordedBy.length === 0);
   });
 
+  it('is announced in the end, also to someone who hears nothing for a long time', async () => {
+    const { media, calls: [a, b], ids } = await setUp();
+    media.losesData = true;
+    const recording = await a.startRecording({ to: new Target() });
+    await pass(25);
+    expect(b.recordedBy).toEqual([]);
+    media.losesData = false;
+    await pass(35);
+    await until(() => b.recordedBy[0] === ids[0]);
+    await recording.stop();
+  });
+
   it('does not start if the others cannot be told', async () => {
     const { media, calls: [a, b], users } = await setUp();
     media.find(a.groupId, users[0]!.id)!.sendData = async () => { throw new Error('not connected'); };

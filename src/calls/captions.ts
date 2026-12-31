@@ -42,6 +42,8 @@ interface CaptionsOptions {
     on(event: "change", listener: () => void): unknown;
     off(event: "change", listener: () => void): unknown;
   };
+  /** Whether the user is in a breakout room, and what they say is not for this call */
+  isAway(): boolean;
   tell(message: GroupCallMessage): void;
   /** What everyone must know changed */
   sendState(): void;
@@ -104,6 +106,7 @@ export class Captions extends EventEmitter {
    */
   async start(captioner: Captioner): Promise<void> {
     if (this.isEnded) throw new SessionError("The call ended");
+    if (this.options.isAway()) throw new SessionError("The user is in a breakout room");
     if (this.captioner) throw new SessionError("Captions are already on");
     this.captioner = captioner;
     this.options.local.on("change", this.microphoneChanged);

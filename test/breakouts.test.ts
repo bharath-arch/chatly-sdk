@@ -296,3 +296,56 @@ it('what the server says about rooms is checked', async () => {
   expect(parseGroupCallMessage({ type: 'announcement', id: 'a', text: 'b', more: 1 })).toEqual({ type: 'announcement', id: 'a', text: 'b' });
   for (const bad of [{ id: 'a/b', text: 'b' }, { id: 'a', text: '' }, { id: 'a', text: 'x'.repeat(1001) }]) expect(parseGroupCallMessage({ type: 'announcement', ...bad })).toBeUndefined();
 });
+
+describe('found in the security review', () => {
+  it('a screen that the user is still choosing is not shared with the call they have left', async () => {
+    const { media, users: [, bob], calls: [, b], split, groupId } = await setUp(['alice', 'bob', 'carol']) as unknown as Fixed;
+    await split();
+    const { mediaDevices } = navigator;
+    const getDisplayMedia = mediaDevices.getDisplayMedia.bind(mediaDevices);
+    let choose = () => {};
+    let chosen: MediaStream | undefined;
+    mediaDevices.getDisplayMedia = async (options) => {
+      await new Promise<void>((resolve) => (choose = resolve));
+      return (chosen = await getDisplayMedia(options));
+    };
+    const sharing = b.screen.start();
+    const failed = expect(sharing).rejects.toThrow();
+    await b.breakouts.enter();
+    choose();
+    await failed;
+    expect(media.find(groupId, bob.id)!.media.state.screen).toBe(false);
+    expect(chosen!.getTracks().every(({ readyState }) => readyState === 'ended')).toBe(true);
+    // Nothing else can be started there either, until the user is back
+    mediaDevices.getDisplayMedia = getDisplayMedia;
+    installRecorder();
+    await expect(b.screen.start()).rejects.toThrow();
+    await expect(b.captions.start({ start() {}, stop() {} })).rejects.toThrow('breakout room');
+    await expect(b.startRecording({ to: { write() {} } })).rejects.toThrow('breakout room');
+    b.breakouts.leave();
+    await until(() => !b.breakouts.current);
+    await b.screen.start();
+    expect(media.find(groupId, bob.id)!.media.state.screen).toBe(true);
+    await b.captions.start({ start() {}, stop() {} });
+  });
+
+  it('the server cannot mix up the keys of a room and of the main call', async () => {
+    const { calls: [, b], media, users: [, bob], groupId } = await setUp(['alice', 'bob']) as unknown as Fixed;
+    const { note } = media.find(groupId, bob.id)!.options.handlers;
+    const id = crypto.randomUUID();
+    note(JSON.stringify({ breakouts: { rooms: [{ id: groupId, name: 'Main', userIds: [bob.id] }, { id, name: 'Red', userIds: [] }, { id, name: 'Red', userIds: [bob.id] }] } }));
+    expect(b.breakouts.rooms.map(({ name, userIds }) => [name, userIds])).toEqual([['Red', []]]);
+    await expect(b.breakouts.enter()).rejects.toThrow("not the user's room");
+  });
+
+  it('a nonsensical end does not keep the device busy', async () => {
+    const { calls: [, b], media, users: [, bob], groupId } = await setUp(['alice', 'bob']) as unknown as Fixed;
+    const { note } = media.find(groupId, bob.id)!.options.handlers;
+    const timer = jest.spyOn(globalThis, 'setTimeout');
+    note(JSON.stringify({ breakouts: { rooms: [{ id: crypto.randomUUID(), name: 'Red', userIds: [bob.id] }], endsAt: 1e300 } }));
+    expect(b.breakouts.rooms).toHaveLength(1);
+    // Browsers do not wait at all if it is more than this
+    for (const [, delay] of timer.mock.calls) expect(delay ?? 0).toBeLessThan(2 ** 31);
+    timer.mockRestore();
+  });
+});

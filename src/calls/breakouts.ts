@@ -23,10 +23,14 @@ export interface Announcement {
 export const MAX_ANNOUNCEMENT_LENGTH = 1000;
 /** Said again for this long, for those who are just connecting */
 const ANNOUNCED_FOR = 15_000;
+/** Browsers do not wait at all if a timer is too long */
+const MAX_TIMER = 3600_000;
 /** Of others, to know which ones were shown */
 const MAX_ANNOUNCEMENTS = 100;
 
 interface BreakoutsOptions {
+  /** Of the main call */
+  groupId: string;
   userId: string;
   isHost(): boolean;
   /** How much the clock of this device is ahead of the server's, in ms */
@@ -178,7 +182,10 @@ export class Breakouts extends EventEmitter {
       const { id, name, userIds } = (room ?? {}) as Partial<Record<string, unknown>>;
       return typeof id === "string" && typeof name === "string" && Array.isArray(userIds) && userIds.every((one) => typeof one === "string");
     };
-    const list = (Array.isArray(rooms) ? (rooms as unknown[]) : []).filter(isRoom).map(({ id, name, userIds }) => ({ id, name, userIds }));
+    // Keys are sent with the ID of the room, so it must not be the one of anything else
+    const ids = new Set([this.options.groupId]);
+    const isNew = ({ id }: BreakoutRoom) => !ids.has(id) && ids.add(id);
+    const list = (Array.isArray(rooms) ? (rooms as unknown[]) : []).filter(isRoom).filter(isNew).map(({ id, name, userIds }) => ({ id, name, userIds }));
     const end = typeof endsAt === "number" && Number.isFinite(endsAt) ? endsAt : undefined;
     if (JSON.stringify([list, end]) === JSON.stringify([this.list, this.endsAtServer])) return;
     [this.list, this.endsAtServer] = [list, end];
@@ -192,7 +199,7 @@ export class Breakouts extends EventEmitter {
     if (this.currentCall && !this.isEntering && !this.mayBeIn(this.currentCall.groupId)) this.currentCall.finish("closed");
     const { endsAt } = this;
     if (endsAt === undefined || this.isEnded || endsAt <= Date.now()) return;
-    this.timer = setTimeout(() => this.check(), endsAt - Date.now());
+    this.timer = setTimeout(() => this.check(), Math.min(endsAt - Date.now(), MAX_TIMER));
   }
 
   /** @internal */

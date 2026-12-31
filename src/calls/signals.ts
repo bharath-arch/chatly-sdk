@@ -119,11 +119,16 @@ export function parseCallSignal(value: unknown): CallSignal | undefined {
   }
 }
 
+/** Without characters that break lines or turn around the text after them. For names that others chose. */
+export function plainName(name: string): string {
+  return name.replace(/[\p{Cc}\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "");
+}
+
 function parsePerson(value: unknown): CallPerson | undefined {
   if (!isFields(value)) return undefined;
   const { userId, name, isGuest, identityKey } = value;
   if (!isText(userId, MAX_USER_ID_LENGTH) || userId === "" || !isText(name, MAX_NAME_LENGTH)) return undefined;
-  return typeof isGuest === "boolean" && isKey(identityKey) ? { userId, name, isGuest, identityKey } : undefined;
+  return typeof isGuest === "boolean" && isKey(identityKey) ? { userId, name: plainName(name), isGuest, identityKey } : undefined;
 }
 
 function isKey(value: unknown): value is string {

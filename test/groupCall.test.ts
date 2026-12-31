@@ -634,6 +634,7 @@ describe('questions', () => {
   it('are asked, voted for and answered', async () => {
     const { users: [alice, bob, carol] } = await setUp(['alice', 'bob', 'carol']) as unknown as { users: [User, User, User] };
     const [a, b] = [await alice.join(), await bob.join()];
+    await until(() => [a, b].every(({ participants: [other] }) => other?.hasKey));
     const all = (call: GroupCall) => call.questions.all.map(({ text, upvotes, answeredBy }) => `${text} ${upvotes}${answeredBy ? ' answered' : ''}`).join();
     const [why, how] = [a.questions.ask('Why?'), a.questions.ask('How?')];
     await until(() => all(b) === 'Why? 0,How? 0');

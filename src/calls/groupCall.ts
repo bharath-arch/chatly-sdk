@@ -29,6 +29,7 @@ import type {
 import { Recording } from "./recording.js";
 import type { RecordingOptions } from "./recording.js";
 import { ScreenShare } from "./screenShare.js";
+import { plainName } from "./signals.js";
 import type { CallSignal } from "./signals.js";
 
 export type GroupCallState = "connecting" | "connected" | "reconnecting" | "ended";
@@ -110,8 +111,10 @@ export interface GroupCallHandlers {
 const CHECK_INTERVAL = 30_000;
 /** How often to say again what everyone must know, for those whom it did not reach */
 const REPEAT_INTERVAL = 3_000;
-/** And how many times, after something changed or someone came */
+/** And how many times, after something changed or someone came. Then every CHECK_INTERVAL */
 const REPEATS = 5;
+/** How many people can send keys before it is known that they are in the call */
+const MAX_STRANGERS = 1000;
 /** At least this long between two reactions of the user */
 const REACTION_PAUSE = 250;
 /** Of someone else, no more than this many are shown in 5 seconds */
@@ -208,8 +211,9 @@ export class GroupCall extends EventEmitter {
     });
     this.polls = new Polls(userId, () => this.sendState());
     this.questions = new Questions(userId, () => this.sendState());
-    this.captions = new Captions({ userId, local, tell: (message) => this.tell(message), sendState: () => this.sendState() });
+    this.captions = new Captions({ userId, local, isAway: () => this.isAway, tell: (message) => this.tell(message), sendState: () => this.sendState() });
     this.breakouts = new Breakouts({
+      groupId,
       userId,
       isHost: () => this.canHost && !this.main,
       clockDifference: () => this.clockDifference,
@@ -390,6 +394,7 @@ export class GroupCall extends EventEmitter {
    */
   async startRecording(options: RecordingOptions): Promise<Recording> {
     if (!this.room || this.isOver()) throw new SessionError("Only a call that is connected can be recorded");
+    if (this.isAway) throw new SessionError("The user is in a breakout room");
     if (!this.mayRecord) throw new SessionError("A host does not allow recording this call");
     if (this.recording) throw new SessionError("This call is already recorded");
     const recording = new Recording(this, this.userId, options);
@@ -465,7 +470,7 @@ export class GroupCall extends EventEmitter {
         const { userId, name } = (one ?? {}) as Partial<Record<string, unknown>>;
         return typeof userId === "string" && typeof name === "string";
       })
-      .map(({ userId, name }) => ({ userId, name }));
+      .map(({ userId, name }) => ({ userId, name: plainName(name) }));
     if (JSON.stringify(waiting) === JSON.stringify(this.waiting)) return;
     this.waiting = waiting;
     this.emit("waiting");
@@ -610,11 +615,14 @@ export class GroupCall extends EventEmitter {
       if (person && media) this.show(person, media);
       for (const source of ["camera", "screen"] as const) this.applyQuality(id, source);
     }
-    if (!isAway) return this.local.attach(this.sendTrack);
+    if (!isAway) {
+      this.screen.attach(this.sendTrack);
+      return this.local.attach(this.sendTrack);
+    }
     // Otherwise what the user says in the room would be in the main call too
     this.captions.stop();
     this.recording?.finish("stopped");
-    await Promise.all([this.local.detach(this.sendTrack), this.screen.stop()]);
+    await Promise.all([this.local.detach(this.sendTrack), this.screen.detach()]);
   }
 
   /**
@@ -690,7 +698,11 @@ export class GroupCall extends EventEmitter {
     this.sendTrack = send;
     this.screen.attach(send);
     this.local.attach(send).catch((error) => logger.error("Could not send the microphone or camera", error));
-    this.timer = setInterval(() => this.check(), CHECK_INTERVAL);
+    this.timer = setInterval(() => {
+      this.check();
+      // Also for those whom it did not reach for a long time: they must know who records
+      if (this.present.size > 0) this.tellState();
+    }, CHECK_INTERVAL);
     this.repeating = setInterval(() => {
       if (this.repeats === 0 || this.present.size === 0) return;
       this.repeats--;
@@ -713,6 +725,7 @@ export class GroupCall extends EventEmitter {
     if (signal.action !== "group-key") return;
     const { index, key } = signal;
     const waiting = this.arrivedKeys.get(contactId) ?? [];
+    if (waiting.length === 0 && this.arrivedKeys.size >= MAX_STRANGERS) return;
     // One per slot, so that nobody can fill the memory
     this.arrivedKeys.set(contactId, [...waiting.filter((one) => one.index !== index), { index, key }]);
     const person = this.people.get(contactId);

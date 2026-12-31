@@ -299,6 +299,9 @@ it('what people say about each other is checked', () => {
     { people: [{ ...person, identityKey: 'short' }] }, { people: [{ ...person, isGuest: 1 }] }, { people: [{ ...person, userId: '' }] }, { people: [{ ...person, name: 'x'.repeat(201) }] },
   ]) expect(parseCallSignal({ ...good, ...bad })).toBeUndefined();
   expect(parseCallSignal({ action: 'group-who' })).toBeUndefined();
+  // A name that would turn around the text after it, or fill the screen
+  const named = parseCallSignal({ ...good, people: [{ ...person, name: 'Eve\u202E(host)\n\n\u0007x' }] }) as unknown as { people: [{ name: string }] };
+  expect(named.people[0].name).toBe('Eve(host)x');
 });
 
 type All = Awaited<ReturnType<typeof setUp>>;
