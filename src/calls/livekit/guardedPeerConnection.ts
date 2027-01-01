@@ -11,6 +11,17 @@ export interface GuardedConfiguration extends RTCConfiguration {
   guardWorker?: Worker;
 }
 
+/** So that servers, which render pages before the browser does, can load this file */
+class NoPeerConnection {
+  constructor() {
+    throw new Error("Calls need a browser with WebRTC");
+  }
+}
+const PeerConnection =
+  typeof RTCPeerConnection === "undefined"
+    ? (NoPeerConnection as unknown as typeof RTCPeerConnection)
+    : RTCPeerConnection;
+
 /**
  * Lets no media in or out that does not go through the encryption.
  *
@@ -23,7 +34,7 @@ export interface GuardedConfiguration extends RTCConfiguration {
  *
  * `tsup.config.ts` makes LiveKit's client use this instead of `RTCPeerConnection`.
  */
-export class GuardedPeerConnection extends RTCPeerConnection {
+export class GuardedPeerConnection extends PeerConnection {
   /** Of this room. Not shared: a user can be in two rooms at once, and one can end first */
   private readonly worker: Worker | undefined;
   private readonly mustBlock: boolean;
