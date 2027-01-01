@@ -1,0 +1,56 @@
+# Shows that the WebAssembly in src/ is what the Rust code in crates/ compiles to, so that
+# nothing can hide in files that nobody can read.
+name: WebAssembly
+
+on:
+  pull_request:
+    paths: &paths
+      - '.github/workflows/webassembly.yml'
+      - 'crates/chatly-*-wasm/**'
+      - 'scripts/build-wasm.mjs'
+      - 'src/**/generated/**'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    name: Rebuild and compare
+    # The compiler has to be the one that made the files: Ubuntu's package, not the one of rustup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO: /usr/bin/cargo-1.97
+      RUSTC: /usr/bin/rustc-1.97
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends cargo-1.97 rustc-1.97 libstd-rust-1.97-dev-wasm32 lld
+          "$RUSTC" --version
+          "$CARGO" install wasm-bindgen-cli@0.2.130 --locked
+      - name: Delete the files, and build them from the source
+        run: |
+          rm -r src/crypto/vodozemac/generated src/calls/effects/generated
+          PATH="$HOME/.cargo/bin:$PATH"
+          node scripts/build-wasm.mjs crypto
+          node scripts/build-wasm.mjs audio
+      - name: Compare them with the files in the repository
+        run: |
+          git ls-files src/crypto/vodozemac/generated src/calls/effects/generated | xargs sha256sum
+          if [ -n "$(git status --porcelain -- src)" ]; then
+            git status --short -- src
+            echo '::error::These files are not what the Rust code compiles to'
+            exit 1
+          fi
+          echo 'OK: every file is identical'
