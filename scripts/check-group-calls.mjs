@@ -22,7 +22,7 @@ import { createKeyMaterialFromBuffer } from 'livekit-client';
 import * as sdk from 'chatly-sdk';
 import { CallManager } from 'chatly-sdk/calls';
 import { LiveKitMediaServer } from 'chatly-sdk/calls/livekit';
-import { GuardedPeerConnection } from './src/calls/livekit/guardedPeerConnection.ts';
+import { createGuardedPeerConnection } from './src/calls/livekit/guardedPeerConnection.ts';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** A fake microphone, which makes a sound. Web Audio is silent on machines without a sound card */
@@ -82,8 +82,8 @@ async function loudness(track) {
 async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
   const worker = await workerFrom(receiveUrl, 1);
   // Not for LiveKit's worker, which does not know how to block
-  const Connection = receiveUrl === '/chatly.js' ? GuardedPeerConnection : RTCPeerConnection;
-  const [from, to] = [new RTCPeerConnection(), new Connection({ guardWorker: worker })];
+  const connect = receiveUrl === '/chatly.js' ? createGuardedPeerConnection : () => new RTCPeerConnection();
+  const [from, to] = [new RTCPeerConnection(), connect({ guardWorker: worker })];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const sender = from.addTrack(await tone());
@@ -110,7 +110,7 @@ async function heard({ sendKey, receiveUrl, calledEncrypted, sayAgain }) {
 /** Sends unencrypted media, while the encryption is connected late. Returns what got through */
 async function early(isGuarded, configuration = {}) {
   const worker = await workerFrom('/chatly.js', 1);
-  const [from, to] = [new RTCPeerConnection(), new (isGuarded ? GuardedPeerConnection : RTCPeerConnection)({ ...configuration, guardWorker: worker })];
+  const [from, to] = [new RTCPeerConnection(), isGuarded ? createGuardedPeerConnection({ ...configuration, guardWorker: worker }) : new RTCPeerConnection(configuration)];
   from.onicecandidate = ({ candidate }) => candidate && to.addIceCandidate(candidate);
   to.onicecandidate = ({ candidate }) => candidate && from.addIceCandidate(candidate);
   const elements = {};

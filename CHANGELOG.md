@@ -4,6 +4,14 @@ Changes that matter to people who use the package. The format follows [Keep a Ch
 
 ## Unreleased
 
+## chatly-sdk 3.1.2
+
+The first version with calls that npm offers: 3.1.0 is no longer there, and there was no 3.1.1. It has everything listed under 3.1.0.
+
+### Fixed
+
+- Importing `chatly-sdk/calls/livekit` no longer fails with `RTCPeerConnection is not defined` in Node.js, such as in apps that render pages on the server. Calls themselves still need a browser
+
 ## chatly-sdk 3.1.0
 
 Audio and video calls, for two people and for groups. **Calls are experimental**, and no independent third party has audited them ([#22](https://github.com/bharath-arch/chatly-sdk/issues/22)). Nothing changes for apps that do not use them.

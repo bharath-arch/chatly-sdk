@@ -68,6 +68,23 @@ if (typeof require('chatly-sdk/calls').CallManager !== 'function') throw new Err
 })().catch((error) => { console.error(error); process.exit(1); });
 `;
 
+// Frameworks load browser code on the server too, to render pages, so every part must load there.
+// Left out are parts that need a package of their own. Files that browsers run as a worker have
+// no types, so their target is only a path
+const LOADS = `
+const targets = Object.entries(require('chatly-sdk/package.json').exports);
+const parts = targets.filter(([part, target]) => typeof target === 'object' && !['./s3', './server/redis'].includes(part));
+if (!parts.some(([part]) => part === './calls/livekit')) throw new Error('Group calls are not checked');
+(async () => {
+  for (const [part, target] of parts) {
+    const name = 'chatly-sdk' + part.slice(1);
+    // Without a target for require(), it would fail in some versions of Node.js 22
+    const loaded = [await import(name), ...(target.require ? [require(name)] : [])];
+    if (loaded.some((module) => Object.keys(module).length === 0)) throw new Error(name + ' is empty');
+  }
+})().catch((error) => { console.error(error); process.exit(1); });
+`;
+
 const TYPES = `
 import { ChatSDK, IndexedDBKeyStore } from 'chatly-sdk';
 import type { Message, StorageProvider } from 'chatly-sdk';
@@ -105,6 +122,9 @@ try {
 
   writeFileSync(join(directory, 'check.cjs'), COMMON_JS);
   execFileSync('node', ['check.cjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
+
+  writeFileSync(join(directory, 'loads.cjs'), LOADS);
+  execFileSync('node', ['loads.cjs'], { cwd: directory, stdio: 'inherit', timeout: 60_000 });
 
   for (const extension of ['mts', 'cts']) writeFileSync(join(directory, `types.${extension}`), TYPES);
   const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
