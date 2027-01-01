@@ -69,18 +69,18 @@ if (typeof require('chatly-sdk/calls').CallManager !== 'function') throw new Err
 `;
 
 // Frameworks load browser code on the server too, to render pages, so every part must load there.
-// Left out are those that need a package of their own, and files that browsers run as a worker
+// Left out are parts that need a package of their own. Files that browsers run as a worker have
+// no types, so their target is only a path
 const LOADS = `
-const { createRequire } = require('node:module');
-const parts = Object.keys(require('chatly-sdk/package.json').exports).filter((part) => !/s3|redis|json|worker|worklet|\\.js$|\\*/.test(part));
-if (!parts.includes('./calls/livekit')) throw new Error('Group calls are not checked');
+const targets = Object.entries(require('chatly-sdk/package.json').exports);
+const parts = targets.filter(([part, target]) => typeof target === 'object' && !['./s3', './server/redis'].includes(part));
+if (!parts.some(([part]) => part === './calls/livekit')) throw new Error('Group calls are not checked');
 (async () => {
-  for (const part of parts) {
+  for (const [part, target] of parts) {
     const name = 'chatly-sdk' + part.slice(1);
-    for (const load of [() => require(name), () => import(name)]) {
-      const loaded = await load();
-      if (Object.keys(loaded).length === 0) throw new Error(name + ' is empty');
-    }
+    // Without a target for require(), it would fail in some versions of Node.js 22
+    const loaded = [await import(name), ...(target.require ? [require(name)] : [])];
+    if (loaded.some((module) => Object.keys(module).length === 0)) throw new Error(name + ' is empty');
   }
 })().catch((error) => { console.error(error); process.exit(1); });
 `;

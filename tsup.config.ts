@@ -24,7 +24,7 @@ const inlineWorker: Plugin = {
   },
 };
 
-/** Makes LiveKit's client use `GuardedPeerConnection`. Fails if an update changed the place. */
+/** Makes LiveKit's client use `createGuardedPeerConnection()`. Fails if an update changed the place. */
 const guardLiveKit: Plugin = {
   name: 'guard-livekit',
   setup({ onLoad }) {
@@ -33,7 +33,7 @@ const guardLiveKit: Plugin = {
       const parts = code.split('new RTCPeerConnection(');
       if (parts.length !== 2) throw new Error(`LiveKit makes connections in ${parts.length - 1} places, not in 1`);
       const guard = JSON.stringify(join(import.meta.dirname, 'src/calls/livekit/guardedPeerConnection.ts'));
-      return { contents: `import { GuardedPeerConnection } from ${guard};\n${parts.join('new GuardedPeerConnection(')}`, loader: 'js' };
+      return { contents: `import { createGuardedPeerConnection } from ${guard};\n${parts.join('createGuardedPeerConnection(')}`, loader: 'js' };
     });
   },
 };

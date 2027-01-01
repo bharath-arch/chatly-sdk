@@ -11,17 +11,6 @@ export interface GuardedConfiguration extends RTCConfiguration {
   guardWorker?: Worker;
 }
 
-/** So that servers, which render pages before the browser does, can load this file */
-class NoPeerConnection {
-  constructor() {
-    throw new Error("Calls need a browser with WebRTC");
-  }
-}
-const PeerConnection =
-  typeof RTCPeerConnection === "undefined"
-    ? (NoPeerConnection as unknown as typeof RTCPeerConnection)
-    : RTCPeerConnection;
-
 /**
  * Lets no media in or out that does not go through the encryption.
  *
@@ -32,37 +21,38 @@ const PeerConnection =
  * With the option `encodedInsertableStreams`, which LiveKit sets in Chrome, the browser does
  * the same itself.
  *
- * `tsup.config.ts` makes LiveKit's client use this instead of `RTCPeerConnection`.
+ * `tsup.config.ts` makes LiveKit's client call this instead of `new RTCPeerConnection()`.
  */
-export class GuardedPeerConnection extends PeerConnection {
-  /** Of this room. Not shared: a user can be in two rooms at once, and one can end first */
-  private readonly worker: Worker | undefined;
-  private readonly mustBlock: boolean;
+export function createGuardedPeerConnection(options: GuardedConfiguration = {}): RTCPeerConnection {
+  // Looked up now, not when this file loads: servers that render pages load it without
+  // WebRTC, and an app can add WebRTC later
+  if (typeof RTCPeerConnection === "undefined") throw new Error("Calls need a browser with WebRTC");
 
-  constructor({ guardWorker, ...configuration }: GuardedConfiguration = {}) {
-    super(configuration);
-    this.worker = guardWorker;
-    this.mustBlock = configuration.encodedInsertableStreams !== true;
-    // Runs before other listeners, and before the browser lets the first frame through
-    this.addEventListener("track", ({ receiver }) => this.block(receiver));
+  const { guardWorker, ...configuration } = options;
+  const mustBlock = configuration.encodedInsertableStreams !== true;
+  const block = (end: Transformable): void => {
+    if (!mustBlock || end.transform) return;
+    // One worker for each room: a user can be in two at once, and one can end first
+    if (!guardWorker || typeof RTCRtpScriptTransform === "undefined") throw new Error("Media cannot be encrypted here");
+    end.transform = new RTCRtpScriptTransform(guardWorker, { kind: BLOCK });
+  };
+
+  class GuardedPeerConnection extends RTCPeerConnection {
+    override addTransceiver(track: MediaStreamTrack | string, init?: RTCRtpTransceiverInit): RTCRtpTransceiver {
+      const transceiver = super.addTransceiver(track, init);
+      block(transceiver.sender);
+      return transceiver;
+    }
+
+    override addTrack(track: MediaStreamTrack, ...streams: MediaStream[]): RTCRtpSender {
+      const sender = super.addTrack(track, ...streams);
+      block(sender);
+      return sender;
+    }
   }
 
-  override addTransceiver(track: MediaStreamTrack | string, options?: RTCRtpTransceiverInit): RTCRtpTransceiver {
-    const transceiver = super.addTransceiver(track, options);
-    this.block(transceiver.sender);
-    return transceiver;
-  }
-
-  override addTrack(track: MediaStreamTrack, ...streams: MediaStream[]): RTCRtpSender {
-    const sender = super.addTrack(track, ...streams);
-    this.block(sender);
-    return sender;
-  }
-
-  private block(end: Transformable): void {
-    if (!this.mustBlock || end.transform) return;
-    const { worker } = this;
-    if (!worker || typeof RTCRtpScriptTransform === "undefined") throw new Error("Media cannot be encrypted here");
-    end.transform = new RTCRtpScriptTransform(worker, { kind: BLOCK });
-  }
+  const connection = new GuardedPeerConnection(configuration);
+  // Runs before other listeners, and before the browser lets the first frame through
+  connection.addEventListener("track", ({ receiver }) => block(receiver));
+  return connection;
 }
