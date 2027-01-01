@@ -108,6 +108,7 @@ npm install chatly-sdk
 | `chatly-sdk/calls` | [Audio and video calls](./docs/calls.md) with screen sharing (experimental) | Chrome, Firefox |
 | `chatly-sdk/calls/livekit` | [Group calls](./docs/calls.md#group-calls) through LiveKit (experimental) | Chrome, Firefox |
 | `chatly-sdk/calls/effects` | [Noise removal and background blur](./docs/calls.md#effects) (experimental) | Chrome, Firefox |
+| `chatly-sdk/native` | `setNativeCrypto()`, for packages that replace WebAssembly with native code | Anywhere |
 | `chatly-sdk/node` | `EncryptedFileKeyStore`, `LocalStorageProvider` | Node.js 22+ |
 | `chatly-sdk/server` | [`ChatServer`](./docs/server.md), the relay server | Node.js 22+ |
 | `chatly-sdk/server/redis` | Connects several servers; also run `npm install redis` | Node.js 22+ |
@@ -120,7 +121,7 @@ ES modules and CommonJS (`require`) both work. In browsers:
 - The page must be served over HTTPS, or from `localhost`, because browsers offer their cryptography only there.
 - A Content Security Policy must allow `script-src 'wasm-unsafe-eval'`, because the encryption is compiled to WebAssembly. This does not allow `eval()`.
 
-**React Native is not supported yet.** The SDK needs WebAssembly, `crypto.subtle` and `crypto.getRandomValues`, and has not been tested there. See [#11](https://github.com/bharath-arch/chatly-sdk/issues/11).
+**React Native is not supported yet.** The SDK needs WebAssembly, `crypto.subtle` and `crypto.getRandomValues`, which it does not have. A [package with the encryption and key storage as native code](./packages/react-native/README.md) is in progress. See [#11](https://github.com/bharath-arch/chatly-sdk/issues/11).
 
 ---
 

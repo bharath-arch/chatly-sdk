@@ -1,0 +1,60 @@
+{
+  "name": "chatly-sdk-react-native",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lets chatly-sdk run in React Native apps, with its encryption as native code (experimental, not independently audited)",
+  "license": "MIT",
+  "author": "chatly-sdk contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bharath-arch/chatly-sdk.git",
+    "directory": "packages/react-native"
+  },
+  "main": "./src/index.ts",
+  "react-native": "./src/index.ts",
+  "types": "./src/index.ts",
+  "codegenConfig": {
+    "name": "ChatlySdkReactNativeSpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "android": {
+      "javaPackageName": "com.chatlysdk.reactnative"
+    },
+    "ios": {
+      "modulesProvider": {
+        "ChatlyKeys": "ChatlyKeys"
+      }
+    }
+  },
+  "peerDependencies": {
+    "@ubjs/react-native": "0.31.0-8",
+    "chatly-sdk": ">=3.2.0",
+    "react-native": ">=0.76"
+  },
+  "devDependencies": {
+    "@ubjs/node": "0.31.0-8",
+    "@ubjs/react-native": "0.31.0-8",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3",
+    "uniffi-bindgen-react-native": "0.31.0-8"
+  },
+  "dependencies": {
+    "@ubjs/core": "0.31.0-8"
+  },
+  "homepage": "https://github.com/bharath-arch/chatly-sdk",
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "build:node": "node scripts/node-bindings.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "test:phone:prepare": "node scripts/phone-test.mjs prepare",
+    "test:phone:verify": "node scripts/phone-test.mjs verify"
+  },
+  "files": [
+    "src",
+    "android",
+    "!android/build",
+    "ios",
+    "ChatlySdkReactNative.podspec"
+  ]
+}

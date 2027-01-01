@@ -86,6 +86,8 @@ Adopt **[`vodozemac`](https://github.com/matrix-org/vodozemac)** (Matrix's pure-
 
 - **2026-12-22:** Node's `crypto` is gone from everything but the Node-only key store. The 2.x reader ([`src/crypto/legacy.ts`](../../src/crypto/legacy.ts)) uses WebCrypto, and is tested with messages recorded from the 2.x code. The WebAssembly module is embedded as base64, so that no bundler needs configuring. React Native is still open.
 
+- **2026-12-31:** For React Native, [`crates/chatly-crypto-native`](../../crates/chatly-crypto-native/) binds the same version of `vodozemac` with UniFFI, and [`packages/react-native`](../../packages/react-native/) passes it to the SDK through `setNativeCrypto()`. Hermes announced WebAssembly in February 2026 as a preview, so it is not used.
+
 - **2026-12-22:** The `wasm-bindgen` wrapper is in [`crates/chatly-crypto-wasm`](../../crates/chatly-crypto-wasm/), behind [`src/crypto/vodozemac/index.ts`](../../src/crypto/vodozemac/index.ts).
   - **Protocol version 1** for Olm and Megolm. It truncates message MACs to 8 bytes; version 2 does not, but vodozemac still marks it experimental.
   - **vodozemac's encrypted pickles are not used.** They derive the IV from the pickle key, so saving twice under one key repeats it, and they truncate the MAC. State is exported unencrypted for the on-device key store to encrypt with AES-256-GCM and a fresh IV.

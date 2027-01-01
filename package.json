@@ -26,6 +26,16 @@
         "default": "./dist/node.cjs"
       }
     },
+    "./native": {
+      "import": {
+        "types": "./dist/native.d.ts",
+        "default": "./dist/native.js"
+      },
+      "require": {
+        "types": "./dist/native.d.cts",
+        "default": "./dist/native.cjs"
+      }
+    },
     "./s3": {
       "import": {
         "types": "./dist/s3.d.ts",

@@ -45,6 +45,7 @@ export default defineConfig([
       'calls/index': 'src/calls/index.ts',
       'calls/livekit': 'src/calls/livekit/index.ts',
       'calls/effects': 'src/calls/effects/index.ts',
+      native: 'src/native.ts',
       node: 'src/node.ts',
       s3: 'src/s3.ts',
       'server/index': 'src/server/index.ts',

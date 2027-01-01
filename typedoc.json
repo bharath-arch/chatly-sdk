@@ -9,6 +9,7 @@
     "src/calls/index.ts",
     "src/calls/livekit/index.ts",
     "src/calls/effects/index.ts",
+    "src/native.ts",
     "src/node.ts",
     "src/s3.ts",
     "src/server/index.ts",

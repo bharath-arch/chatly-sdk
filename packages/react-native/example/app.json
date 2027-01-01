@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "ChatlyPhoneTest",
+    "slug": "chatly-phone-test",
+    "version": "1.0.0",
+    "ios": { "bundleIdentifier": "com.chatlysdk.phonetest" },
+    "android": { "package": "com.chatlysdk.phonetest" }
+  }
+}
