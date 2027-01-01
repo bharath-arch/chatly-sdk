@@ -2,16 +2,12 @@
 # nothing can hide in files that nobody can read.
 name: WebAssembly
 
+# Always, without a filter for paths: GitHub looks at the first 300 changed files only, so a
+# large pull request could get past one
 on:
   pull_request:
-    paths: &paths
-      - '.github/workflows/webassembly.yml'
-      - 'crates/chatly-*-wasm/**'
-      - 'scripts/build-wasm.mjs'
-      - 'src/**/generated/**'
   push:
     branches: [main]
-    paths: *paths
   workflow_dispatch:
 
 permissions:
